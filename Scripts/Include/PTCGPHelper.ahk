@@ -255,6 +255,45 @@ RecoverPtcgpbCardRarity() {
     return true
 }
 
+GetPtcgpbPresents(maxAttempts := 10) {
+    prof := Prof_Scope(A_ThisFunc)
+
+    if (!EnsurePTCGPBHelperInstalled()) {
+        LogWarn("GetPtcgpbPresents skipped because the ptcgpb helper could not be installed")
+        return ""
+    }
+
+    presentsPath := "/data/ptcgp/presents.rc"
+    succeeded := false
+    Loop, %maxAttempts% {
+        output := Trim(StrReplace(adbWriteRaw("rm -f " . presentsPath . " && /data/ptcgp/ptcgpb --present; echo exit=$?", true), "`r"), "`n`t ")
+        if (RegExMatch(output, "exit=0$")) {
+            succeeded := true
+            break
+        }
+        LogDebug("GetPtcgpbPresents attempt " . A_Index . "/" . maxAttempts . " failed: " . output, "ADB.txt")
+        Sleep, 500
+    }
+
+    if (!succeeded) {
+        adbWriteRaw("rm -f " . presentsPath)
+        LogWarn("GetPtcgpbPresents failed after " . maxAttempts . " attempts", "ADB.txt")
+        return ""
+    }
+
+    content := StrReplace(adbWriteRaw("cat " . presentsPath . " 2>/dev/null", true), "`r")
+    adbWriteRaw("rm -f " . presentsPath)
+
+    presents := []
+    for _, line in StrSplit(content, "`n") {
+        line := Trim(line, " `t")
+        if (line != "")
+            presents.Push(line)
+    }
+    LogDebug("GetPtcgpbPresents count=" . presents.Length() . " content=" . Trim(content, "`n`t "), "ADB.txt")
+    return presents
+}
+
 DownloadPTCGPBHelperToFile(url, localPath) {
     RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
     RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
@@ -297,7 +336,7 @@ RemoveOldFiles() {
         return
     }
 
-    if (IsPtcgpbVersionLessThan(versionMatch1, versionMatch2, versionMatch3, 0, 13, 0)) {
+    if (IsPtcgpbVersionLessThan(versionMatch1, versionMatch2, versionMatch3, 0, 14, 0)) {
         LogInfo("RemoveOldFiles deleting old ptcgpb helper version " . versionMatch1 . "." . versionMatch2 . "." . versionMatch3, "ADB.txt")
         adbWriteRaw("rm -f " . remotePath)
     } else {
@@ -328,6 +367,9 @@ StartCleanup() {
         LogWarn("StartCleanup failed to run ptcgpb cleanup", "ADB.txt")
         return false
     }
-
+    if (!adbWriteRaw("/data/ptcgp/ptcgpb specialpack")) {
+        LogWarn("StartCleanup failed to run ptcgpb specialpack", "ADB.txt")
+        return false
+    }
     return true
 }

@@ -708,11 +708,6 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             }
         }
 
-        if(FindOrLoseImage("Pack_SpecialPackNotification", 0, failSafeTime)) {
-            adbClick_wbb(37, 378)
-            Delay(1)
-        }
-
         ; special pack
 
         if(botConfig.get("deleteMethod") != "Create Bots (13P)" && botConfig.get("claimSpecialPack") && AccountEligibility_CanPullSpecialPack()) {
