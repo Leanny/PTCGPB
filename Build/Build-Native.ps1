@@ -25,14 +25,18 @@ $jobs = @(
     @{
         Source = 'RegionCap.cpp'
         Output = 'RegionCap.dll'
-        Libs = @('d3d11.lib', 'dxgi.lib', 'user32.lib')
+        Flags = @('/EHsc', '/std:c++20')
+        Libs = @('d3d11.lib', 'dxgi.lib', 'dwmapi.lib', 'windowsapp.lib', 'user32.lib')
     }
     @{
         Source = 'MaskMatch.c'
         Output = 'MaskMatch.dll'
+        Flags = @()
         Libs = @()
     }
 )
+
+$cmdExe = Join-Path $env:SystemRoot 'System32\cmd.exe'
 
 $built = 0
 foreach ($job in $jobs) {
@@ -46,11 +50,15 @@ foreach ($job in $jobs) {
     try {
         $object = Join-Path $work 'obj.obj'
         $output = Join-Path $work $job.Output
-        $command = "cl /nologo /MT /O2 /W3 /LD /EHsc `"$source`" /Fo`"$object`" /Fe`"$output`""
+        $command = "cl /nologo /MT /O2 /W3 /LD"
+        if ($job.Flags.Count -gt 0) {
+            $command += ' ' + ($job.Flags -join ' ')
+        }
+        $command += " `"$source`" /Fo`"$object`" /Fe`"$output`""
         if ($job.Libs.Count -gt 0) {
             $command += ' /link ' + ($job.Libs -join ' ')
         }
-        & cmd.exe /d /s /c "`"$vcvars`" >nul && $command"
+        & $cmdExe /d /s /c "`"$vcvars`" >nul && $command"
         if ($LASTEXITCODE -ne 0) {
             throw "cl failed for $($job.Source) (exit $LASTEXITCODE)"
         }

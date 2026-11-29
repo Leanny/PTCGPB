@@ -76,6 +76,7 @@ Txt_OcrLanguage:OCR 語言：
 Txt_ClientLanguage:遊戲語言
 Txt_InstanceLaunchDelay:開啟模擬器延遲：
 Txt_autoLaunchMonitor:啟用監視器
+Txt_useFastScreenCapture:使用快速螢幕擷取
 ExtraSettingsHeading:進階設定
 Msg_UnopenedPackTitle:GP 測試：未開包模式
 Msg_UnopenedPack_p1:僅在此帳號仍至少還有一個尚未開啟的增益包時，才可使用未開包模式。

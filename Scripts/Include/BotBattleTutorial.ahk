@@ -113,6 +113,7 @@ BTT_DevY(wy) {
 
 BTT_DevTap(dx, dy) {
     adbWriteRaw("input tap " . dx . " " . dy)
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 
@@ -213,6 +214,9 @@ BTT_HandDll() {
     if (tried)
         return path
     tried := true
+    ; Same switch as RegionCap_DllPath: without it BTT_Match uses the normal needle search.
+    if (!FastScreenCaptureEnabled())
+        return path
     candidate := A_ScriptDir . "\Include\RegionCap.dll"
     if (FileExist(candidate) && DllCall("LoadLibrary", "Str", candidate, "Ptr"))
         path := candidate

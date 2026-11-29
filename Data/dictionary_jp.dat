@@ -76,6 +76,7 @@ Txt_OcrLanguage:OCR言語：
 Txt_ClientLanguage:クライアント
 Txt_InstanceLaunchDelay:エミュレータ起動遅延:
 Txt_autoLaunchMonitor:モニター自動起動
+Txt_useFastScreenCapture:高速画面キャプチャを使用
 ExtraSettingsHeading:追加設定
 Msg_UnopenedPackTitle:GP テスト：未開封パックモード
 Msg_UnopenedPack_p1:未開封のブースターパックが少なくとも 1 つ残っているアカウントでのみ、このモードを使ってください。

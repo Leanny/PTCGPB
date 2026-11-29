@@ -1105,6 +1105,7 @@ adbClick(X, Y) {
     }
     ADB_LogTrace("adbClick logical=(" . X . "," . Y . ") command=" . clickCommands[key])
     adbWriteNoWait(clickCommands[key])
+    ImageFrameCache_Invalidate()
     lastClickTime := A_TickCount
 }
 
@@ -1112,6 +1113,7 @@ adbInput(name) {
     prof := Prof_Scope(A_ThisFunc)
     ADB_LogTrace("adbInput chars=" . StrLen(name))
     adbWriteRaw("input text " . name)
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 
@@ -1125,6 +1127,7 @@ adbInputEvent(event) {
         ; It's a single key event (e.g., "67")
         adbWriteNoWait("input keyevent " . event)
     }
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 
@@ -1133,6 +1136,7 @@ adbSwipe(params) {
     prof := Prof_Scope(A_ThisFunc)
     ADB_LogTrace("adbSwipe params=" . params)
     adbWriteRaw("input swipe " . params)
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 
@@ -1143,6 +1147,7 @@ adbGesture(params) {
     ; Example params (a 2-second hold-drag from a lower to an upper Y-coordinate): 0 2000 138 380 138 90 138 90
     ADB_LogTrace("adbGesture params=" . params)
     adbWriteRaw("input touchscreen gesture " . params)
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 

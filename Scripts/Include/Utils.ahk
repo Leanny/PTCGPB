@@ -1141,12 +1141,29 @@ HasVal(haystack, needle) {
     return 0
 }
 
+; Tools & System setting "Use fast screen capture" (useFastScreenCapture, on by default).
+; Off: RegionCap.dll is not loaded and every capture uses the full-window fallback.
+FastScreenCaptureEnabled() {
+    global botConfig
+    if (!IsObject(botConfig))
+        return true
+    return (botConfig.get("useFastScreenCapture") != "0")
+}
+
 ; RegionCap.dll copies one client rectangle from MuMu's own surface.
+; Returns "" when the setting is off or the DLL can't be loaded; callers then use the full-window fallback.
 RegionCap_DllPath() {
     static path := "", tried := false
     if (tried)
         return path
     tried := true
+    if (!FastScreenCaptureEnabled()) {
+        if (IsFunc("LogInfo")) {
+            logFn := "LogInfo"
+            %logFn%("Fast screen capture is turned off in Tools & System settings; using full window capture")
+        }
+        return path
+    }
     candidate := A_ScriptDir . "\Include\RegionCap.dll"
     if (!FileExist(candidate))
         candidate := A_ScriptDir . "\Scripts\Include\RegionCap.dll"
@@ -1229,21 +1246,56 @@ ImageSearchClient(pNeedle, x1, y1, x2, y2, variation, ByRef outPos, yBias := "",
         return vRet
     }
     static warned := false
-    if (!warned) {
+    ; With the setting off, RegionCap_DllPath already logged why; the warning is only for a missing/failing DLL.
+    if (!warned && FastScreenCaptureEnabled()) {
         warned := true
         if (IsFunc("LogWarn")) {
             logFn := "LogWarn"
             %logFn%("Region capture unavailable; falling back to a full window capture")
         }
     }
-    pBitmap := from_window(hwnd)
+    ; Shared full-window frame (owned by the cache, do not dispose here). One capture now serves the
+    ; needle, the error popups and the extra checks of a pass instead of one capture per search.
+    pBitmap := ImageFrameCache_Get(hwnd)
     if (!pBitmap)
         return 0
     searchFn := "Gdip_ImageSearch"
     vRet := %searchFn%(pBitmap, needleBmp, outPos, x1, y1, x2, y2, variation, "", 1, instances)
-    disposeFn := "Gdip_DisposeImage"
-    %disposeFn%(pBitmap)
     return vRet
+}
+
+; Full-window frame cache for the ImageSearchClient fallback (RegionCap.dll missing or failing).
+; A frame is reused for up to maxAgeMs and dropped on every input (ImageFrameCache_Invalidate is called
+; by adbClick, adbInputEvent, adbSwipe, adbInput and adbGesture), so a search after a click never sees
+; the screen from before it. Polling loops (100+ ms apart) still get a fresh frame each pass.
+ImageFrameCache_Get(hwnd) {
+    return ImageFrameCache_Op("get", hwnd)
+}
+
+ImageFrameCache_Invalidate() {
+    ImageFrameCache_Op("invalidate")
+}
+
+ImageFrameCache_Op(op, hwnd := 0) {
+    static frame := 0, frameHwnd := 0, frameTick := 0, maxAgeMs := 50
+    disposeFn := "Gdip_DisposeImage"
+
+    if (op = "invalidate") {
+        if (frame)
+            %disposeFn%(frame)
+        frame := 0
+        return 0
+    }
+
+    if (frame && frameHwnd = hwnd && (A_TickCount - frameTick) < maxAgeMs)
+        return frame
+
+    if (frame)
+        %disposeFn%(frame)
+    frame := from_window(hwnd)
+    frameHwnd := hwnd
+    frameTick := A_TickCount
+    return frame
 }
 
 ImageSearchClient_Shift(ByRef outPos, x1, y1) {

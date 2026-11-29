@@ -70,6 +70,7 @@
         , "debugMode": 0
         , "disableFailsafe": 0
         , "logLevel": "info"
+        , "useFastScreenCapture": 1
         , "verboseLogging": 0
         , "stopPreference": ""
         , "stopPreferenceSingle": ""

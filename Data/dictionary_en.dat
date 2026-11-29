@@ -76,6 +76,7 @@ Txt_OcrLanguage:OCR:
 Txt_ClientLanguage:Client
 Txt_InstanceLaunchDelay:Launch MuMu Delay:
 Txt_autoLaunchMonitor:Auto-open Monitor
+Txt_useFastScreenCapture:Use fast screen capture
 ExtraSettingsHeading:Extra Settings
 Msg_UnopenedPackTitle:GP Test: Unopened Pack mode
 Msg_UnopenedPack_p1:Only use Unopened Pack mode if this account still has at least one booster pack that you haven't opened.
