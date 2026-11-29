@@ -72,10 +72,6 @@ WaitForPackPointButtonFromHome(clickX, clickY, context := "") {
         Delay(0.5)
         if(FindOrLoseImage("Pack_PackPointButton", 0, failSafeTime))
             return true
-        if(FindOrLoseImage("Pack_SpecialPackNotification", 0, failSafeTime)) {
-            adbClick_wbb(37, 378)
-            Delay(1)
-        }
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Waiting for Points`n(" . failSafeTime . "/90 seconds)")
     }
@@ -494,9 +490,6 @@ SelectPack(HG := false) {
                 LogThrottled("info", "cantOpenMorePacks", "Not enough pack points or hourglasses to open more packs | pack=" . session.get("openPack"))
             } else if(FindOrLoseImage("Pack_HourglassImageAfterOpenPackClick", 0, 1) || FindOrLoseImage("Pack_HourglassAndPokeGoldImageAfterOpenPackClick", 0, 1)) {
                 adbClick_wbb(205, 458)  ; Handle unexpected HG pack confirmation
-            } else if(FindOrLoseImage("Pack_SpecialPackNotification", 0, failSafeTime)) {
-                adbClick_wbb(37, 378)
-                Delay(1)
             } else if(FindOrLoseImage("Common_AlertForAppCrachDuringOpenPack", 0)) {
                 ; Handle restart caused due to network error
                 adbClick_wbb(139, 371)
@@ -621,22 +614,30 @@ PackOpening(tenPackOpening := false) {
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
+    packAfterOpenNeedles := ["Pack_SkipButtonAfterOpenPack", "Pack_SkipButtonAfterOpenPack2", "Pack_NextButtonAfterOpenPack", "Next2", "Pack_BackButtonInSelectPackScreen", "Create_TutorialUseResourceForOpenPack"]
+    lastClicked := ""
+    lastClickTick := 0
     Loop {
-        Delay(4)
+        WaitForPostPackScreen(packAfterOpenNeedles, lastClicked, lastClickTick, failSafeTime, "PackOpening")
         if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, failSafeTime)) {
             adbClick_wbb(247, 500)
+            lastClicked := "Pack_SkipButtonAfterOpenPack"
+            lastClickTick := A_TickCount
             Delay(1)
         } else if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, failSafeTime)) {
             adbClick_wbb(256, 505)
+            lastClicked := "Pack_SkipButtonAfterOpenPack2"
+            lastClickTick := A_TickCount
             Delay(1)
         } else if(FindOrLoseImage("Pack_NextButtonAfterOpenPack", 0, failSafeTime)) {
             adbClick_wbb(146, 489) ;146, 494
+            lastClicked := "Pack_NextButtonAfterOpenPack"
+            lastClickTick := A_TickCount
             Delay(1)
         } else if(FindOrLoseImage("Next2", 0, failSafeTime)) {
             adbClick_wbb(146, 489) ;146, 494
-            Delay(1)
-        } else if(FindOrLoseImage("Pack_SpecialPackNotification", 0, failSafeTime)) {
-            adbClick_wbb(37, 378)
+            lastClicked := "Next2"
+            lastClickTick := A_TickCount
             Delay(1)
         } else if(FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, failSafeTime)) {
             break
@@ -644,6 +645,8 @@ PackOpening(tenPackOpening := false) {
             break
         } else {
             adbClick_wbb(146, 489) ;146, 494
+            lastClicked := ""
+            lastClickTick := A_TickCount
             Delay(1)
         }
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
@@ -692,10 +695,6 @@ HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
         failsafeClickExecuted := false
         recoveredPackOpening := false
         Loop {
-            if(FindOrLoseImage("Pack_SpecialPackNotification", 0, failSafeTime)) {
-                adbClick_wbb(37, 378)
-                Delay(1)
-            }
             if (RecoverPackOpeningToMainIfNeeded("HourglassOpeningConfirmation")) {
                 SelectPack(recoveryPack)
                 if(session.get("cantOpenMorePacks"))
@@ -830,25 +829,32 @@ HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
+    hourglassAfterOpenNeedles := ["Pack_SkipButtonAfterOpenPack", "Pack_NextButtonAfterOpenPack", "Next2", "Pack_BackButtonInSelectPackScreen"]
+    lastClicked := ""
+    lastClickTick := 0
     Loop {
-        Delay(4)
-        if(FindOrLoseImage("Pack_SpecialPackNotification", 0, failSafeTime)) {
-            adbClick_wbb(37, 378)
-            Delay(1)
-        }
+        WaitForPostPackScreen(hourglassAfterOpenNeedles, lastClicked, lastClickTick, failSafeTime, "HourglassOpening")
         if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, failSafeTime)) {
             adbClick_wbb(239, 497)
+            lastClicked := "Pack_SkipButtonAfterOpenPack"
+            lastClickTick := A_TickCount
             Delay(1)
         } else if(FindOrLoseImage("Pack_NextButtonAfterOpenPack", 0, failSafeTime)) {
             adbClick_wbb(146, 494)
+            lastClicked := "Pack_NextButtonAfterOpenPack"
+            lastClickTick := A_TickCount
             Delay(1)
         } else if(FindOrLoseImage("Next2", 0, failSafeTime)) {
             adbClick_wbb(146, 494)
+            lastClicked := "Next2"
+            lastClickTick := A_TickCount
             Delay(1)
         } else if(FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, failSafeTime)) {
             break
         } else {
             adbClick_wbb(146, 494)
+            lastClicked := ""
+            lastClickTick := A_TickCount
             Delay(1)
         }
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
@@ -858,6 +864,42 @@ HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
     }
 
     CardDetection_FlushPendingGodPack()
+}
+
+WaitForPostPackScreen(needles, lastClicked, lastClickTick, failSafeTime, logContext := "") {
+    prof := Prof_Scope(A_ThisFunc)
+    global botConfig
+
+    maxMs := botConfig.get("Delay") * 4
+    sameButtonGapMs := 600
+    pollMs := 150
+    startTick := A_TickCount
+    found := ""
+    Loop {
+        sameButtonAllowed := (lastClicked = "" || (A_TickCount - lastClickTick) >= sameButtonGapMs)
+        for _, needle in needles {
+            if (needle = lastClicked && !sameButtonAllowed)
+                continue
+            if (FindOrLoseImage(needle, 0, failSafeTime, 20, true)) {
+                found := needle
+                break
+            }
+        }
+        if (found != "")
+            break
+        remaining := maxMs - (A_TickCount - startTick)
+        if (remaining <= 0)
+            break
+        Sleep, % Min(pollMs, remaining)
+    }
+
+    if (ShouldLog("trace")) {
+        sinceClick := lastClickTick ? (A_TickCount - lastClickTick) : -1
+        LogTrace("[" . A_ScriptName . "] PostPack " . logContext . " found=" . (found = "" ? "none" : found)
+            . " waitMs=" . (A_TickCount - startTick) . " lastClicked=" . (lastClicked = "" ? "-" : lastClicked)
+            . " sinceClickMs=" . sinceClick, "ADB.txt")
+    }
+    return found
 }
 
 ReceiveGiftExtended() {
@@ -893,6 +935,19 @@ ReceiveGiftExtended() {
         if(failSafeTime > 45)
             break
     }
+
+    ; Double-check with the helper: a claimable badge for only a theme deck recipe is not worth claiming.
+    ; If the helper fails, keep the image-based result.
+    if (foundClaimable) {
+        presents := GetPtcgpbPresents()
+        if (IsObject(presents)) {
+            if (presents.Length() = 0 || (presents.Length() = 1 && presents[1] = "theme_deck_recipe")) {
+                LogDebug("ReceiveGiftExtended: nothing worth claiming (presents=" . presents.Length() . ")")
+                foundClaimable := false
+            }
+        }
+    }
+
     failSafeTime := 0
     if(!foundClaimable) {
         if(foundClaimedAll || (elapsedSeconds >= minClaimableWaitSeconds && FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25)))

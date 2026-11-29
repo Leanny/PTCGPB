@@ -118,6 +118,43 @@ PackMethod_ConsumeStayOnPackScreen() {
 }
 
 ;-------------------------------------------------------------------------------
+; Friend request rate limit: max 10 requests per 60s window, window starts at first send
+;-------------------------------------------------------------------------------
+global frWindowStart := 0
+global frWindowCount := 0
+
+FriendRequestRateLimit_Gate() {
+    global frWindowStart, frWindowCount, session
+
+    if (frWindowStart && (A_TickCount - frWindowStart) >= 60000) {
+        frWindowStart := 0
+        frWindowCount := 0
+    }
+    if (frWindowCount < 10)
+        return
+
+    Loop {
+        remaining := Ceil((60000 - (A_TickCount - frWindowStart)) / 1000)
+        if (remaining <= 0)
+            break
+        CreateStatusMessage("Friend request limit (10/60s)`nNext slot in " . remaining . "s")
+        writeLastActivityEpoch(session.get("scriptName"), 4000)
+        Sleep, 1000
+    }
+    frWindowStart := 0
+    frWindowCount := 0
+    session.set("failSafe", A_TickCount)
+}
+
+FriendRequestRateLimit_Record() {
+    global frWindowStart, frWindowCount
+
+    if (!frWindowStart)
+        frWindowStart := A_TickCount
+    frWindowCount += 1
+}
+
+;-------------------------------------------------------------------------------
 ; AddFriends - Add friends from friend code list
 ;-------------------------------------------------------------------------------
 AddFriends(renew := false, getFC := false) {
@@ -249,7 +286,9 @@ AddFriends(renew := false, getFC := false) {
             }
             Delay(1)
             if(FindOrLoseImage("Friend_RequestButtonInSearchResult", 0, failSafeTime, 80)) {
+                FriendRequestRateLimit_Gate()
                 adbClick_wbb(243, 258)
+                FriendRequestRateLimit_Record()
                 MarkFriendCleanupPending("Friend request submitted")
                 Delay(1)
                 gosub, WaitAfterFriendRequestSend
@@ -261,7 +300,9 @@ AddFriends(renew := false, getFC := false) {
             }
             else if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, failSafeTime)) {
                 LogToFile("Friend details request button detected during AddFriends | index=" . friendIDIdx)
+                FriendRequestRateLimit_Gate()
                 adbClick_wbb(143, 407)
+                FriendRequestRateLimit_Record()
                 MarkFriendCleanupPending("Friend request submitted from details")
                 Delay(1)
 
@@ -287,6 +328,7 @@ AddFriends(renew := false, getFC := false) {
                         && FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, failSafeTime, , true)
                         && !FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, failSafeTime, , true)) {
                         adbClick_wbb(143, 407)
+                        FriendRequestRateLimit_Record()
                         MarkFriendCleanupPending("Friend request resubmitted from details")
                         isSendReqeest := true
                     }
@@ -328,7 +370,9 @@ AddFriends(renew := false, getFC := false) {
                         break
                     }
                     Delay(1) ; otherwise it will sometimes click before UI finishes loading
+                    FriendRequestRateLimit_Gate()
                     adbClick_wbb(243, 258)
+                    FriendRequestRateLimit_Record()
                     MarkFriendCleanupPending("Friend request renewed")
                     gosub, WaitAfterFriendRequestSend
                 }
@@ -478,6 +522,7 @@ AddFriends(renew := false, getFC := false) {
             && !FindOrLoseImage("Friend_WithdrawButton", 0, failSafeTime, , true)
             && !FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, failSafeTime, , true)) {
             adbClick_wbb(243, 258)
+            FriendRequestRateLimit_Record()
             MarkFriendCleanupPending("Friend request resubmitted")
             isSendReqeest := true
         }
@@ -1142,26 +1187,10 @@ GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
         if (DismissFriendFlowBlockingPopup("Goto friends screen"))
             continue
 
-        if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime, , true)) {
-            if(FindOrLoseImage("Common_ColorChangeButton2", 0, , 80)) {
-                adbClick_wbb(200, 80)
-            }
-            if(!IsSocialHubReadyForFriends()) {
-                failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-                Delay(0.5)
-                CreateStatusMessage("Waiting for Social hub`n(" . failSafeTime . "/45 seconds)")
-                continue
-            }
-
-            ; If main screen(social): Click friends button
-            adbClick_wbb(38, 470)
-        }
-        else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime, , true)) {
-            ; If friends list screen: Click Search button
-            adbClick_wbb(240, 120)
-            Delay(1)
-        }
-        else if(FindOrLoseImage("Friend_SearchFriendButton", 0, failSafeTime, , true)) {
+        ; List and search win over the Social tab icon. That icon stays lit
+        ; while the friends list opens, so checking it first used to wait, then
+        ; miss Add/Search for a frame and blind-tap the third friend row.
+        if(FindOrLoseImage("Friend_SearchFriendButton", 0, failSafeTime, , true)) {
             if(!isKeepSearch){
                 Loop {
                     if (DismissFriendFlowBlockingPopup("Leaving friend search"))
@@ -1188,13 +1217,31 @@ GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
             if(mainLoopBreak)
                 break
         }
-        else{
-            if(!skipTutorialProc) {
-                if(TryHandleTradeTutorial(failSafeTime))
-                    continue
-                else if(!TryDismissSocialFirstTutorial(failSafeTime))
-                    adbClick_wbb(155, 425)
+        else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime, , true)) {
+            ; If friends list screen: Click Search button
+            adbClick_wbb(240, 120)
+            Delay(1)
+        }
+        else if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime, , true)) {
+            if(!IsSocialHubReadyForFriends()) {
+                failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+                Delay(0.5)
+                CreateStatusMessage("Waiting for Social hub`n(" . failSafeTime . "/45 seconds)")
+                continue
             }
+
+            if(FindOrLoseImage("Common_ColorChangeButton2", 0, , 80)) {
+                adbClick_wbb(200, 80)
+            }
+            ; If main screen(social): Click friends button
+            adbClick_wbb(38, 470)
+        }
+        else if(!skipTutorialProc) {
+            ; No per-frame tap. (155, 425) sits on the third friend once the
+            ; list is drawn but Add/Search have not matched yet.
+            if(TryHandleTradeTutorial(failSafeTime))
+                continue
+            TryDismissSocialFirstTutorial(failSafeTime)
         }
         Delay(0.25)
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
