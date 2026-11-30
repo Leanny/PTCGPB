@@ -1933,7 +1933,7 @@ ParseFriendInfo(ByRef friendCode, ByRef friendName, ByRef parseFriendCodeResult,
         if (!parseFriendCodeResult)
             parseFriendCodeResult := ParseFriendInfoLoop(fullScreenshotFile, 265, 57, 240, 28, "0123456789", "^\d{16}$", friendCode)
         if (includesIdsAndNames && !parseFriendNameResult)
-            parseFriendNameResult := ParseFriendInfoLoop(fullScreenshotFile, 107, 427, 325, 46, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", "^[a-zA-Z0-9]{5,20}$", friendName)
+            parseFriendNameResult := ParseFriendInfoLoop(fullScreenshotFile, 107, 427, 325, 46, "", "^.{1,20}$", friendName, RapidOcr_TagFromClientLang())
         if (parseFriendCodeResult && (!includesIdsAndNames || parseFriendNameResult))
             break
 
@@ -1948,39 +1948,8 @@ ParseFriendInfo(ByRef friendCode, ByRef friendName, ByRef parseFriendCodeResult,
 }
 
 ; Attempts to extract and validate text from a specified region of a screenshot using OCR.
-ParseFriendInfoLoop(screenshotFile, x, y, w, h, allowedChars, validPattern, ByRef output) {
-    ; ------------------------------------------------------------------------------
-    ; The function crops, formats, and scales the screenshot, runs OCR,
-    ; and checks if the result matches a valid pattern. It loops through multiple
-    ; scaling factors to improve OCR accuracy.
-    ;
-    ; Parameters:
-    ;   screenshotFile (String)   - The path to the screenshot file to process.
-    ;   x (Integer)               - The X-coordinate of the crop region.
-    ;   y (Integer)               - The Y-coordinate of the crop region.
-    ;   w (Integer)               - The width of the crop region.
-    ;   h (Integer)               - The height of the crop region.
-    ;   allowedChars (String)     - A list of allowed characters for OCR filtering.
-    ;   validPattern (String)     - A regular expression pattern to validate the OCR result.
-    ;   output (ByRef)            - A reference variable to store the OCR output text.
-    ;
-    ; Returns:
-    ;   (Boolean) - True if valid text was found and matched the pattern, false otherwise.
-    ; ------------------------------------------------------------------------------
-    success := False
-    blowUp := [200, 500, 1000, 2000, 100, 250, 300, 350, 400, 450, 550, 600, 700, 800, 900]
-    Loop, % blowUp.Length() {
-        ; Get the formatted pBitmap
-        pBitmap := CropAndFormatForOcr(screenshotFile, x, y, w, h, blowUp[A_Index])
-        ; Run OCR
-        output := GetTextFromBitmap(pBitmap, allowedChars)
-        ; Validate result
-        if (RegExMatch(output, validPattern)) {
-            success := True
-            break
-        }
-    }
-    return success
+ParseFriendInfoLoop(screenshotFile, x, y, w, h, allowedChars, validPattern, ByRef output, ocrTag := "") {
+    return RefinedOCRText(screenshotFile, x, y, w, h, allowedChars, validPattern, output, ocrTag)
 }
 
 ; FriendAccount class that holds information about a friend account, including the account's code (ID) and name.

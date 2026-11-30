@@ -1823,25 +1823,8 @@ ShowToolsAndSystemSettings:
     Gui, ToolsAndSystemSelect:Add, Edit, vui_folderPath_Popup w170 x%col2X% y%yPos2% h20 -E0x200 Background2A2A2A cWhite, % mumuFolderPath
     yPos2 += 30
 
-    ocrTextY := yPos2 + 2
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%ocrTextY% %sectionColor%, OCR:
-    ocrLanguageList := "en|zh|es|de|fr|ja|ru|pt|ko|it|tr|pl|nl|sv|ar|uk|id|vi|th|he|cs|no|da|fi|hu|el|zh-TW"
-    defaultOcrLang := 1
-    if (botConfig.get("ocrLanguage") != "") {
-        index := 0
-        Loop, Parse, ocrLanguageList, |
-        {
-            index++
-            if (A_LoopField = botConfig.get("ocrLanguage")) {
-                defaultOcrLang := index
-                break
-            }
-        }
-    }
-    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_ocrLanguage_Popup choose%defaultOcrLang% x255 y%yPos2% w40 Background2A2A2A cWhite, %ocrLanguageList%
-
     clientTextY := yPos2 + 2
-    Gui, ToolsAndSystemSelect:Add, Text, x305 y%clientTextY% %sectionColor%, Client:
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%clientTextY% %sectionColor%, Client:
     clientLanguageList := "en|es|fr|de|it|pt|jp|ko|cn"
     defaultClientLang := 1
     if (botConfig.get("clientLanguage") != "") {
@@ -1855,7 +1838,7 @@ ShowToolsAndSystemSettings:
             }
         }
     }
-    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_clientLanguage_Popup choose%defaultClientLang% x345 y%yPos2% w40 Background2A2A2A cWhite, %clientLanguageList%
+    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_clientLanguage_Popup choose%defaultClientLang% x265 y%yPos2% w40 Background2A2A2A cWhite, %clientLanguageList%
     yPos2 += 30
 
     Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, % dict["Txt_InstanceLaunchDelay"]
@@ -1972,7 +1955,6 @@ saveToolsAndSystemSettings:
     botConfig.set("RowGap", ui_RowGap_Popup, "ToolsAndSystem")
     botConfig.set("StartOffset", ui_StartOffset_Popup, "ToolsAndSystem")
     botConfig.set("folderPath", ui_folderPath_Popup, "ToolsAndSystem")
-    botConfig.set("ocrLanguage", ui_ocrLanguage_Popup, "ToolsAndSystem")
     botConfig.set("clientLanguage", ui_clientLanguage_Popup, "ToolsAndSystem")
     botConfig.set("instanceLaunchDelay", ui_instanceLaunchDelay_Popup, "ToolsAndSystem")
     botConfig.set("stopBeforeDailyResetMin", ui_stopBeforeDailyResetMin_Popup, "ToolsAndSystem")
@@ -2283,11 +2265,11 @@ Save:
         return
     }
 
-    ; Battle Tutorial reads the mission list with RapidOCR. Without the engine
-    ; every account fails and is retried forever, so refuse to start instead.
-    if (botConfig.get("deleteMethod") = "Battle Tutorial" && !RapidOcr_EnsureInstalled()) {
-        LogWarn("Start blocked: Battle Tutorial needs RapidOCR, which is not installed")
-        MsgBox, 0x40010, RapidOCR Required, Battle Tutorial mode needs the RapidOCR engine, which is not installed.`n`nClick Start again to download it, or choose a different mode.
+    ; Pack stats, shinedust, friend-name OCR, GP Test, Battle Tutorial, and
+    ; Collection Share need RapidOCR. Prompt to download if missing.
+    if (!RapidOcr_EnsureInstalled()) {
+        LogWarn("Start blocked: RapidOCR is not installed")
+        MsgBox, 0x40010, RapidOCR Required, The RapidOCR engine is not installed.`n`nClick Start again to download it.
         return
     }
 
@@ -3141,8 +3123,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_RowGap_Popup", "RowGap", "Vertical gap in pixels between rows of instance windows.")
     HelpTT_Add("ui_StartOffset_Popup", "StartOffset", "Horizontal offset in pixels applied to the start of every instance window (default 5).")
     HelpTT_Add("ui_folderPath_Popup", "folderPath", "MuMuPlayer installation folder. It is normally detected automatically from the current MuMuPlayer configuration.`nCommon location: C:\Program Files\Netease")
-    HelpTT_Add("ui_ocrLanguage_Popup", "ocrLanguage", "Language used by OCR to read text in the game (set it as your Windows display language for best results).")
-    HelpTT_Add("ui_clientLanguage_Popup", "clientLanguage", "Language your game client is set to.")
+    HelpTT_Add("ui_clientLanguage_Popup", "clientLanguage", "Language your game client is set to. Also selects the RapidOCR model used when reading CJK account/friend names.")
     HelpTT_Add("ui_instanceLaunchDelay_Popup", "instanceLaunchDelay", "Seconds to wait between launching one MuMu instance and the next.")
     HelpTT_Add("ui_stopBeforeDailyResetMin_Popup", "stopBeforeDailyResetMin", "Minutes before the daily reset (06:00 UTC) at which Main.ahk stops itself.`n0 or empty = disabled. Applies when Main is running; it checks continuously, no restart needed.")
     HelpTT_Add("ui_autoLaunchMonitor_Popup", "autoLaunchMonitor", "When enabled, opens the Monitor when the bot starts.`nThe Monitor watches all instances and restarts any that get stuck.")
