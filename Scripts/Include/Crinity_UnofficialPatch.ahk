@@ -44,6 +44,29 @@ IsFindingMainUiVisible() {
         || FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, , , true)
 }
 
+; Title Welcome (Tap to Start). Welcome Back is a later popup and is not this screen.
+; Variation 30 matches the boot gate, so a Welcome the boot saw is tapped here too.
+IsTitleWelcomeScreen() {
+    return FindOrLoseImage("Create_WelcomePopup", 0, 0, 30, true)
+        || FindOrLoseImage("Boot_Welcome", 0, 0, 30, true)
+        || FindOrLoseImage("Boot_Welcome2", 0, 0, 30, true)
+}
+
+TapToStartFromWelcome() {
+    adbClick_wbb(140, 450)
+    CreateStatusMessage("Entering game from Welcome...")
+}
+
+; Bottom nav is actually on screen: Home, Social, Battle, or My Cards.
+; Mode clicks (pack, Social tab, Battle tab, Home tab) wait for this.
+IsMainNavConfirmed() {
+    return IsFindingMainUiVisible()
+        || FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, 0, , true)
+        || FindOrLoseImage("Common_InactiveSocialInMainMenu", 0, 0, , true)
+        || FindOrLoseImage("Common_ActivatedMyCardsInMainMenu", 0, 0, , true)
+        || FindOrLoseImage("Battle_Activated", 0, 0, , true)
+}
+
 ; Pack-crash recovery dialog that appears after Welcome Back pages during Finding.
 TryDismissPackOpeningRecoveryFinding(failSafeTime := 0) {
     if (FindOrLoseImage("Common_AlertForAppCrachDuringOpenPack", 0, 0, , true)) {
@@ -200,12 +223,11 @@ waitForAppBootScreen() {
 
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         ; Boot only: Welcome / setup / already in main. Welcome Back is handled later while Finding.
-        if (FindOrLoseImage("Boot_Welcome", 0, 0, 30, true)) {
-            LogInfo("Boot gate: Welcome title screen ready", "ADB.txt")
-            return true
-        }
-        if (FindOrLoseImage("Boot_Welcome2", 0, 0, 30, true)) {
-            LogInfo("Boot gate: Welcome title screen ready", "ADB.txt")
+        ; Seeing Welcome is not enough to leave: Tap to Start is what dismisses the title screen.
+        if (IsTitleWelcomeScreen()) {
+            LogInfo("Boot gate: Welcome title screen ready — Tap to Start", "ADB.txt")
+            TapToStartFromWelcome()
+            Delay(2)
             return true
         }
         if (FindOrLoseImage("Create_CinematicBackground", 0, , , true)) {
@@ -382,8 +404,30 @@ startPreProcess(methodType){
             continue
         }
 
-        adbClick_wbb(clickX, clickY)
-        Delay(0.5)
+        ; Still on title Welcome: Tap to Start again. Home / Social / Battle stay withheld.
+        if (IsTitleWelcomeScreen()) {
+            TapToStartFromWelcome()
+            Delay(2)
+            continue
+        }
+
+        ; Quit dialog covering Welcome. ESC on that screen opens it; Cancel, then Tap to Start.
+        if (FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true) && !IsMainNavConfirmed()) {
+            adbClick_wbb(75, 365)
+            Delay(1)
+            TapToStartFromWelcome()
+            Delay(2)
+            continue
+        }
+
+        ; Country setup has no bottom nav. Every other mode click is a nav or
+        ; home-pack tap, and it waits until Home, Social, Battle, or My Cards is confirmed.
+        if (methodType = "Create Bots (13P)" || IsMainNavConfirmed()) {
+            adbClick_wbb(clickX, clickY)
+            Delay(0.5)
+        } else {
+            Delay(0.5)
+        }
 
         if(methodType = "Inject Wonderpick 96P+"){
             if(FindOrLoseImage(needleName, 0, , , true))
