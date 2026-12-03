@@ -46,6 +46,12 @@ global session := new Session()
 global botConfig := new BotConfig()
 botConfig.loadSettingsToConfig("ALL")
 session.set("disableFailsafe", botConfig.get("disableFailsafe")) ; Debug aid: freezes failsafe timers
+
+; Fast screen capture is unreliable on Windows 10: force it off for this run if the settings have it on.
+if (IsWindows10() && botConfig.get("useFastScreenCapture") = "1") {
+    botConfig.set("useFastScreenCapture", 0, "ToolsAndSystem")
+    LogWarn("useFastScreenCapture was enabled but is not supported on Windows 10 (OS=" . A_OSVersion . "); deactivated for this run.")
+}
 LogSettingsSnapshotForRun(botConfig.settingsFile)
 
 parsePackData()
@@ -1288,18 +1294,6 @@ FindImageAndClick(needleName := "DEFAULT", clickx := 0, clicky := 0, searchVaria
         }
 
         ErrorCheckInScreen(0)
-
-        if(imageName = "SelectExpansion" || imageName = "ExpansionSeries") {
-            ; the special pack notification popup swallows every click on the expansion screen
-            notifObj := needlesDict.Get("Pack_SpecialPackNotification")
-            Path := imagePath . notifObj.imageName . ".png"
-            pNotifNeedle := GetNeedle(Path)
-            vNotif := Gdip_ImageSearch_wbb(pBitmap, pNotifNeedle, vPosXY, notifObj.coords.startX, notifObj.coords.startY, notifObj.coords.endX, notifObj.coords.endY, searchVariation)
-            if(vNotif = 1) {
-                adbClick_wbb(37, 378)
-                Delay(1)
-            }
-        }
 
         if (imageName = "CommunityShowcase" || imageName = "Add" || imageName = "Search") {
             Path = %imagePath%Tutorial.png
