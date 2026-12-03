@@ -1868,7 +1868,7 @@ ShowToolsAndSystemSettings:
 
     Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("autoLaunchMonitor") ? "Checked" : "") " vui_autoLaunchMonitor_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, % dict["Txt_autoLaunchMonitor"]
     yPos2 += 26
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("useFastScreenCapture") ? "Checked" : "") " vui_useFastScreenCapture_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, % dict["Txt_useFastScreenCapture"]
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (IsWindows10() ? "Disabled" : (botConfig.get("useFastScreenCapture") ? "Checked" : "")) " vui_useFastScreenCapture_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, % dict["Txt_useFastScreenCapture"]
     yPos2 += 26
     if (currentDeleteMethod != "Create Bots (13P)") {
         Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("startCockpitWithBot") ? "Checked" : "") " vui_startCockpitWithBot_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, Auto-open Cockpit
@@ -1977,7 +1977,7 @@ saveToolsAndSystemSettings:
     botConfig.set("instanceLaunchDelay", ui_instanceLaunchDelay_Popup, "ToolsAndSystem")
     botConfig.set("stopBeforeDailyResetMin", ui_stopBeforeDailyResetMin_Popup, "ToolsAndSystem")
     botConfig.set("autoLaunchMonitor", ui_autoLaunchMonitor_Popup, "ToolsAndSystem")
-    botConfig.set("useFastScreenCapture", ui_useFastScreenCapture_Popup, "ToolsAndSystem")
+    botConfig.set("useFastScreenCapture", (IsWindows10() ? 0 : ui_useFastScreenCapture_Popup), "ToolsAndSystem")
     botConfig.set("logLevel", ui_logLevel_Popup, "ToolsAndSystem")
     currentDeleteMethod := botConfig.get("deleteMethod")
     GuiControlGet, selectedDeleteMethod, 1:, ui_deleteMethod
@@ -3146,7 +3146,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_instanceLaunchDelay_Popup", "instanceLaunchDelay", "Seconds to wait between launching one MuMu instance and the next.")
     HelpTT_Add("ui_stopBeforeDailyResetMin_Popup", "stopBeforeDailyResetMin", "Minutes before the daily reset (06:00 UTC) at which Main.ahk stops itself.`n0 or empty = disabled. Applies when Main is running; it checks continuously, no restart needed.")
     HelpTT_Add("ui_autoLaunchMonitor_Popup", "autoLaunchMonitor", "When enabled, opens the Monitor when the bot starts.`nThe Monitor watches all instances and restarts any that get stuck.")
-    HelpTT_Add("ui_useFastScreenCapture_Popup", "useFastScreenCapture", "When enabled, image recognition reads only the needed part of the screen through RegionCap.dll.`nTurn it off if image recognition misbehaves; the bot then captures the whole window instead.`nIf RegionCap.dll is missing, the whole-window capture is used automatically.`nTakes effect when the bot is started.")
+    HelpTT_Add("ui_useFastScreenCapture_Popup", "useFastScreenCapture", "When enabled, image recognition reads only the needed part of the screen for optimized speed. Cannot be enabled on Windows 10.")
     HelpTT_Add("ui_startCockpitWithBot_Popup", "startCockpitWithBot", "When enabled, opens the Cockpit when the bot starts.`nThe Cockpit is a live dashboard with the status and metrics of all running instances.")
     HelpTT_Add("ui_saveToGit_Popup", "saveToGit", "When enabled, commits the selected backup categories to git on the shared backup interval (configured in Backup settings).")
     HelpTT_Add("ui_saveToDisk_Popup", "saveToDisk", "When enabled, copies the selected backup categories to the disk backup folder on the shared backup interval (configured in Backup settings).")

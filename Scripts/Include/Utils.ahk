@@ -1141,13 +1141,20 @@ HasVal(haystack, needle) {
     return 0
 }
 
-; Tools & System setting "Use fast screen capture" (useFastScreenCapture, on by default).
+; Windows 11 still reports A_OSVersion 10.0.x; it is told apart by build number (22000+).
+IsWindows10() {
+    ver := StrSplit(A_OSVersion, ".")
+    return (ver[1] = 10 && ver[2] = 0 && ver[3] < 22000)
+}
+
+; Tools & System setting "Use fast screen capture" (useFastScreenCapture, off by default).
+; Not reliable on Windows 10, so it is always off there.
 ; Off: RegionCap.dll is not loaded and every capture uses the full-window fallback.
 FastScreenCaptureEnabled() {
     global botConfig
-    if (!IsObject(botConfig))
-        return true
-    return (botConfig.get("useFastScreenCapture") != "0")
+    if (!IsObject(botConfig) || IsWindows10())
+        return false
+    return (botConfig.get("useFastScreenCapture") = "1")
 }
 
 ; RegionCap.dll copies one client rectangle from MuMu's own surface.
