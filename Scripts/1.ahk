@@ -1585,8 +1585,7 @@ return
 ; === Single instance stop handlers (GUI button) ===
 StopImmediatelySingle:
     LogUserAction("Stop this instance immediately")
-    targetHwnd := session.get("RememberStopPreferenceSingleHwnd")
-    GuiControlGet, RememberStopPreferenceSingle, , %targetHwnd%
+    Gui, StopConfirm:Submit, NoHide
     if (RememberStopPreferenceSingle) {
         botConfig.set("stopPreferenceSingle", "immediate", "Extra")
         botConfig.saveConfigToSettings("Extra")
@@ -1599,7 +1598,6 @@ return
 StopWaitEndSingle:
     LogUserAction("Stop this instance after run")
     Gui, StopConfirm:Submit, NoHide
-    GuiControlGet, RememberStopPreferenceSingle, , ui_RememberStopPreferenceSingle
     if (RememberStopPreferenceSingle) {
         botConfig.set("stopPreferenceSingle", "wait_end", "Extra")
         botConfig.saveConfigToSettings("Extra")
@@ -1617,8 +1615,7 @@ return
 ; === All instances stop handlers (Shift+F7 from instance 1) ===
 StopImmediatelyAll:
     LogUserAction("Stop all instances immediately")
-    targetHwnd := session.get("RememberStopPreferenceHwnd")
-    GuiControlGet, RememberStopPreference, , %targetHwnd%
+    Gui, StopConfirmAll:Submit, NoHide
     if (RememberStopPreference) {
         botConfig.set("stopPreference", "immediate", "Extra")
         botConfig.saveConfigToSettings("Extra")
@@ -1629,8 +1626,7 @@ return
 
 StopWaitEndAll:
     LogUserAction("Stop all instances after run")
-    targetHwnd := session.get("RememberStopPreferenceHwnd")
-    GuiControlGet, RememberStopPreference, , %targetHwnd%
+    Gui, StopConfirmAll:Submit, NoHide
     if (RememberStopPreference) {
         botConfig.set("stopPreference", "wait_end", "Extra")
         botConfig.saveConfigToSettings("Extra")
@@ -1644,11 +1640,10 @@ return
 
 StopAndKillMuMuAll:
     LogUserAction("Stop all instances and close MuMu")
-    GuiControlGet, RememberStopPreference, , ui_RememberStopPreference
     Gui, StopConfirmAll:Submit, NoHide
     if (RememberStopPreference) {
-        settingsPath := A_ScriptDir . "\..\Settings.ini"
-        IniWrite, kill_mumu, %settingsPath%, UserSettings, stopPreference
+        botConfig.set("stopPreference", "kill_mumu", "Extra")
+        botConfig.saveConfigToSettings("Extra")
     }
     Gui, StopConfirmAll:Destroy
     ; Kill ALL MuMu instances before calling StopAllInstances (which does ExitApp)
