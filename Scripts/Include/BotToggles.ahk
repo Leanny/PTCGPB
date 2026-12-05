@@ -32,7 +32,7 @@ ToggleStop() {
     Gui, StopConfirm:Add, Text, x20 y15 w260 Center, % title
     Gui, StopConfirm:Add, Button, x20 y45 w130 h30 gStopImmediatelySingle, % btnImmediate
     Gui, StopConfirm:Add, Button, x160 y45 w130 h30 gStopWaitEndSingle, % btnWaitEnd
-    Gui, StopConfirm:Add, Checkbox, x20 y85 w260 hwndhRememberStopPreferenceSingle, % chkRemember
+    Gui, StopConfirm:Add, Checkbox, x20 y85 w260 vRememberStopPreferenceSingle hwndhRememberStopPreferenceSingle, % chkRemember
     Gui, StopConfirm:Show, w310 h115, % title
 
     session.set("RememberStopPreferenceSingleHwnd", hRememberStopPreferenceSingle)
@@ -41,7 +41,6 @@ ToggleStop() {
 
 ; ToggleStopAll - For Shift+F7 hotkey (stops ALL instances, only called from instance 1)
 ToggleStopAll() {
-    static ui_RememberStopPreference
     global botConfig, session, dictionaryData
 
     ; Check if user has a saved preference
@@ -81,7 +80,7 @@ ToggleStopAll() {
     Gui, StopConfirmAll:Add, Button, x20 y45 w130 h30 gStopImmediatelyAll, % btnImmediate
     Gui, StopConfirmAll:Add, Button, x160 y45 w130 h30 gStopWaitEndAll, % btnWaitEnd
     Gui, StopConfirmAll:Add, Button, x300 y45 w130 h30 gStopAndKillMuMuAll, % btnKillMumu
-    Gui, StopConfirmAll:Add, Checkbox, x20 y85 w400 hwndhRememberStopPreference, % chkRemember
+    Gui, StopConfirmAll:Add, Checkbox, x20 y85 w400 vRememberStopPreference hwndhRememberStopPreference, % chkRemember
     Gui, StopConfirmAll:Show, w450 h115, % title
 
     session.set("RememberStopPreferenceHwnd", hRememberStopPreference)

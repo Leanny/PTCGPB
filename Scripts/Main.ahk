@@ -741,8 +741,7 @@ return
 StopMainImmediately:
     LogUserAction("Stop Main immediately")
     Gui, StopMain:Submit, NoHide
-    GuiControlGet, RememberStopPreferenceMain, , ui_RememberStopPreferenceMain
-    if (RememberStopPreferenceMain) {
+    if (ui_RememberStopPreferenceMain) {
         settingsPath := A_ScriptDir . "\..\Settings.ini"
         IniWrite, immediate, %settingsPath%, Extra, stopPreferenceMain
     }
@@ -753,12 +752,13 @@ return
 
 StopMainAfterGPTestButton:
     Gui, StopMain:Submit, NoHide
-    Gui, StopMain:Destroy
-    GuiControlGet, RememberStopPreferenceMain, , ui_RememberStopPreferenceMain
-    if (RememberStopPreferenceMain) {
+    if (ui_RememberStopPreferenceMain) {
         settingsPath := A_ScriptDir . "\..\Settings.ini"
         IniWrite, gp_test, %settingsPath%, Extra, stopPreferenceMain
     }
+    Gui, StopMain:Destroy
+    Gosub, StopMainAfterGPTest
+return
 
 StopMainAfterGPTest:
     LogUserAction("Stop Main after GP Test")
