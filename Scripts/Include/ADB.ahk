@@ -898,7 +898,7 @@ adbEnsureShell() {
 ; Reads shell output until the next "done" marker.
 ; status is set to "done", "dead" (shell died and was reinitialized) or "timeout" (shell was replaced).
 ; StdOut.AtEndOfStream blocks until output arrives, so no polling sleep is needed between lines.
-adbReadUntilDone(isReturnning, timeoutMs, ByRef status, command := "") {
+adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "") {
     global session
     result := ""
     status := ""
@@ -945,7 +945,7 @@ adbReadUntilDone(isReturnning, timeoutMs, ByRef status, command := "") {
             return result
         }
 
-        if (isReturnning)
+        if (isReturning)
             result .= line . "`n"
     }
 }
@@ -1022,7 +1022,7 @@ adbWriteNoWait(command) {
     return adbWriteRaw(command)
 }
 
-adbWriteRaw(command, isReturnning := false, timeoutMs := 60000) {
+adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
     prof := Prof_Scope(A_ThisFunc)
     global session
     retries := 0
@@ -1032,13 +1032,13 @@ adbWriteRaw(command, isReturnning := false, timeoutMs := 60000) {
     Loop {
         try {
             adbDrainPendingCommands()
-            ADB_LogTrace("adbWriteRaw send returning=" . (isReturnning ? 1 : 0) . " timeoutMs=" . timeoutMs . " command=" . ADB_RedactCommand(command))
+            ADB_LogTrace("adbWriteRaw send returning=" . (isReturning ? 1 : 0) . " timeoutMs=" . timeoutMs . " command=" . ADB_RedactCommand(command))
             session.get("adbShell").StdIn.WriteLine(command . ";echo done;")
 
             status := ""
-            result := adbReadUntilDone(isReturnning, timeoutMs, status, command)
+            result := adbReadUntilDone(isReturning, timeoutMs, status, command)
             if (status = "done") {
-                if (isReturnning) {
+                if (isReturning) {
                     ADB_LogTrace("adbWriteRaw done outputBytes=" . StrLen(result))
                     return result
                 }
@@ -1047,7 +1047,7 @@ adbWriteRaw(command, isReturnning := false, timeoutMs := 60000) {
             }
 
             if (status = "timeout")
-                return isReturnning ? result : false
+                return isReturning ? result : false
 
             ; status = "dead": the shell was reinitialized, send the command again.
             if(loopCount > 5){
