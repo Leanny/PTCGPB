@@ -678,10 +678,34 @@ CmdRet(sCmd, callBackFuncObj := "", encoding := "") {
         throw "CreateProcess is failed"
     }
     DllCall("CloseHandle", "Ptr", hPipeWrite)
-    VarSetCapacity(sTemp, 4096), nSize := 0
-    while DllCall("ReadFile", "Ptr", hPipeRead, "Ptr", &sTemp, "UInt", 4096, "UIntP", nSize, "UInt", 0) {
-        sOutput .= stdOut := StrGet(&sTemp, nSize, encoding)
-        ( callBackFuncObj && callBackFuncObj.Call(stdOut) )
+
+    ; Watch the child process instead of waiting for the pipe to close: a background process
+    ; it spawned (e.g. the adb server) can inherit the write end and keep it open forever.
+    ; Exit state is sampled before draining, so all output written before exit is read.
+    hProcess := NumGet(PROCESS_INFORMATION)
+    VarSetCapacity(sTemp, 4096)
+    Loop {
+        exited := (DllCall("WaitForSingleObject", "Ptr", hProcess, "UInt", 0, "UInt") = 0)
+        pipeOpen := true
+        Loop {
+            avail := 0
+            if !DllCall("PeekNamedPipe", "Ptr", hPipeRead, "Ptr", 0, "UInt", 0, "Ptr", 0, "UIntP", avail, "Ptr", 0) {
+                pipeOpen := false   ; every writer closed the pipe
+                break
+            }
+            if (avail = 0)
+                break
+            nSize := 0
+            if !DllCall("ReadFile", "Ptr", hPipeRead, "Ptr", &sTemp, "UInt", (avail < 4096 ? avail : 4096), "UIntP", nSize, "Ptr", 0) {
+                pipeOpen := false
+                break
+            }
+            sOutput .= stdOut := StrGet(&sTemp, nSize, encoding)
+            ( callBackFuncObj && callBackFuncObj.Call(stdOut) )
+        }
+        if (exited || !pipeOpen)
+            break
+        DllCall("WaitForSingleObject", "Ptr", hProcess, "UInt", 15, "UInt")
     }
     DllCall("CloseHandle", "Ptr", NumGet(PROCESS_INFORMATION))
     DllCall("CloseHandle", "Ptr", NumGet(PROCESS_INFORMATION, A_PtrSize))
