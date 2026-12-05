@@ -37,6 +37,7 @@ $null = $generatedPackageFiles.Add('Helper/carddb.exe')
 $null = $generatedPackageFiles.Add('Helper/cardimage.exe')
 $null = $generatedPackageFiles.Add('Scripts/Include/RegionCap.dll')
 $null = $generatedPackageFiles.Add('Scripts/Include/MaskMatch.dll')
+$generatedPackageDirs = @('rapidocr/') # downloaded at packaging time, not git-tracked
 $nativeOutputs = @{
     'Scripts/Native/RegionCap.cpp' = 'Scripts/Include/RegionCap.dll'
     'Scripts/Native/MaskMatch.c' = 'Scripts/Include/MaskMatch.dll'
@@ -77,7 +78,16 @@ function Add-PackageFile {
     }
     $relativePath = Get-RelativePath -Path $Path
     if (-not $trackedFiles.Contains($relativePath) -and -not $generatedPackageFiles.Contains($relativePath)) {
-        return $false
+        $generated = $false
+        foreach ($dir in $generatedPackageDirs) {
+            if ($relativePath.StartsWith($dir, [StringComparison]::OrdinalIgnoreCase)) {
+                $generated = $true
+                break
+            }
+        }
+        if (-not $generated) {
+            return $false
+        }
     }
     $Files[$relativePath] = [IO.Path]::GetFullPath($Path)
     return $true
