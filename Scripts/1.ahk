@@ -46,12 +46,6 @@ global session := new Session()
 global botConfig := new BotConfig()
 botConfig.loadSettingsToConfig("ALL")
 session.set("disableFailsafe", botConfig.get("disableFailsafe")) ; Debug aid: freezes failsafe timers
-
-; Fast screen capture is unreliable on Windows 10: force it off for this run if the settings have it on.
-if (IsWindows10() && botConfig.get("useFastScreenCapture") = "1") {
-    botConfig.set("useFastScreenCapture", 0, "ToolsAndSystem")
-    LogWarn("useFastScreenCapture was enabled but is not supported on Windows 10 (OS=" . A_OSVersion . "); deactivated for this run.")
-}
 LogSettingsSnapshotForRun(botConfig.settingsFile)
 
 parsePackData()
@@ -226,6 +220,13 @@ Loop {
     }
     Delay(1)
     CreateStatusMessage("Trying to create button GUI...")
+}
+
+if (botConfig.get("useFastScreenCapture") = "1") {
+    CreateStatusMessage("Testing fast screen capture...")
+    RegionCap_SelfTest(getMuMuHwnd(session.get("winTitle")))
+} else {
+    LogInfo("Fast screen capture is turned off in Tools & System settings; using full window capture")
 }
 
 if(botConfig.get("slowMotion")) {

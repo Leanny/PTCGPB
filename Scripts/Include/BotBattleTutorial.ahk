@@ -210,17 +210,8 @@ BTT_MaskDll() {
 
 ; The window's already-composed surface. No print message, so the window is not asked to redraw.
 BTT_HandDll() {
-    static path := "", tried := false
-    if (tried)
-        return path
-    tried := true
-    ; Same switch as RegionCap_DllPath: without it BTT_Match uses the normal needle search.
-    if (!FastScreenCaptureEnabled())
-        return path
-    candidate := A_ScriptDir . "\Include\RegionCap.dll"
-    if (FileExist(candidate) && DllCall("LoadLibrary", "Str", candidate, "Ptr"))
-        path := candidate
-    return path
+    ; Same switch as the other captures: until RegionCap_SelfTest picks a method, BTT_Match uses the normal needle search.
+    return RegionCap_DllPath()
 }
 
 BTT_GrabFast(x, y, rw, rh) {

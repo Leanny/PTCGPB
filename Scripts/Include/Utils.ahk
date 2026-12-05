@@ -1141,42 +1141,224 @@ HasVal(haystack, needle) {
     return 0
 }
 
-; Windows 11 still reports A_OSVersion 10.0.x; it is told apart by build number (22000+).
-IsWindows10() {
-    ver := StrSplit(A_OSVersion, ".")
-    return (ver[1] = 10 && ver[2] = 0 && ver[3] < 22000)
-}
-
-; Tools & System setting "Use fast screen capture" (useFastScreenCapture, off by default).
-; Not reliable on Windows 10, so it is always off there.
-; Off: RegionCap.dll is not loaded and every capture uses the full-window fallback.
+; Fast screen capture (RegionCap.dll) is off until RegionCap_SelfTest() has found a capture method that
+; returns real pixels on this machine. 1.ahk runs the test only when the Tools & System setting
+; useFastScreenCapture is on (default off); scripts that never run it always use the full-window capture.
+; g_regionCapMode: 0 = off, 1 = WGC, 2 = DwmGetDxSharedSurface, 3 = DLL default order (DLL without HC_SetMode).
 FastScreenCaptureEnabled() {
-    global botConfig
-    if (!IsObject(botConfig) || IsWindows10())
-        return false
-    return (botConfig.get("useFastScreenCapture") = "1")
+    global g_regionCapMode
+    return (g_regionCapMode > 0)
 }
 
-; RegionCap.dll copies one client rectangle from MuMu's own surface.
-; Returns "" when the setting is off or the DLL can't be loaded; callers then use the full-window fallback.
-RegionCap_DllPath() {
+; GraphicsCaptureItem CreateForWindow (WGC on a window) needs Windows 10 1903, build 18362.
+RegionCap_WgcSupportedOS() {
+    ver := StrSplit(A_OSVersion, ".")
+    if (ver[1] > 10)
+        return true
+    return (ver[1] = 10 && ver[3] >= 18362)
+}
+
+; Loads RegionCap.dll once. "" when it is missing or can't be loaded.
+RegionCap_LoadDll() {
     static path := "", tried := false
     if (tried)
         return path
     tried := true
-    if (!FastScreenCaptureEnabled()) {
-        if (IsFunc("LogInfo")) {
-            logFn := "LogInfo"
-            %logFn%("Fast screen capture is turned off in Tools & System settings; using full window capture")
-        }
-        return path
-    }
     candidate := A_ScriptDir . "\Include\RegionCap.dll"
     if (!FileExist(candidate))
         candidate := A_ScriptDir . "\Scripts\Include\RegionCap.dll"
     if (FileExist(candidate) && DllCall("LoadLibrary", "Str", candidate, "Ptr"))
         path := candidate
     return path
+}
+
+; RegionCap.dll copies one client rectangle from MuMu's own surface.
+; Returns "" while fast capture is off or the DLL can't be loaded; callers then use the full-window fallback.
+RegionCap_DllPath() {
+    if (!FastScreenCaptureEnabled())
+        return ""
+    return RegionCap_LoadDll()
+}
+
+; Finds out which RegionCap.dll method gives a real picture of the MuMu window on this machine and turns
+; fast capture on with it (WGC preferred). On some setups a method reports success but returns MuMu's blank
+; placeholder (plain white, see regioncap.png) or black, so each method copies random rectangles of the
+; client area and the result is compared with a PrintWindow capture of the same rectangle.
+; Returns the chosen g_regionCapMode (0 = none works, full-window capture is used).
+RegionCap_SelfTest(hwnd) {
+    global g_regionCapMode
+    g_regionCapMode := 0
+    infoFn := IsFunc("LogInfo") ? "LogInfo" : ""
+    warnFn := IsFunc("LogWarn") ? "LogWarn" : ""
+    dll := RegionCap_LoadDll()
+    if (!dll) {
+        if (warnFn)
+            %warnFn%("Fast screen capture test: RegionCap.dll missing or not loadable; using full window capture")
+        return 0
+    }
+    if (!hwnd) {
+        if (warnFn)
+            %warnFn%("Fast screen capture test: MuMu window not found; using full window capture")
+        return 0
+    }
+
+    ; Old DLL builds have no HC_SetMode: the two methods can't be told apart, so test the DLL's own order.
+    hasSetMode := false
+    try hasSetMode := (DllCall(dll . "\HC_SetMode", "int", 0, "int") = 1 && !ErrorLevel)
+    if (!hasSetMode) {
+        if (warnFn)
+            %warnFn%("Fast screen capture test: RegionCap.dll has no HC_SetMode; testing the default method order only")
+        methods := [{mode: 3, name: "default order"}]
+    } else {
+        methods := []
+        if (RegionCap_WgcSupportedOS())
+            methods.Push({mode: 1, name: "WGC"})
+        else if (infoFn)
+            %infoFn%("Fast screen capture test: WGC skipped, needs Windows build 18362+ (OS=" . A_OSVersion . ")")
+        methods.Push({mode: 2, name: "DwmGetDxSharedSurface"})
+    }
+
+    for idx, m in methods {
+        if (hasSetMode)
+            DllCall(dll . "\HC_SetMode", "int", m.mode, "int")
+        result := RegionCap_TestMethod(dll, hwnd)
+        if (infoFn)
+            %infoFn%("Fast screen capture test: " . m.name . " -> " . result.text)
+        if (result.ok) {
+            g_regionCapMode := m.mode
+            if (infoFn)
+                %infoFn%("Fast screen capture enabled with " . m.name . " (OS=" . A_OSVersion . ")")
+            return g_regionCapMode
+        }
+    }
+    if (hasSetMode)
+        DllCall(dll . "\HC_SetMode", "int", 2, "int") ; stop a WGC session the test may have left running
+    if (warnFn)
+        %warnFn%("Fast screen capture: no method returned a real picture (OS=" . A_OSVersion . "); using full window capture")
+    return 0
+}
+
+; Up to 5 random rectangles; for each, a PrintWindow reference first (skipped when the reference itself is
+; plain, e.g. a black loading screen), then the method's copy, which passes when it is not plain and at least
+; half of its sampled pixels match the reference. A method passes when 2 rectangles in a row pass and fails
+; on the first rectangle it gets wrong.
+RegionCap_TestMethod(dll, hwnd) {
+    VarSetCapacity(rc, 16, 0)
+    DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)
+    clientW := NumGet(rc, 8, "int"), clientH := NumGet(rc, 12, "int")
+    if (clientW < 40 || clientH < 40)
+        return {ok: false, text: "client area too small (" . clientW . "x" . clientH . ")"}
+
+    passes := 0, tested := 0, text := ""
+    Loop, 5 {
+        w := clientW // 2, h := clientH // 3
+        Random, x, 0, clientW - w
+        Random, y, 0, clientH - h
+        rect := x . "," . y . " " . w . "x" . h
+
+        if (!RegionCap_PrintWindowRect(hwnd, x, y, w, h, ref)) {
+            text := "PrintWindow reference failed"
+            continue
+        }
+        if (RegionCap_IsPlain(ref, w, h)) {
+            text := "reference at " . rect . " is plain, trying another rectangle"
+            Sleep, 300
+            continue
+        }
+
+        VarSetCapacity(buf, w * h * 4, 0)
+        copied := false
+        Loop, 3 { ; WGC needs a moment for the first frame after its session starts
+            if (DllCall(dll . "\HC_Copy", "ptr", hwnd, "int", x, "int", y, "int", w, "int", h, "ptr", &buf, "int", w * 4, "int")) {
+                copied := true
+                break
+            }
+            Sleep, 200
+        }
+        tested++
+        if (!copied)
+            return {ok: false, text: "HC_Copy failed at " . rect . " (HC_Last=" . DllCall(dll . "\HC_Last", "int") . ")"}
+        if (RegionCap_IsPlain(buf, w, h))
+            return {ok: false, text: "blank picture at " . rect . " (color 0x" . Format("{:06X}", NumGet(buf, 0, "uint") & 0xFFFFFF) . ")"}
+        match := RegionCap_MatchRatio(buf, ref, w, h)
+        if (match < 0.5)
+            return {ok: false, text: "picture at " . rect . " differs from PrintWindow (" . Round(match * 100) . "% match)"}
+        passes++
+        text := "ok, " . passes . " rectangle(s), last " . rect . " " . Round(match * 100) . "% match"
+        if (passes >= 2)
+            return {ok: true, text: text}
+    }
+    if (passes > 0)
+        return {ok: true, text: text}
+    return {ok: false, text: tested ? text : "inconclusive: " . text}
+}
+
+; PrintWindow of the client area, rectangle [x,y,w,h] copied into ByRef out as 32bpp top-down rows.
+RegionCap_PrintWindowRect(hwnd, x, y, w, h, ByRef out) {
+    VarSetCapacity(rc, 16, 0)
+    DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)
+    cw := NumGet(rc, 8, "int"), ch := NumGet(rc, 12, "int")
+    if (x + w > cw || y + h > ch)
+        return false
+    hdc := DllCall("CreateCompatibleDC", "ptr", 0, "ptr")
+    VarSetCapacity(bi, 40, 0)
+    NumPut(40, bi, 0, "uint"), NumPut(cw, bi, 4, "uint"), NumPut(-ch, bi, 8, "int")
+    NumPut(1, bi, 12, "ushort"), NumPut(32, bi, 14, "ushort")
+    hbm := DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr")
+    obm := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
+    ok := DllCall("PrintWindow", "ptr", hwnd, "ptr", hdc, "uint", 0x3) ; PW_CLIENTONLY | PW_RENDERFULLCONTENT
+    if (ok) {
+        VarSetCapacity(out, w * h * 4, 0)
+        Loop, % h
+            DllCall("RtlMoveMemory", "ptr", &out + (A_Index - 1) * w * 4, "ptr", bits + ((y + A_Index - 1) * cw + x) * 4, "uptr", w * 4)
+    }
+    DllCall("SelectObject", "ptr", hdc, "ptr", obm)
+    DllCall("DeleteObject", "ptr", hbm)
+    DllCall("DeleteDC", "ptr", hdc)
+    return ok
+}
+
+; True when (almost) every sampled pixel has the same color: MuMu's blank placeholder, a black frame,
+; or a reference rectangle without anything to compare.
+RegionCap_IsPlain(ByRef buf, w, h) {
+    first := NumGet(buf, 0, "uint") & 0xFFFFFF
+    total := 0, diff := 0
+    stepX := w // 24 ? w // 24 : 1, stepY := h // 24 ? h // 24 : 1
+    y := 0
+    while (y < h) {
+        x := 0
+        while (x < w) {
+            total++
+            if (RegionCap_ColorDist(NumGet(buf, (y * w + x) * 4, "uint"), first) > 30)
+                diff++
+            x += stepX
+        }
+        y += stepY
+    }
+    return (diff < total * 0.02)
+}
+
+; Share of sampled pixels whose color is close in both captures (alpha ignored).
+RegionCap_MatchRatio(ByRef a, ByRef b, w, h) {
+    total := 0, same := 0
+    stepX := w // 24 ? w // 24 : 1, stepY := h // 24 ? h // 24 : 1
+    y := 0
+    while (y < h) {
+        x := 0
+        while (x < w) {
+            off := (y * w + x) * 4
+            total++
+            if (RegionCap_ColorDist(NumGet(a, off, "uint"), NumGet(b, off, "uint")) <= 40)
+                same++
+            x += stepX
+        }
+        y += stepY
+    }
+    return total ? same / total : 0
+}
+
+RegionCap_ColorDist(c1, c2) {
+    return Abs((c1 & 0xFF) - (c2 & 0xFF)) + Abs(((c1 >> 8) & 0xFF) - ((c2 >> 8) & 0xFF)) + Abs(((c1 >> 16) & 0xFF) - ((c2 >> 16) & 0xFF))
 }
 
 ; Owned GDI+ bitmap of client pixels [x1,y1]..[x2,y2] inclusive. 0 on failure.
@@ -1253,7 +1435,7 @@ ImageSearchClient(pNeedle, x1, y1, x2, y2, variation, ByRef outPos, yBias := "",
         return vRet
     }
     static warned := false
-    ; With the setting off, RegionCap_DllPath already logged why; the warning is only for a missing/failing DLL.
+    ; With fast capture off, RegionCap_SelfTest already logged why; the warning is only for a failing DLL.
     if (!warned && FastScreenCaptureEnabled()) {
         warned := true
         if (IsFunc("LogWarn")) {
