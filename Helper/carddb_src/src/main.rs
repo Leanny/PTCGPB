@@ -10,8 +10,9 @@ use std::fs::{self, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
-use std::time::{Duration as StdDuration, Instant, SystemTime};
+use std::time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH};
 
 mod dashboard_db;
 mod dashboard_index;
@@ -207,8 +208,6 @@ fn main() {
         }
     };
     let root = cli.root.clone();
-    let error_path = saved_dir(&root).join("carddb_error.txt");
-    let _ = fs::remove_file(&error_path);
     append_carddb_log(&root, "carddb run started");
     if let Err(err) = run(cli) {
         let error_text = format!("{err:#}\n");
@@ -596,6 +595,8 @@ fn build_dashboard_payload(
     Ok((payload, meta_payload))
 }
 
+static ATOMIC_TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -604,10 +605,86 @@ pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "output.json".to_string());
-    let tmp = path.with_file_name(format!("{file_name}.tmp"));
+    let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!("{file_name}.{}.{}.tmp", std::process::id(), seq));
     fs::write(&tmp, bytes)?;
-    fs::rename(&tmp, path).with_context(|| format!("Could not move {:?} to {:?}", tmp, path))?;
-    Ok(())
+
+    let mut last_err = None;
+    for attempt in 0..10 {
+        match fs::rename(&tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(err)
+                if matches!(err.kind(), ErrorKind::PermissionDenied)
+                    || err.raw_os_error() == Some(5)
+                    || err.raw_os_error() == Some(32) =>
+            {
+                last_err = Some(err);
+                thread::sleep(StdDuration::from_millis(20 * (attempt + 1)));
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp);
+                return Err(err)
+                    .with_context(|| format!("Could not move {:?} to {:?}", tmp, path));
+            }
+        }
+    }
+    let _ = fs::remove_file(&tmp);
+    Err(last_err.unwrap())
+        .with_context(|| format!("Could not move {:?} to {:?}", tmp, path))
+}
+
+struct AccountFileLock {
+    path: PathBuf,
+}
+
+impl Drop for AccountFileLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn acquire_account_lock(root: &Path, device_account: &str) -> Result<AccountFileLock> {
+    let locks_dir = account_files_dir(root).join(".locks");
+    fs::create_dir_all(&locks_dir)?;
+    let lock_path = locks_dir.join(format!("{}.lock", safe_file_name(device_account)));
+    let deadline = Instant::now() + StdDuration::from_secs(10);
+    let stale_after = StdDuration::from_secs(60);
+
+    loop {
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
+            Ok(mut file) => {
+                let _ = writeln!(file, "pid={}", std::process::id());
+                return Ok(AccountFileLock { path: lock_path });
+            }
+            Err(err) if err.kind() == ErrorKind::AlreadyExists => {
+                if let Ok(meta) = fs::metadata(&lock_path) {
+                    if let Ok(modified) = meta.modified() {
+                        if let Ok(age) = SystemTime::now().duration_since(modified) {
+                            if age >= stale_after {
+                                let _ = fs::remove_file(&lock_path);
+                                continue;
+                            }
+                        }
+                    }
+                }
+                if Instant::now() >= deadline {
+                    anyhow::bail!(
+                        "Timed out waiting for account lock {:?} for '{}'",
+                        lock_path,
+                        device_account
+                    );
+                }
+                thread::sleep(StdDuration::from_millis(15));
+            }
+            Err(err) => {
+                return Err(err).with_context(|| format!("Could not acquire lock {:?}", lock_path));
+            }
+        }
+    }
 }
 
 fn repair_archive_files(root: &Path) -> (PathBuf, PathBuf) {
@@ -702,7 +779,13 @@ fn compute_repair_scan_signature(root: &Path) -> Result<(String, usize, u64)> {
                 .file_name()
                 .map(|value| value.to_string_lossy().to_string())
                 .unwrap_or_default();
-            entries.push((name, metadata.len()));
+            let modified_ns = metadata
+                .modified()
+                .ok()
+                .and_then(|ts| ts.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos())
+                .unwrap_or(0);
+            entries.push((name, metadata.len(), modified_ns));
         }
     }
 
@@ -711,12 +794,14 @@ fn compute_repair_scan_signature(root: &Path) -> Result<(String, usize, u64)> {
     let mut source_count = 0usize;
     let mut source_bytes = 0u64;
 
-    for (name, len) in entries {
+    for (name, len, modified_ns) in entries {
         source_count += 1;
         source_bytes = source_bytes.saturating_add(len);
         manifest.push_str(&name);
         manifest.push('|');
         manifest.push_str(&len.to_string());
+        manifest.push('|');
+        manifest.push_str(&modified_ns.to_string());
         manifest.push('\n');
     }
 
@@ -1585,16 +1670,9 @@ fn compact_flag_for_write(flag: &mut Value) {
 }
 
 fn write_store(path: &Path, store: &Value) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-
-    let tmp = path.with_extension("json.tmp");
     let output = compact_store_for_write(store);
-    let data = serde_json::to_string_pretty(&output)?;
-    fs::write(&tmp, data + "\n")?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    let data = serde_json::to_string_pretty(&output)? + "\n";
+    write_file_atomic(path, data.as_bytes())
 }
 
 fn load_account_file(path: &Path, fallback_key: &str) -> Result<(String, Value)> {
@@ -1654,39 +1732,60 @@ fn account_files_exist(root: &Path) -> bool {
         })
 }
 
-fn load_account_document(path: &Path, device_account: &str) -> Result<Value> {
+fn normalize_account_document(mut value: Value, device_account: &str) -> Value {
+    if !value.is_object() {
+        value = json!({});
+    }
+    let obj = value.as_object_mut().expect("object");
+    obj.entry("deviceAccount".to_owned())
+        .or_insert_with(|| json!(device_account));
+    obj.entry("metadata".to_owned())
+        .or_insert_with(|| json!({}));
+    obj.entry("pulls".to_owned()).or_insert_with(|| json!([]));
+    obj.entry("registeredCards")
+        .or_insert_with(|| json!([]));
+    obj.entry("tradedCards")
+        .or_insert_with(|| json!({}));
+    obj.entry("sharedCards")
+        .or_insert_with(|| json!({}));
+    hoist_card_marks_from_metadata(obj);
+    value
+}
+
+fn load_account_document(root: &Path, path: &Path, device_account: &str) -> Result<Value> {
     if path.exists() {
         if is_account_json_corrupted(path)? {
-            return Ok(json!({
-                "deviceAccount": device_account,
-                "metadata": {},
-                "pulls": [],
-                "registeredCards": [],
-                "tradedCards": {},
-                "sharedCards": {}
-            }));
+            if let Err(err) = backup_corrupted_account_file(root, path, device_account) {
+                append_carddb_log(
+                    root,
+                    &format!(
+                        "load_account_document could not back up corrupted {:?}: {err:#}",
+                        path
+                    ),
+                );
+            }
+            if let Ok(lookup) = load_repair_archive_lookup(root) {
+                if let Some(snapshot_doc) = lookup.get(device_account).cloned() {
+                    append_carddb_log(
+                        root,
+                        &format!(
+                            "load_account_document recovered corrupted {:?} from repair archive",
+                            path
+                        ),
+                    );
+                    return Ok(normalize_account_document(snapshot_doc, device_account));
+                }
+            }
+            anyhow::bail!(
+                "Account JSON {:?} is corrupted and could not be recovered from repair archive (backed up to _repair_backup)",
+                path
+            );
         }
 
         let text = fs::read_to_string(path)?;
-        let mut value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+        let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
             .with_context(|| format!("Could not parse {:?}", path))?;
-        if !value.is_object() {
-            value = json!({});
-        }
-        let obj = value.as_object_mut().expect("object");
-        obj.entry("deviceAccount".to_owned())
-            .or_insert_with(|| json!(device_account));
-        obj.entry("metadata".to_owned())
-            .or_insert_with(|| json!({}));
-        obj.entry("pulls".to_owned()).or_insert_with(|| json!([]));
-        obj.entry("registeredCards")
-            .or_insert_with(|| json!([]));
-        obj.entry("tradedCards")
-            .or_insert_with(|| json!({}));
-        obj.entry("sharedCards")
-            .or_insert_with(|| json!({}));
-        hoist_card_marks_from_metadata(obj);
-        return Ok(value);
+        return Ok(normalize_account_document(value, device_account));
     }
 
     Ok(json!({
@@ -1701,16 +1800,11 @@ fn load_account_document(path: &Path, device_account: &str) -> Result<Value> {
 
 fn write_account_document(root: &Path, device_account: &str, doc: &Value) -> Result<()> {
     let path = account_file_path(root, device_account);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(doc)? + "\n")?;
-    fs::rename(tmp, path)?;
-    Ok(())
+    let data = serde_json::to_string_pretty(doc)? + "\n";
+    write_file_atomic(&path, data.as_bytes())
 }
 
-fn format_account(root: &Path, device_account: &str) -> Result<()> {
+fn format_account_unlocked(root: &Path, device_account: &str) -> Result<()> {
     if device_account.trim().is_empty() {
         return Ok(());
     }
@@ -1720,7 +1814,7 @@ fn format_account(root: &Path, device_account: &str) -> Result<()> {
         return Ok(());
     }
 
-    let mut doc = load_account_document(&path, device_account)?;
+    let mut doc = load_account_document(root, &path, device_account)?;
     if let Some(obj) = doc.as_object_mut() {
         hoist_card_marks_from_metadata(obj);
         if let Some(metadata) = doc.get_mut("metadata") {
@@ -1730,9 +1824,18 @@ fn format_account(root: &Path, device_account: &str) -> Result<()> {
     write_account_document(root, device_account, &doc)
 }
 
+fn format_account(root: &Path, device_account: &str) -> Result<()> {
+    if device_account.trim().is_empty() {
+        return Ok(());
+    }
+    let _lock = acquire_account_lock(root, device_account)?;
+    format_account_unlocked(root, device_account)
+}
+
 fn write_account_metadata(root: &Path, device_account: &str, metadata: &Value) -> Result<()> {
+    let _lock = acquire_account_lock(root, device_account)?;
     let path = account_file_path(root, device_account);
-    let mut doc = load_account_document(&path, device_account)?;
+    let mut doc = load_account_document(root, &path, device_account)?;
     doc["metadata"] = {
         let mut metadata = metadata.clone();
         compact_account_for_write(&mut metadata);
@@ -1742,8 +1845,9 @@ fn write_account_metadata(root: &Path, device_account: &str, metadata: &Value) -
 }
 
 fn append_pull_to_account_file(root: &Path, device_account: &str, pull: Value) -> Result<()> {
+    let _lock = acquire_account_lock(root, device_account)?;
     let path = account_file_path(root, device_account);
-    let mut doc = load_account_document(&path, device_account)?;
+    let mut doc = load_account_document(root, &path, device_account)?;
     if !doc["pulls"].is_array() {
         doc["pulls"] = json!([]);
     }
@@ -1801,7 +1905,14 @@ pub(crate) fn set_account_card_marks_from_payload(
         );
     }
 
-    let mut doc = match load_account_document(&path, &device_account) {
+    let _lock = match acquire_account_lock(root, &device_account) {
+        Ok(lock) => lock,
+        Err(err) => {
+            return fail(500, &format!("Failed to lock account JSON: {err:#}"));
+        }
+    };
+
+    let mut doc = match load_account_document(root, &path, &device_account) {
         Ok(doc) => doc,
         Err(err) => {
             return fail(500, &format!("Failed to read account JSON: {err:#}"));
@@ -1832,9 +1943,10 @@ pub(crate) fn set_account_card_marks_from_payload(
     if let Err(err) = write_account_document(root, &device_account, &doc) {
         return fail(500, &format!("Failed to write account JSON: {err:#}"));
     }
-    if let Err(err) = format_account(root, &device_account) {
+    if let Err(err) = format_account_unlocked(root, &device_account) {
         eprintln!("format_account after card marks failed: {err:#}");
     }
+    drop(_lock);
     if let Err(err) = dashboard_db::reindex_account_source_file(root, &device_account) {
         eprintln!("sqlite reindex after card marks failed: {err:#}");
     }
@@ -3670,7 +3782,8 @@ fn clear_flag(root: &Path, flag: &str) -> Result<()> {
         write_clear_flag_progress(root, 5, "Scanning account files")?;
         for (index, path) in paths.into_iter().enumerate() {
             let fallback = account_key_from_file(&path).unwrap_or_default();
-            let mut doc = load_account_document(&path, &fallback)?;
+            let _lock = acquire_account_lock(root, &fallback)?;
+            let mut doc = load_account_document(root, &path, &fallback)?;
             let Some(metadata) = doc.get_mut("metadata").and_then(Value::as_object_mut) else {
                 if index % 50 == 0 {
                     let percent = 5 + ((index + 1) * 90 / total) as u8;
@@ -3773,7 +3886,8 @@ fn clear_pull_history(root: &Path) -> Result<()> {
         write_clear_flag_progress(root, 5, "Scanning account files")?;
         for (index, path) in paths.into_iter().enumerate() {
             let fallback = account_key_from_file(&path).unwrap_or_default();
-            let mut doc = load_account_document(&path, &fallback)?;
+            let _lock = acquire_account_lock(root, &fallback)?;
+            let mut doc = load_account_document(root, &path, &fallback)?;
             if clear_pull_history_document(&mut doc) {
                 let device_account = doc
                     .get("deviceAccount")
@@ -4227,8 +4341,9 @@ fn import_history(root: &Path, device_account: &str, input: &Path, in_depth: boo
         return Ok(());
     }
 
+    let _lock = acquire_account_lock(root, device_account)?;
     let account_path = account_file_path(root, device_account);
-    let mut doc = load_account_document(&account_path, device_account)?;
+    let mut doc = load_account_document(root, &account_path, device_account)?;
     if !doc["pulls"].is_array() {
         doc["pulls"] = json!([]);
     }
@@ -4313,13 +4428,8 @@ fn load_collection_document(path: &Path, collection_key: &str, display_name: &st
 
 fn write_collection_document(root: &Path, collection_key: &str, doc: &Value) -> Result<()> {
     let path = collection_file_path(root, collection_key);
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_string_pretty(doc)? + "\n")?;
-    fs::rename(tmp, path)?;
-    Ok(())
+    let data = serde_json::to_string_pretty(doc)? + "\n";
+    write_file_atomic(&path, data.as_bytes())
 }
 
 fn import_collection(
@@ -5018,5 +5128,156 @@ mod tests {
             Some(json!("20260519123045"))
         );
         assert_eq!(normalize_created_at_value(&json!("0")), None);
+    }
+
+    fn make_integrity_temp_root(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = env::temp_dir().join(format!(
+            "ptcgpb_integrity_{}_{}_{}",
+            label,
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(account_files_dir(&dir)).unwrap();
+        dir
+    }
+
+    #[test]
+    fn corrupted_account_json_without_archive_is_backed_up_and_not_wiped() {
+        let root = make_integrity_temp_root("corrupt_no_archive");
+        let dev = "0123456789abcdef";
+        let path = account_file_path(&root, dev);
+        let corrupt_bytes = vec![0u8; 256];
+        fs::write(&path, &corrupt_bytes).unwrap();
+
+        let err = append_pull_to_account_file(
+            &root,
+            dev,
+            json!({"timestamp": "2026-12-05 12:00:00", "pack": "A1", "cards": ["PK_10_000010_00"]}),
+        );
+        assert!(err.is_err(), "corrupted file without archive must error instead of wiping");
+
+        // Original corrupted file must NOT be overwritten with an empty JSON document
+        assert_eq!(fs::read(&path).unwrap(), corrupt_bytes);
+
+        // Backup must exist in _repair_backup
+        let backup_dir = account_files_dir(&root).join("_repair_backup");
+        let backups = fs::read_dir(&backup_dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .count();
+        assert_eq!(backups, 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupted_account_json_recovers_from_repair_archive_before_append() {
+        let root = make_integrity_temp_root("corrupt_with_archive");
+        let dev = "fedcba9876543210";
+        let path = account_file_path(&root, dev);
+        fs::write(&path, vec![0u8; 128]).unwrap();
+
+        let (archive_path, _) = repair_archive_files(&root);
+        let archive_payload = json!({
+            "accounts": [{
+                "deviceAccount": dev,
+                "metadata": { "packCount": 42, "instance": "1" },
+                "pulls": [{ "timestamp": "2026-12-01 10:00:00", "pack": "A1", "cards": ["PK_10_000010_00"] }],
+                "registeredCards": [],
+                "tradedCards": { "PK_10_000010_00": 1 },
+                "sharedCards": {}
+            }]
+        });
+        write_file_atomic(&archive_path, serde_json::to_string(&archive_payload).unwrap().as_bytes())
+            .unwrap();
+
+        append_pull_to_account_file(
+            &root,
+            dev,
+            json!({"timestamp": "2026-12-05 12:00:00", "pack": "A1", "cards": ["PK_10_000020_00"]}),
+        )
+        .unwrap();
+
+        let recovered: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(recovered["metadata"]["packCount"], json!(42));
+        assert_eq!(recovered["pulls"].as_array().unwrap().len(), 2);
+        assert_eq!(recovered["tradedCards"]["PK_10_000010_00"], json!(1));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repair_scan_signature_changes_when_same_length_file_mtime_changes() {
+        let root = make_integrity_temp_root("sig_mtime");
+        let dev = "1122334455667788";
+        let path = account_file_path(&root, dev);
+        let original = r#"{"deviceAccount":"1122334455667788","pulls":[]}"#;
+        fs::write(&path, original).unwrap();
+
+        let (sig1, count1, bytes1) = compute_repair_scan_signature(&root).unwrap();
+        assert_eq!(count1, 1);
+        assert_eq!(bytes1, original.len() as u64);
+
+        // Sleep briefly so NTFS mtime advances, then write NUL bytes of the EXACT same length
+        thread::sleep(StdDuration::from_millis(30));
+        fs::write(&path, vec![0u8; original.len()]).unwrap();
+
+        let (sig2, count2, bytes2) = compute_repair_scan_signature(&root).unwrap();
+        assert_eq!(count2, 1);
+        assert_eq!(bytes2, bytes1);
+        assert_ne!(sig1, sig2, "signature must change when mtime changes for same-length file");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn concurrent_account_file_writes_preserve_all_pulls_under_lock() {
+        let root = make_integrity_temp_root("concurrent_writes");
+        let dev = "aabbccddeeff0011";
+        let path = account_file_path(&root, dev);
+        write_account_document(
+            &root,
+            dev,
+            &json!({
+                "deviceAccount": dev,
+                "metadata": {},
+                "pulls": [],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+
+        let mut handles = Vec::new();
+        for t in 0..6 {
+            let root_clone = root.clone();
+            handles.push(thread::spawn(move || {
+                for i in 0..4 {
+                    append_pull_to_account_file(
+                        &root_clone,
+                        dev,
+                        json!({
+                            "timestamp": format!("2026-12-05 12:{:02}:{:02}", t, i),
+                            "pack": "A1",
+                            "cards": ["PK_10_000010_00"]
+                        }),
+                    )
+                    .unwrap();
+                }
+            }));
+        }
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        let final_doc: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(final_doc["pulls"].as_array().unwrap().len(), 24);
+
+        let _ = fs::remove_dir_all(&root);
     }
 }
