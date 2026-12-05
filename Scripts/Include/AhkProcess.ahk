@@ -1,4 +1,4 @@
-; Helpers for finding and terminating AutoHotkey script processes by script name
+﻿; Helpers for finding and terminating AutoHotkey script processes by script name
 
 killAHK(scriptName := "")
 {
@@ -7,10 +7,15 @@ killAHK(scriptName := "")
     if(scriptName != "") {
         DetectHiddenWindows, On
         killedPIDs := {}
-        killed += killAHKWindowsByClass(scriptName, "AutoHotkey", killedPIDs)
-        killed += killAHKWindowsByClass(scriptName, "#32770", killedPIDs)
-        killed += killAHKWindowsByClass(scriptName, "ConsoleWindowClass", killedPIDs)
-        killed += killAHKProcessesByCommandLine(scriptName, killedPIDs)
+        killState := {hardKilled: false}
+        killed += killAHKWindowsByClass(scriptName, "AutoHotkey", killedPIDs, killState)
+        killed += killAHKWindowsByClass(scriptName, "#32770", killedPIDs, killState)
+        killed += killAHKWindowsByClass(scriptName, "ConsoleWindowClass", killedPIDs, killState)
+        killed += killAHKProcessesByCommandLine(scriptName, killedPIDs, killState)
+        ; TerminateProcess leaves the tray icon behind until Explorer gets a
+        ; mouse-move over it. Sweep the notification area so ghosts clear.
+        if (killState.hardKilled)
+            RefreshTrayIcons()
     }
 
     return killed
@@ -32,7 +37,7 @@ checkAHK(scriptName := "")
     return cnt
 }
 
-killAHKWindowsByClass(scriptName, winClass, killedPIDs)
+killAHKWindowsByClass(scriptName, winClass, killedPIDs, killState)
 {
     killed := 0
     WinGet, IDList, List, ahk_class %winClass%
@@ -41,11 +46,18 @@ killAHKWindowsByClass(scriptName, winClass, killedPIDs)
         ID:=IDList%A_Index%
         WinGetTitle, ATitle, ahk_id %ID%
         if (isAHKScriptWindowTitle(ATitle, scriptName)) {
-            ; Use Process Close (TerminateProcess) instead of WinKill (WM_CLOSE)
-            ; to guarantee the process dies even if blocked on ADB/Sleep.
             WinGet, ahkPID, PID, ahk_id %ID%
             if (ahkPID && !killedPIDs.HasKey(ahkPID)) {
-                Process, Close, %ahkPID%
+                ; Prefer WM_CLOSE so OnExit runs and the script removes its own
+                ; tray icon. Fall back to TerminateProcess if it stays stuck
+                ; (blocked on ADB/native waits).
+                WinClose, ahk_id %ID%
+                Process, WaitClose, %ahkPID%, 3
+                if (ErrorLevel) {
+                    Process, Close, %ahkPID%
+                    Process, WaitClose, %ahkPID%, 2
+                    killState.hardKilled := true
+                }
                 killedPIDs[ahkPID] := true
                 killed := killed + 1
             }
@@ -75,7 +87,7 @@ countAHKWindowsByClass(scriptName, winClass, seenPIDs)
     return cnt
 }
 
-killAHKProcessesByCommandLine(scriptName, killedPIDs)
+killAHKProcessesByCommandLine(scriptName, killedPIDs, killState)
 {
     killed := 0
     scriptNeedle := "\" . scriptName
@@ -87,6 +99,8 @@ killAHKProcessesByCommandLine(scriptName, killedPIDs)
             ahkPID := process.ProcessId
             if (ahkPID && !killedPIDs.HasKey(ahkPID)) {
                 Process, Close, %ahkPID%
+                Process, WaitClose, %ahkPID%, 2
+                killState.hardKilled := true
                 killedPIDs[ahkPID] := true
                 killed := killed + 1
             }
@@ -119,4 +133,42 @@ countAHKProcessesByCommandLine(scriptName, seenPIDs)
 isAHKScriptWindowTitle(ATitle, scriptName)
 {
     return (InStr(ATitle, "\" . scriptName) || ATitle = scriptName)
+}
+
+; Post WM_MOUSEMOVE across notification-area toolbars so Explorer drops icons
+; whose owning process is already gone (classic "ghost tray icon" cleanup).
+RefreshTrayIcons()
+{
+    WM_MOUSEMOVE := 0x200
+    prevDetect := A_DetectHiddenWindows
+    DetectHiddenWindows, On
+
+    titles := ["ahk_class Shell_TrayWnd", "ahk_class NotifyIconOverflowWindow"]
+    controls := ["ToolbarWindow321", "ToolbarWindow322", "ToolbarWindow323", "ToolbarWindow324", "TrayNotifyWnd1"]
+    iconSizes := [16, 24, 32]
+
+    for _, title in titles {
+        for _, controlName in controls {
+            for _, iconSize in iconSizes {
+                ControlGetPos, , , wdTray, htTray, %controlName%, %title%
+                if (ErrorLevel || wdTray = "" || htTray = "" || wdTray < 1 || htTray < 1)
+                    continue
+                half := iconSize // 2
+                if (half < 8)
+                    half := 8
+                y := htTray - 10
+                While (y > 0) {
+                    x := wdTray - half
+                    While (x > 0) {
+                        point := (y << 16) + x
+                        PostMessage, %WM_MOUSEMOVE%, 0, %point%, %controlName%, %title%
+                        x -= half
+                    }
+                    y -= half
+                }
+            }
+        }
+    }
+
+    DetectHiddenWindows, %prevDetect%
 }
