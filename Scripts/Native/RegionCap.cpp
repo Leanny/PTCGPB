@@ -337,13 +337,18 @@ static int wgc_open(HWND hwnd)
         catch (...)
         {
         }
+        /* WGC is used only where the yellow capture border can be turned off (Windows 11).
+           Windows 10 throws here; it is treated as unsupported and HC_Copy falls back to DWM.
+           This runs before StartCapture, so the border never shows. */
         try
         {
             g_wSession.IsBorderRequired(false);
         }
         catch (...)
         {
-        } /* Windows 11: no yellow frame */
+            g_wgcUnsupported = true;
+            return 0;
+        }
         g_wSession.StartCapture();
         g_wHwnd = hwnd;
         return 1;
@@ -660,7 +665,8 @@ static int dwm_copy(HWND hwnd, int x, int y, int w, int h, void *dst, int dstStr
     20 keyed mutex not acquired                21 device removed; rebuilt on the next call
     22 window rect or client origin unavailable (window gone)
    WGC path:
-    10 WGC not supported                       11 capture session could not start
+    10 WGC unsupported (none, or its capture border cannot be turned off)
+    11 capture session could not start
     12 no frame (none within 500 ms, or its texture was unreadable)
     13 rectangle outside the frame             14 staging texture not created
     15 Map failed                              16 device removed; session restarts on the next call
