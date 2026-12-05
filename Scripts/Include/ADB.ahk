@@ -1151,54 +1151,19 @@ adbGesture(params) {
     waitadb()
 }
 
-; Takes a screenshot of an Android device using ADB and saves it to a file.
+; Takes a native-resolution (540x960) screenshot of an Android device via ADB and saves it to a file.
 adbTakeScreenshot(outputFile) {
     prof := Prof_Scope(A_ThisFunc)
-    ; Percroy Optimization
     global session
-
-    static pTokenLocal := 0
-    if (!pTokenLocal) {
-        pTokenLocal := Gdip_Startup()
-    }
-
-    deviceAddress := AdbAddress()
-    baseCommand := """" . session.get("adbPath") . """ -s " . deviceAddress
-    ADB_LogTrace("adbTakeScreenshot outputFile=" . outputFile)
-
-    hwnd := getMuMuHwnd(session.get("winTitle"))
-    if (!hwnd) {
-        command := baseCommand . " exec-out screencap -p > """ .  outputFile . """"
-        ADB_LogTrace("adbTakeScreenshot using exec-out fallback because hwnd missing")
-        RunWait, %ComSpec% /c "%command%", , Hide
-        return
-    }
-
-    pBitmap := Gdip_BitmapFromHWND(hwnd)
-
-    if (!pBitmap || pBitmap = "") {
-        deviceAddress := AdbAddress()
-        command := baseCommand . " exec-out screencap -p > """ .  outputFile . """"
-        ADB_LogTrace("adbTakeScreenshot using exec-out fallback because bitmap capture failed")
-        RunWait, %ComSpec% /c "%command%", , Hide
-        return
-    }
 
     SplitPath, outputFile, , outputDir
     if (outputDir && !FileExist(outputDir)) {
         FileCreateDir, %outputDir%
     }
 
-    result := Gdip_SaveBitmapToFile(pBitmap, outputFile)
-    ADB_LogTrace("adbTakeScreenshot GDI save result=" . result)
-
-    Gdip_DisposeImage(pBitmap)
-
-    if (!result || result = -1) {
-        deviceAddress := AdbAddress()
-        command := baseCommand . " exec-out screencap -p > """ .  outputFile . """"
-        ADB_LogTrace("adbTakeScreenshot using exec-out fallback because save failed")
-        RunWait, %ComSpec% /c "%command%", , Hide
-        return
-    }
+    deviceAddress := AdbAddress()
+    baseCommand := """" . session.get("adbPath") . """ -s " . deviceAddress
+    command := baseCommand . " exec-out screencap -p > """ . outputFile . """"
+    ADB_LogTrace("adbTakeScreenshot outputFile=" . outputFile)
+    RunWait, %ComSpec% /c "%command%", , Hide UseErrorLevel
 }
