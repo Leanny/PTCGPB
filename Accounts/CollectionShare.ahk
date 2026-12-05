@@ -550,10 +550,10 @@ CollectionShare_OcrNameBlocks(words) {
             continue
         t := StrReplace(StrReplace(StrReplace(t, "`t", " "), "`n", " "), "`r", " ")
         col := (w.x + w.w / 2 < 270) ? "1" : "2"
-        yk := SubStr("000" . Round(w.y), -3)
-        xk := SubStr("000" . Round(w.x), -3)
-        wk := SubStr("00" . Round(w.w), -3)
-        hk := SubStr("00" . Round(w.h), -3)
+        yk := Format("{:04d}", Max(0, Round(w.y)))
+        xk := Format("{:04d}", Max(0, Round(w.x)))
+        wk := Format("{:04d}", Max(0, Round(w.w)))
+        hk := Format("{:04d}", Max(0, Round(w.h)))
         idx++
         keys .= col . "`t" . yk . "`t" . xk . "`t" . wk . "`t" . hk . "`t" . idx . "`t" . t . "`n"
     }
@@ -565,8 +565,10 @@ CollectionShare_OcrNameBlocks(words) {
     {
         if (A_LoopField = "")
             continue
-        StringSplit, p, A_LoopField, "`t"
-        items.Push({col: p1, y: p2 + 0, x: p3 + 0, w: p4 + 0, h: p5 + 0, text: p7})
+        p := StrSplit(A_LoopField, "`t", "", 7)
+        if (p.Length() < 7)
+            continue
+        items.Push({col: p[1], y: p[2] + 0, x: p[3] + 0, w: p[4] + 0, h: p[5] + 0, text: p[7]})
     }
     ; Pass 1: cluster words into rows per column
     rows := []
@@ -1679,7 +1681,7 @@ CollectionShare_VerifyPreviewCard(cardId) {
         cx := w.x + w.w / 2
         cy := w.y + w.h / 2
         if (cy >= 190 and cy <= 240 and cx >= 150 and cx <= 345) {
-            keys .= SubStr("000" . Round(w.x), -3) . "|" . i . "`n"
+            keys .= Format("{:04d}", Max(0, Round(w.x))) . "|" . i . "`n"
             band[i] := w
         }
     }

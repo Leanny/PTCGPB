@@ -25,9 +25,10 @@ CollectionShare_CoordinateDaily() {
     global session, botConfig
 
     static lastCheck := 0
-    if ((A_TickCount - lastCheck) < 60000)
+    nowTick := DllCall("kernel32\GetTickCount64", "UInt64")
+    if (lastCheck && (nowTick - lastCheck) < 60000)
         return
-    lastCheck := A_TickCount
+    lastCheck := nowTick
 
     if (botConfig.get("deleteMethod") != "Inject Wonderpick 96P+")
         return
