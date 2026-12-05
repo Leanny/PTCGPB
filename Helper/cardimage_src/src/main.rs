@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs as stdfs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -49,6 +50,43 @@ type CardMap = HashMap<String, CardMapEntry>;
 
 const CARDMAP_URL: &str = "https://leanny.github.io/pocket_tcg_resources/data/cardmap.json";
 const CARDMAP_REFRESH_AFTER: Duration = Duration::from_secs(60 * 60);
+const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+const HTTP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const PNG_MAGIC: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn build_http_client(max_idle_per_host: Option<usize>) -> anyhow::Result<Client> {
+    let mut builder = Client::builder()
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .timeout(HTTP_REQUEST_TIMEOUT);
+    if let Some(max_idle) = max_idle_per_host {
+        builder = builder.pool_max_idle_per_host(max_idle);
+    }
+    builder.build().context("Could not build HTTP client")
+}
+
+async fn write_bytes_atomic(path: &Path, bytes: &[u8]) -> anyhow::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).await?;
+        }
+    }
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let seq = TMP_FILE_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!("{file_name}.{}.{}.tmp", std::process::id(), seq));
+    fs::write(&tmp, bytes)
+        .await
+        .with_context(|| format!("Could not write temporary file {:?}", tmp))?;
+    if let Err(err) = fs::rename(&tmp, path).await {
+        let _ = fs::remove_file(&tmp).await;
+        return Err(err).with_context(|| format!("Could not move {:?} to {:?}", tmp, path));
+    }
+    Ok(())
+}
 
 struct DownloadLock {
     path: PathBuf,
@@ -111,7 +149,8 @@ async fn download_cardmap(path: &Path, force: bool) -> anyhow::Result<String> {
         fs::remove_file(path).await.ok();
     }
 
-    let data = Client::new()
+    let client = build_http_client(None)?;
+    let data = client
         .get(CARDMAP_URL)
         .send()
         .await
@@ -123,9 +162,10 @@ async fn download_cardmap(path: &Path, force: bool) -> anyhow::Result<String> {
         .context("Could not read downloaded cardmap.json")?;
 
     // Validate before saving, so we do not cache a bad file.
-    serde_json::from_str::<CardMap>(&data).context("Downloaded cardmap.json was not valid JSON")?;
+    serde_json::from_str::<CardMap>(data.trim_start_matches('\u{feff}'))
+        .context("Downloaded cardmap.json was not valid JSON")?;
 
-    fs::write(path, &data)
+    write_bytes_atomic(path, data.as_bytes())
         .await
         .with_context(|| format!("Could not save downloaded cardmap.json to {:?}", path))?;
 
@@ -133,50 +173,7 @@ async fn download_cardmap(path: &Path, force: bool) -> anyhow::Result<String> {
 }
 
 fn parse_cardmaster(path: &Path, data: &str) -> anyhow::Result<CardMap> {
-    serde_json::from_str(data)
-        .with_context(|| format!("Could not parse cardmap JSON at {:?}", path))
-}
-
-#[allow(dead_code)]
-async fn load_cardmaster(path: &Path, _required_cards: &[String]) -> anyhow::Result<CardMap> {
-    let data = match fs::read_to_string(path).await {
-        Ok(data) => data,
-        Err(err) if err.kind() == ErrorKind::NotFound => {
-            println!("  {:?} not found; downloading cardmap.json…", path);
-
-            let data = Client::new()
-                .get(CARDMAP_URL)
-                .send()
-                .await
-                .context("Could not download cardmap.json")?
-                .error_for_status()
-                .context("cardmap.json download returned an error status")?
-                .text()
-                .await
-                .context("Could not read downloaded cardmap.json")?;
-
-            // Validate before saving, so we do not cache a bad file.
-            serde_json::from_str::<CardMap>(&data)
-                .context("Downloaded cardmap.json was not valid JSON")?;
-
-            if let Some(parent) = path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    fs::create_dir_all(parent).await?;
-                }
-            }
-
-            fs::write(path, &data)
-                .await
-                .with_context(|| format!("Could not save downloaded cardmap.json to {:?}", path))?;
-
-            data
-        }
-        Err(err) => {
-            return Err(err).with_context(|| format!("Could not read cardmap file at {:?}", path));
-        }
-    };
-
-    serde_json::from_str(&data)
+    serde_json::from_str(data.trim_start_matches('\u{feff}'))
         .with_context(|| format!("Could not parse cardmap JSON at {:?}", path))
 }
 
@@ -242,23 +239,24 @@ async fn fetch_one(client: Arc<Client>, url: String, dest: PathBuf) -> bool {
         _ => return false,
     };
     let bytes = match resp.bytes().await {
-        Ok(b) if b.len() > 1000 => b,
+        Ok(b) if b.len() > 1000 && b.starts_with(PNG_MAGIC) => b,
         _ => return false,
     };
 
-    if let Some(parent) = dest.parent() {
-        let _ = fs::create_dir_all(parent).await;
-    }
-    fs::write(&dest, &bytes).await.is_ok()
+    write_bytes_atomic(&dest, &bytes).await.is_ok()
 }
 
 async fn download_all(tasks: Vec<(String, PathBuf)>, max_conn: usize) -> Vec<bool> {
-    let client = Arc::new(
-        Client::builder()
-            .pool_max_idle_per_host(max_conn)
-            .build()
-            .expect("HTTP client"),
-    );
+    if tasks.is_empty() {
+        return Vec::new();
+    }
+    let client = match build_http_client(Some(max_conn)) {
+        Ok(c) => Arc::new(c),
+        Err(err) => {
+            eprintln!("HTTP client initialization failed: {err:#}");
+            return vec![false; tasks.len()];
+        }
+    };
 
     let mut results = Vec::with_capacity(tasks.len());
     for chunk in tasks.chunks(max_conn) {
@@ -293,15 +291,19 @@ const WISHLIST_HEART_RADIUS_BASE: f32 = 14.0;
 const WISHLIST_BADGE_OFFSET_BASE: f32 = 26.0; // center offset from the nearer corner
 
 fn make_placeholder(card_id: &str, font: &FontArc, card_w: u32, card_h: u32) -> RgbaImage {
+    let card_w = card_w.max(1);
+    let card_h = card_h.max(1);
     let mut img: RgbaImage = ImageBuffer::from_pixel(card_w, card_h, PH_FILL);
 
     // Border
     draw_hollow_rect_mut(&mut img, Rect::at(0, 0).of_size(card_w, card_h), PH_BORDER);
-    draw_hollow_rect_mut(
-        &mut img,
-        Rect::at(1, 1).of_size(card_w.saturating_sub(2), card_h.saturating_sub(2)),
-        PH_BORDER,
-    );
+    if card_w > 2 && card_h > 2 {
+        draw_hollow_rect_mut(
+            &mut img,
+            Rect::at(1, 1).of_size(card_w - 2, card_h - 2),
+            PH_BORDER,
+        );
+    }
 
     let label: String = card_id.chars().take(20).collect();
     let scale = PxScale::from(13.0);
@@ -326,9 +328,17 @@ fn make_placeholder(card_id: &str, font: &FontArc, card_w: u32, card_h: u32) -> 
         width.ceil() as u32
     };
 
-    // Two-line split at '_' boundary around midpoint
-    let mid = label.len() / 2;
-    let split = label[..mid].rfind('_').map(|i| i + 1).unwrap_or(mid);
+    // Two-line split at '_' boundary around midpoint (char-boundary safe for UTF-8)
+    let char_count = label.chars().count();
+    let mid_byte = label
+        .char_indices()
+        .nth(char_count / 2)
+        .map(|(i, _)| i)
+        .unwrap_or(label.len());
+    let split = label[..mid_byte]
+        .rfind('_')
+        .map(|i| i + 1)
+        .unwrap_or(mid_byte);
     let line1 = &label[..split];
     let line2 = &label[split..];
 
@@ -398,7 +408,7 @@ fn composite(
             pick_dynamic_cols(total as u32) as usize
         }
     } else {
-        max_cols.max(1)
+        max_cols.clamp(1, 20)
     };
     let cols = max_cols as u32;
     let rows = total.div_ceil(max_cols) as u32;
@@ -507,9 +517,10 @@ fn draw_heart(canvas: &mut RgbaImage, cx: i32, cy: i32, radius: f32, color: Rgba
 
 fn parse_ids(input: &str) -> Vec<String> {
     input
+        .trim_start_matches('\u{feff}')
         .lines()
         .flat_map(|line| line.split(','))
-        .map(|s| s.trim().to_owned())
+        .map(|s| s.trim().trim_start_matches('\u{feff}').to_owned())
         .filter(|s| !s.is_empty())
         .collect()
 }
@@ -586,6 +597,39 @@ mod tests {
             (String::new(), i64::MAX)
         );
     }
+
+    #[test]
+    fn parse_ids_and_cardmaster_strip_utf8_bom() {
+        let ids = parse_ids("\u{feff}PK_10_000010_00, PK_10_000020_00\n\u{feff}TR_10_000030_00");
+        assert_eq!(
+            ids,
+            vec!["PK_10_000010_00", "PK_10_000020_00", "TR_10_000030_00"]
+        );
+
+        let bom_json = "\u{feff}{\"PK_10_000010_00\": {\"ExpansionID\": \"A1\", \"CollectionNumber\": 1}}";
+        let cm = parse_cardmaster(Path::new("cardmap.json"), bom_json).unwrap();
+        assert_eq!(cm["PK_10_000010_00"].collection_number, Some(1));
+    }
+
+    #[test]
+    fn make_placeholder_handles_multibyte_utf8_without_panicking() {
+        let font_data = include_bytes!("font.ttf");
+        let font = FontArc::try_from_slice(font_data as &[u8]).expect("embedded font");
+        let img = make_placeholder("ピカチュウ_ex_αβγδεζ", &font, CARD_W, CARD_H);
+        assert_eq!(img.width(), CARD_W);
+        assert_eq!(img.height(), CARD_H);
+
+        // Edge case: tiny dimensions must not panic
+        let tiny = make_placeholder("ééé", &font, 1, 1);
+        assert_eq!(tiny.width(), 1);
+        assert_eq!(tiny.height(), 1);
+    }
+
+    #[test]
+    fn http_client_builds_with_timeouts() {
+        assert!(build_http_client(None).is_ok());
+        assert!(build_http_client(Some(20)).is_ok());
+    }
 }
 
 #[tokio::main]
@@ -608,6 +652,7 @@ async fn main() -> anyhow::Result<()> {
     let mut ill_ids: Vec<Option<String>> = Vec::with_capacity(card_ids.len());
     let mut cached_paths: Vec<Option<PathBuf>> = Vec::with_capacity(card_ids.len());
     let mut to_download: Vec<(String, PathBuf)> = Vec::new();
+    let mut queued_downloads: HashSet<PathBuf> = HashSet::new();
 
     for cid in &card_ids {
         let ill_id = get_ill_id(cid, &cardmaster).map(str::to_owned);
@@ -619,7 +664,7 @@ async fn main() -> anyhow::Result<()> {
             let dest = cli.cache_dir.join(format!("{safe}.png"));
             let needs_dl =
                 !dest.exists() || std::fs::metadata(&dest).map(|m| m.len()).unwrap_or(0) <= 1000;
-            if needs_dl {
+            if needs_dl && queued_downloads.insert(dest.clone()) {
                 let url = format!("{base_url}/{id}.png");
                 to_download.push((url, dest.clone()));
             }
