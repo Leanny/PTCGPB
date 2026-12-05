@@ -35,6 +35,23 @@ static int g_last = 0;
 static int g_mode = 0;  /* 1 = WGC, 2 = DWM shared surface */
 static int g_force = 0; /* HC_SetMode: 0 = WGC then DWM, 1 = WGC only, 2 = DWM only */
 
+/* WGC stage telemetry for hang diagnosis (HC_Stage / HC_Diag).
+   Stages in wgc_copy: 1 enter, 2 shared_ok, 3 start_begin, 4 start_ok, 5 frame_wait,
+   6 have_frame, 7 exclusive_wait, 8 exclusive_ok, 9 copy, 10 done;
+   fail: 11 shared_to, 12 start_fail, 13 no_frame, 14 exclusive_to, 15 copy_fail, 16 bounds/fmt.
+   FrameArrived: 20 enter, 21 drained, 22 locked, 23 done, 24 lock_to. */
+static volatile LONG g_wStageCode = 0;
+static volatile LONG g_wStageMs = 0;     /* elapsed ms for the last HC_Copy (WGC path) */
+static volatile LONG g_frameArrived = 0; /* FrameArrived callbacks since last session start */
+static ULONGLONG g_copyTick = 0;
+
+static void stage_set(int s)
+{
+    InterlockedExchange(&g_wStageCode, s);
+    if (g_copyTick)
+        InterlockedExchange(&g_wStageMs, (LONG)(GetTickCount64() - g_copyTick));
+}
+
 /* ---------------------------------------------------------------- helpers */
 
 static int copy_out(ID3D11DeviceContext *ctx, ID3D11Texture2D *stage, int w, int h, void *dst, int dstStride)
@@ -138,6 +155,33 @@ static winrt::event_token g_wClosedToken{};
 /* Lock order: g_wResizeLock before g_wLock. Nothing that holds g_wLock takes g_wResizeLock. */
 static SRWLOCK g_wLock = SRWLOCK_INIT;
 static SRWLOCK g_wResizeLock = SRWLOCK_INIT;                  /* serializes pool.Recreate across FrameArrived callbacks */
+
+/* SRWLOCK has no timed wait: spin TryAcquire so a stuck FrameArrived/Recreate cannot freeze AHK forever. */
+static bool acquire_exclusive_timeout(SRWLOCK *lock, DWORD timeoutMs)
+{
+    DWORD start = GetTickCount();
+    for (;;)
+    {
+        if (TryAcquireSRWLockExclusive(lock))
+            return true;
+        if (GetTickCount() - start >= timeoutMs)
+            return false;
+        Sleep(1);
+    }
+}
+
+static bool acquire_shared_timeout(SRWLOCK *lock, DWORD timeoutMs)
+{
+    DWORD start = GetTickCount();
+    for (;;)
+    {
+        if (TryAcquireSRWLockShared(lock))
+            return true;
+        if (GetTickCount() - start >= timeoutMs)
+            return false;
+        Sleep(1);
+    }
+}
 static LONG g_wClosed = 0;                                    /* guarded by g_wLock */
 static wgc::Direct3D11CaptureFrame g_wLatest{nullptr};        /* guarded by g_wLock */
 static LONG g_wGen = 0;                                       /* guarded by g_wLock; bumped per session */
@@ -148,12 +192,20 @@ static const int WGC_BUFFERS = 3;
 static void wgc_stop()
 {
     wgc::Direct3D11CaptureFrame old{nullptr};
-    AcquireSRWLockExclusive(&g_wLock);
-    g_wGen++; /* a FrameArrived or Closed still in flight for the old session is ignored */
-    old = g_wLatest;
-    g_wLatest = nullptr;
-    g_wClosed = 0;
-    ReleaseSRWLockExclusive(&g_wLock);
+    /* Timed: a stuck FrameArrived must not freeze HC_SetMode / wgc_start forever. */
+    if (!acquire_exclusive_timeout(&g_wLock, 2000))
+    {
+        /* Still bump generation so a late callback drops its frame; session objects closed below. */
+        InterlockedIncrement(&g_wGen);
+    }
+    else
+    {
+        g_wGen++; /* a FrameArrived or Closed still in flight for the old session is ignored */
+        old = g_wLatest;
+        g_wLatest = nullptr;
+        g_wClosed = 0;
+        ReleaseSRWLockExclusive(&g_wLock);
+    }
     try
     {
         if (g_wItem && g_wClosedToken)
@@ -198,6 +250,8 @@ static void wgc_on_frame(wgc::Direct3D11CaptureFramePool const &pool, LONG gen, 
 {
     try
     {
+        InterlockedExchange(&g_wStageCode, 20);
+        InterlockedIncrement(&g_frameArrived);
         wgc::Direct3D11CaptureFrame newest{nullptr};
         for (;;)
         {
@@ -210,6 +264,7 @@ static void wgc_on_frame(wgc::Direct3D11CaptureFramePool const &pool, LONG gen, 
         }
         if (!newest)
             return;
+        InterlockedExchange(&g_wStageCode, 21);
         auto size = newest.ContentSize();
 
         wgc::Direct3D11CaptureFrame old{nullptr};
@@ -217,7 +272,15 @@ static void wgc_on_frame(wgc::Direct3D11CaptureFramePool const &pool, LONG gen, 
         /* The generation check and the g_wPoolSize update share one lock hold: otherwise a
            callback from a session that wgc_stop() ends in between could overwrite the pool
            size wgc_start() has just set for the next session. */
-        AcquireSRWLockExclusive(&g_wLock);
+        /* Timed acquire: if HC_Copy holds exclusive across Map, drop this frame instead of
+           wedging the WGC worker (and every later copy that waits on the same lock). */
+        if (!acquire_exclusive_timeout(&g_wLock, 500))
+        {
+            newest.Close();
+            InterlockedExchange(&g_wStageCode, 24); /* FrameArrived lock timeout */
+            return;
+        }
+        InterlockedExchange(&g_wStageCode, 22);
         if (gen == g_wGen)
         {
             old = g_wLatest;
@@ -233,6 +296,7 @@ static void wgc_on_frame(wgc::Direct3D11CaptureFramePool const &pool, LONG gen, 
         ReleaseSRWLockExclusive(&g_wLock);
         if (old)
             old.Close();
+        InterlockedExchange(&g_wStageCode, 23);
 
         /* Window was resized: rebuild the pool so later frames are not cropped.
            WGC does not document that FrameArrived callbacks never overlap, so two callbacks
@@ -361,7 +425,9 @@ static int wgc_open(HWND hwnd)
 
 static int wgc_start(HWND hwnd)
 {
+    stage_set(3);
     wgc_stop();
+    InterlockedExchange(&g_frameArrived, 0);
     if (!g_rtInit)
     {
         /* The AutoHotkey thread may already be an STA; that is fine for a free-threaded pool. */
@@ -369,34 +435,53 @@ static int wgc_start(HWND hwnd)
         g_rtInit = true;
     }
     if (wgc_open(hwnd))
+    {
+        stage_set(4);
         return 1;
+    }
     wgc_stop(); /* one cleanup path for every failure, so no half-built session stays behind */
     return 0;
 }
 
 static int wgc_copy(HWND hwnd, int x, int y, int w, int h, void *dst, int dstStride)
 {
+    g_copyTick = GetTickCount64();
+    stage_set(1);
     if (g_wgcUnsupported)
     {
         g_last = 10;
+        stage_set(12);
         return 0;
     }
-    AcquireSRWLockShared(&g_wLock);
+    if (!acquire_shared_timeout(&g_wLock, 1000))
+    {
+        g_last = 19; /* lock timeout */
+        stage_set(11);
+        return 0;
+    }
     const bool closed = (g_wClosed != 0);
     ReleaseSRWLockShared(&g_wLock);
+    stage_set(2);
     if (hwnd != g_wHwnd || closed || !g_wSession)
     {
         if (!wgc_start(hwnd))
         {
             g_last = 11;
+            stage_set(12);
             return 0;
         }
     }
     /* First frame after StartCapture usually arrives within one composition pass. */
+    stage_set(5);
     DWORD start = GetTickCount();
     for (;;)
     {
-        AcquireSRWLockShared(&g_wLock);
+        if (!acquire_shared_timeout(&g_wLock, 1000))
+        {
+            g_last = 19;
+            stage_set(11);
+            return 0;
+        }
         bool have = (bool)g_wLatest;
         ReleaseSRWLockShared(&g_wLock);
         if (have)
@@ -404,10 +489,12 @@ static int wgc_copy(HWND hwnd, int x, int y, int w, int h, void *dst, int dstStr
         if (GetTickCount() - start >= 500)
         {
             g_last = 12;
+            stage_set(13);
             return 0;
         }
         Sleep(5);
     }
+    stage_set(6);
     /* A window capture starts at the window's visible frame bounds (no invisible resize border). */
     RECT fb;
     int ox, oy;
@@ -416,62 +503,153 @@ static int wgc_copy(HWND hwnd, int x, int y, int w, int h, void *dst, int dstStr
         !client_offset(hwnd, fb.left, fb.top, &ox, &oy))
     {
         g_last = 17;
+        stage_set(16);
         return 0;
     }
     /* 64-bit so that no x/y/w/h the caller passes can overflow the bounds checks. */
     int64_t sx = (int64_t)x + ox, sy = (int64_t)y + oy;
 
-    /* Hold the lock until Map() returns: once the frame is closed, WGC may reuse its
-       surface, so the GPU copy out of it must finish first. */
+    /* Take the frame out under the lock, Copy+Map unlocked (avoids FrameArrived deadlock on
+       Win10/MuMu), then put it back if nothing newer arrived so static screens can be re-read. */
     int rc = 0;
-    AcquireSRWLockExclusive(&g_wLock);
+    stage_set(7);
+    if (!acquire_exclusive_timeout(&g_wLock, 1500))
+    {
+        /* Do not leave a wedged WGC session selected: next call can try DWM after HC_SetMode(2). */
+        g_last = 19;
+        stage_set(14);
+        return 0;
+    }
+    stage_set(8);
+    wgc::Direct3D11CaptureFrame frame{nullptr};
+    winrt::com_ptr<ID3D11Texture2D> tex;
+    D3D11_TEXTURE2D_DESC td{};
+    int64_t fw = 0, fh = 0;
+    ID3D11Device *dev = g_wDev;
+    ID3D11DeviceContext *ctx = g_wCtx;
+    bool have = false;
     try
     {
-        if (!g_wLatest)
-            g_last = 12;
-        else
+        if (g_wLatest)
         {
-            auto size = g_wLatest.ContentSize();
-            auto access = g_wLatest.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
-            winrt::com_ptr<ID3D11Texture2D> tex;
-            D3D11_TEXTURE2D_DESC td;
-            if (FAILED(access->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void())))
-                g_last = 12;
-            else
+            frame = g_wLatest;
+            g_wLatest = nullptr;
+            auto size = frame.ContentSize();
+            auto access = frame.Surface().as<::Windows::Graphics::DirectX::Direct3D11::IDirect3DDxgiInterfaceAccess>();
+            if (SUCCEEDED(access->GetInterface(__uuidof(ID3D11Texture2D), tex.put_void())))
             {
                 tex->GetDesc(&td);
-                int64_t fw = size.Width < (int)td.Width ? size.Width : (int)td.Width;
-                int64_t fh = size.Height < (int)td.Height ? size.Height : (int)td.Height;
-                if (!is_readable(td))
-                    g_last = 18;
-                else if (sx < 0 || sy < 0 || sx + w > fw || sy + h > fh)
-                    g_last = 13;
-                else if (!ensure_stage(g_wDev, td, w, h, &g_wStage, &g_wSw, &g_wSh, &g_wSf))
-                    g_last = 14;
+                fw = size.Width < (int)td.Width ? size.Width : (int)td.Width;
+                fh = size.Height < (int)td.Height ? size.Height : (int)td.Height;
+                have = true;
+            }
+            else
+                g_last = 12;
+        }
+        else
+            g_last = 12;
+    }
+    catch (...)
+    {
+        g_last = 12;
+        have = false;
+        tex = nullptr;
+        frame = nullptr;
+    }
+    ReleaseSRWLockExclusive(&g_wLock);
+
+    if (!have)
+    {
+        if (frame)
+        {
+            /* Put an unusable frame back only if the slot is still empty; else close it. */
+            if (acquire_exclusive_timeout(&g_wLock, 500))
+            {
+                if (!g_wLatest)
+                    g_wLatest = frame;
                 else
-                {
-                    D3D11_BOX box = {(UINT)sx, (UINT)sy, 0, (UINT)(sx + w), (UINT)(sy + h), 1};
-                    g_wCtx->CopySubresourceRegion(g_wStage, 0, 0, 0, 0, tex.get(), 0, &box);
-                    if (copy_out(g_wCtx, g_wStage, w, h, dst, dstStride))
-                        rc = 1;
-                    else
-                        g_last = 15;
-                }
+                    frame.Close();
+                frame = nullptr;
+                ReleaseSRWLockExclusive(&g_wLock);
+            }
+            else
+                frame.Close();
+        }
+        if (g_wStageCode < 11)
+            stage_set(15);
+        return 0;
+    }
+
+    try
+    {
+        if (!is_readable(td))
+        {
+            g_last = 18;
+            stage_set(16);
+        }
+        else if (sx < 0 || sy < 0 || sx + w > fw || sy + h > fh)
+        {
+            g_last = 13;
+            stage_set(16);
+        }
+        else if (!ensure_stage(dev, td, w, h, &g_wStage, &g_wSw, &g_wSh, &g_wSf))
+        {
+            g_last = 14;
+            stage_set(15);
+        }
+        else
+        {
+            stage_set(9);
+            D3D11_BOX box = {(UINT)sx, (UINT)sy, 0, (UINT)(sx + w), (UINT)(sy + h), 1};
+            ctx->CopySubresourceRegion(g_wStage, 0, 0, 0, 0, tex.get(), 0, &box);
+            tex = nullptr;
+            if (device_lost(dev))
+            {
+                if (frame)
+                    frame.Close();
+                wgc_stop();
+                g_last = 16;
+                stage_set(15);
+                return 0;
+            }
+            if (copy_out(ctx, g_wStage, w, h, dst, dstStride))
+            {
+                rc = 1;
+                stage_set(10);
+            }
+            else
+            {
+                g_last = 15;
+                stage_set(15);
             }
         }
     }
     catch (...)
     {
         g_last = 12;
+        stage_set(15);
     }
-    /* Checked under the lock but acted on after it: wgc_stop() takes g_wLock itself. */
-    bool lost = !rc && device_lost(g_wDev);
-    ReleaseSRWLockExclusive(&g_wLock);
-    if (lost)
+
+    /* Re-cache for the next HC_Copy when the screen has not produced a newer frame. */
+    if (frame)
     {
-        /* Drop the session so the next HC_Copy starts over on a new device. */
+        if (acquire_exclusive_timeout(&g_wLock, 500))
+        {
+            if (!g_wLatest)
+                g_wLatest = frame;
+            else
+                frame.Close();
+            frame = nullptr;
+            ReleaseSRWLockExclusive(&g_wLock);
+        }
+        else
+            frame.Close();
+    }
+    if (!rc && device_lost(dev))
+    {
         wgc_stop();
         g_last = 16;
+        stage_set(15);
     }
     return rc;
 }
@@ -665,8 +843,7 @@ static int dwm_copy(HWND hwnd, int x, int y, int w, int h, void *dst, int dstStr
     20 keyed mutex not acquired                21 device removed; rebuilt on the next call
     22 window rect or client origin unavailable (window gone)
    WGC path:
-    10 WGC unsupported (none, or its capture border cannot be turned off)
-    11 capture session could not start
+    10 WGC not supported                       11 capture session could not start
     12 no frame (none within 500 ms, or its texture was unreadable)
     13 rectangle outside the frame             14 staging texture not created
     15 Map failed                              16 device removed; session restarts on the next call
@@ -705,6 +882,18 @@ extern "C" __declspec(dllexport) int HC_Last() { return g_last; }
 
 /* Which path served the last HC_Copy: 1 = WGC, 2 = DWM surface, 0 = that call failed. */
 extern "C" __declspec(dllexport) int HC_Mode() { return g_mode; }
+
+/* Last WGC stage code reached (see comment above g_wStageCode). 0 if never entered wgc_copy. */
+extern "C" __declspec(dllexport) int HC_Stage() { return (int)g_wStageCode; }
+
+/* Packed diag for the last WGC copy: stage | (ms << 8) | ((frameArrived & 0xFF) << 24). */
+extern "C" __declspec(dllexport) int HC_Diag()
+{
+    int stage = (int)g_wStageCode & 0xFF;
+    int ms = (int)g_wStageMs & 0xFFFF;
+    int frames = (int)g_frameArrived & 0xFF;
+    return stage | (ms << 8) | (frames << 24);
+}
 
 /* Restrict HC_Copy to one path: 0 = WGC then DWM (default), 1 = WGC only, 2 = DWM only.
    AutoHotkey tests both paths at startup and pins the one that returns real pixels.

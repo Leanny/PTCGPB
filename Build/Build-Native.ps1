@@ -12,7 +12,7 @@ $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer
 if (-not (Test-Path -LiteralPath $vswhere -PathType Leaf)) {
     throw 'vswhere.exe not found. The native DLLs build with the MSVC x64 tools.'
 }
-$installation = (& $vswhere -latest -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
+$installation = (& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1)
 if (-not $installation) {
     throw 'MSVC x64 tools not found. Install the Desktop development with C++ workload.'
 }
