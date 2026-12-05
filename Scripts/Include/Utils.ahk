@@ -1174,13 +1174,12 @@ FastScreenCaptureEnabled() {
     return (g_regionCapMode > 0)
 }
 
-; WGC is used on Windows 11 (build 22000+) only. Windows 10 can capture a window from 1903 on, but it
-; cannot turn off the yellow capture border, and instances hung during boot with WGC on Windows 10.
+; GraphicsCaptureItem CreateForWindow (WGC on a window) needs Windows 10 1903, build 18362.
 RegionCap_WgcSupportedOS() {
     ver := StrSplit(A_OSVersion, ".")
     if (ver[1] > 10)
         return true
-    return (ver[1] = 10 && ver[3] >= 22000)
+    return (ver[1] = 10 && ver[3] >= 18362)
 }
 
 ; Loads RegionCap.dll once. "" when it is missing or can't be loaded.
@@ -1239,7 +1238,7 @@ RegionCap_SelfTest(hwnd) {
         if (RegionCap_WgcSupportedOS())
             methods.Push({mode: 1, name: "WGC"})
         else if (infoFn)
-            %infoFn%("Fast screen capture test: WGC skipped, needs Windows 11 (build 22000+) (OS=" . A_OSVersion . ")")
+            %infoFn%("Fast screen capture test: WGC skipped, needs Windows build 18362+ (OS=" . A_OSVersion . ")")
         methods.Push({mode: 2, name: "DwmGetDxSharedSurface"})
     }
 
