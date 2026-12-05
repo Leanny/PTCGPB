@@ -1142,6 +1142,19 @@ FindOrLoseImage(needleName := "DEFAULT", EL := 1, safeTime := 0, searchVariation
         confirmed := true
     }
 
+    if(imageName = "SelectExpansion" || imageName = "ExpansionSeries") {
+        ; Weekly special-pack stamina popup swallows every click on the expansion screen.
+        notifObj := needlesDict.Get("Pack_SpecialPackNotification")
+        Path := imagePath . notifObj.imageName . ".png"
+        pNotifNeedle := GetNeedle(Path)
+        vNotif := ImageSearchClient(pNotifNeedle, notifObj.coords.startX, notifObj.coords.startY, notifObj.coords.endX, notifObj.coords.endY, searchVariation, vPosXY)
+        if (vNotif = 1) {
+            adbClick_wbb(37, 378)
+            Delay(1)
+            return false
+        }
+    }
+
     if (imageName = "CommunityShowcase" || imageName = "Search" || imageName = "inHamburgerMenu" || imageName = "Trade") {
         Path = %imagePath%Tutorial.png
         pNeedle := GetNeedle(Path)
@@ -1295,6 +1308,18 @@ FindImageAndClick(needleName := "DEFAULT", clickx := 0, clicky := 0, searchVaria
         }
 
         ErrorCheckInScreen(0)
+
+        if(imageName = "SelectExpansion" || imageName = "ExpansionSeries") {
+            ; Weekly special-pack stamina popup swallows every click on the expansion screen.
+            notifObj := needlesDict.Get("Pack_SpecialPackNotification")
+            Path := imagePath . notifObj.imageName . ".png"
+            pNotifNeedle := GetNeedle(Path)
+            vNotif := ImageSearchClient(pNotifNeedle, notifObj.coords.startX, notifObj.coords.startY, notifObj.coords.endX, notifObj.coords.endY, searchVariation, vPosXY)
+            if(vNotif = 1) {
+                adbClick_wbb(37, 378)
+                Delay(1)
+            }
+        }
 
         if (imageName = "CommunityShowcase" || imageName = "Add" || imageName = "Search") {
             Path = %imagePath%Tutorial.png
