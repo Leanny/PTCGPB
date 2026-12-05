@@ -126,12 +126,12 @@ if (MigrateDeleteMethod(originalDeleteMethod) != originalDeleteMethod) {
     }
 }
 
-; Battle Tutorial reads the mission list with RapidOCR. This instance can be
-; started without PTCGPB.ahk (which checks on Start), so check here as well:
-; without the engine every account fails and is retried forever.
-if (botConfig.get("deleteMethod") = "Battle Tutorial" && !RapidOcr_IsInstalled(getScriptBaseFolder())) {
-    LogError("Battle Tutorial needs RapidOCR, which is not installed - exiting")
-    MsgBox, 0x40010, RapidOCR Required, % "Battle Tutorial mode needs the RapidOCR engine, which is not installed.`n`nStart PTCGPB.ahk to download it, or choose a different mode."
+; Pack stats, shinedust, friend-name OCR, GP Test, Battle Tutorial, and
+; Collection Share all need RapidOCR. Instances can start without PTCGPB.ahk
+; (which downloads on Start), so refuse to run if the engine is missing.
+if (!RapidOcr_IsInstalled(getScriptBaseFolder())) {
+    LogError("RapidOCR is not installed - exiting")
+    MsgBox, 0x40010, RapidOCR Required, % "This bot needs the RapidOCR engine, which is not installed.`n`nStart PTCGPB.ahk to download it."
     ExitApp
 }
 

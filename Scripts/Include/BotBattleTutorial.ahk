@@ -1,4 +1,4 @@
-;===============================================================================
+﻿;===============================================================================
 ; BotBattleTutorial.ahk - "Battle Tutorial" mode
 ;===============================================================================
 ; Ported from BattleTutorialTest.ahk onto bot primitives:
@@ -1672,99 +1672,16 @@ BotBattleTutorial_MarkDone() {
 }
 
 ;-------------------------------------------------------------------------------
-; BTT_RapidOcr - OCR via RapidOCR-json.exe (PP-OCR ONNX models), downloaded on
-; demand into rapidocr\ by RapidOcrSetup.ahk. Returns a word array
-; ({text, x, y, w, h}) in device space.
+; BTT_RapidOcr - thin wrapper around the shared RapidOCR helper.
 ;-------------------------------------------------------------------------------
 BTT_RapidOcrLang(ocrTag) {
-    ; The default ch_PP-OCRv3 recognizer already covers digits and the Latin
-    ; alphabet; CJK locales get their dedicated rec model + keyset.
-    if (ocrTag = "ja")
-        return " --rec rec_japan_PP-OCRv3_infer.onnx --keys dict_japan.txt"
-    if (ocrTag = "ko")
-        return " --rec rec_korean_PP-OCRv3_infer.onnx --keys dict_korean.txt"
-    if (ocrTag ~= "^zh")
-        return " --rec rec_chinese_cht_PP-OCRv3_infer.onnx --keys dict_chinese_cht.txt"
-    return ""
+    return RapidOcr_LangArgs(ocrTag)
 }
 
-; Save a (x,y,w,h) slice of a PNG via GDI+. Used to OCR a small screen
-; region instead of the full frame (much faster).
 BTT_CropImage(srcFile, dstFile, x, y, w, h) {
-    pBmp := Gdip_CreateBitmapFromFile(srcFile)
-    if (!pBmp)
-        return false
-    pCrop := Gdip_CloneBitmapArea(pBmp, x, y, w, h)
-    Gdip_DisposeImage(pBmp)
-    if (!pCrop)
-        return false
-    ok := (Gdip_SaveBitmapToFile(pCrop, dstFile) = 0)
-    Gdip_DisposeImage(pCrop)
-    return ok
+    return RapidOcr_CropImage(srcFile, dstFile, x, y, w, h)
 }
 
 BTT_RapidOcr(shotFile, ocrTag := "", cX := 0, cY := 0, cW := 0, cH := 0) {
-    global session
-    static exe := ""
-    static exeDir := ""
-    if (exe = "") {
-        exeDir := getScriptBaseFolder() . "\rapidocr"
-        Loop, Files, %exeDir%\*RapidOCR*.exe
-            exe := A_LoopFileFullPath
-        if (exe = "")
-            exeDir := getScriptBaseFolder() . "\rapidocr\RapidOCR-json_v0.2.0"
-        Loop, Files, %exeDir%\*.exe
-            if (InStr(A_LoopFileName, "RapidOCR")) {
-                exe := A_LoopFileFullPath
-                exeDir := A_LoopFileDir
-                break
-            }
-        if (exe = "")
-            exe := false
-    }
-    if (!exe)
-        return ""
-    ; Optional (cX,cY,cW,cH): OCR only that region of the frame. Returned word
-    ; coordinates stay absolute (offset back), so callers are unchanged.
-    ocrFile := shotFile
-    if (cW > 0 && cH > 0) {
-        cropFile := A_Temp . "\rapidocr_crop_" . session.get("scriptName") . ".png"
-        if (BTT_CropImage(shotFile, cropFile, cX, cY, cW, cH))
-            ocrFile := cropFile
-        else
-            cX := 0, cY := 0 ; crop failed: fall back to the full frame
-    }
-    cmd := """" . exe . """ --image_path """ . ocrFile . """ --ensureLogger 0 --doAngle 0 --mostAngle 0" . BTT_RapidOcrLang(ocrTag)
-    outFile := A_Temp . "\rapidocr_" . session.get("scriptName") . ".json"
-    RunWait, %ComSpec% /c cd /d "%exeDir%" && %cmd% > "%outFile%", , Hide
-    if (!FileExist(outFile))
-        return ""
-    FileRead, json, *P65001 %outFile% ; RapidOCR emits UTF-8 without BOM
-    FileDelete, %outFile%
-    words := []
-    pos := 1
-    re := """box"":\[\[(\d+),(\d+)\],\[(\d+),(\d+)\],\[(\d+),(\d+)\],\[(\d+),(\d+)\]\],""score"":[\d\.eE+-]+,""text"":""([^""]*)"""
-    While (p := RegExMatch(json, re, m, pos)) {
-        if (m9 = "") {
-            pos := p + StrLen(m)
-            continue
-        }
-        xs := [m1 + 0, m3 + 0, m5 + 0, m7 + 0], ys := [m2 + 0, m4 + 0, m6 + 0, m8 + 0]
-        minX := xs[1], maxX := xs[1], minY := ys[1], maxY := ys[1]
-        for _, v in xs {
-            if (v < minX)
-                minX := v
-            if (v > maxX)
-                maxX := v
-        }
-        for _, v in ys {
-            if (v < minY)
-                minY := v
-            if (v > maxY)
-                maxY := v
-        }
-        words.Push({text: m9, x: minX + cX, y: minY + cY, w: maxX - minX, h: maxY - minY})
-        pos := p + StrLen(m)
-    }
-    return words
+    return RapidOcr_Run(shotFile, ocrTag, cX, cY, cW, cH)
 }
