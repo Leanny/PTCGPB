@@ -165,30 +165,43 @@ pub fn sync_dashboard_db_with_progress(
         };
     });
 
+    if dirty.is_empty() && removed == 0 {
+        return Ok(SyncResult {
+            scanned_files: paths.len(),
+            dirty_accounts: 0,
+            reindexed_accounts: 0,
+            removed_accounts: 0,
+            skipped_files: 0,
+            elapsed_ms: started.elapsed().as_millis(),
+        });
+    }
+
     let mut skipped_files = 0usize;
-    let tx = conn.unchecked_transaction()?;
-    {
-        let mut inserter = AccountInserter::new(&tx)?;
-        for (idx, (source_key, path)) in dirty.iter().enumerate() {
-            touch_progress(&progress, |p| {
-                p.current = idx + 1;
-                p.total = dirty.len();
-                p.elapsed_ms = started.elapsed().as_millis();
-                p.message = format!(
-                    "Syncing account files ({}/{})…",
-                    idx + 1,
-                    dirty.len()
-                );
-            });
-            if let Err(err) =
-                reindex_source_in_tx(root, &tx, &mut inserter, source_key, path)
-            {
-                skipped_files += 1;
-                eprintln!("dashboard_db: skipped {source_key}: {err:#}");
+    if !dirty.is_empty() {
+        let tx = conn.unchecked_transaction()?;
+        {
+            let mut inserter = AccountInserter::new(&tx)?;
+            for (idx, (source_key, path)) in dirty.iter().enumerate() {
+                touch_progress(&progress, |p| {
+                    p.current = idx + 1;
+                    p.total = dirty.len();
+                    p.elapsed_ms = started.elapsed().as_millis();
+                    p.message = format!(
+                        "Syncing account files ({}/{})…",
+                        idx + 1,
+                        dirty.len()
+                    );
+                });
+                if let Err(err) =
+                    reindex_source_in_tx(root, &tx, &mut inserter, source_key, path)
+                {
+                    skipped_files += 1;
+                    eprintln!("dashboard_db: skipped {source_key}: {err:#}");
+                }
             }
         }
+        tx.commit()?;
     }
-    tx.commit()?;
 
     set_meta(&conn, "last_sync_at", &Utc::now().to_rfc3339())?;
     touch_progress(&progress, |p| {
@@ -941,38 +954,40 @@ fn find_dirty_sources(
     conn: &Connection,
     paths: &[(String, PathBuf)],
 ) -> Result<Vec<(String, PathBuf)>> {
+    let mut existing: HashMap<String, (i64, i64, bool)> = HashMap::new();
+    {
+        let mut stmt = conn.prepare(
+            "SELECT sf.source_key, sf.file_size, sf.modified_ns, (a.account_key IS NOT NULL)
+             FROM source_files sf
+             LEFT JOIN accounts a ON a.account_key = sf.account_key",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, bool>(3)?,
+            ))
+        })?;
+        for row in rows {
+            let (source_key, file_size, modified_ns, account_exists) = row?;
+            existing.insert(source_key, (file_size, modified_ns, account_exists));
+        }
+    }
+
     let mut dirty = Vec::new();
     for (source_key, path) in paths {
         let (size, modified_ns) = file_fingerprint(path)?;
-        let stored: Option<(i64, i64)> = conn
-            .query_row(
-                "SELECT file_size, modified_ns FROM source_files WHERE source_key = ?1",
-                params![source_key],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .ok();
-
-        let linked_account_key: Option<String> = conn
-            .query_row(
-                "SELECT account_key FROM source_files WHERE source_key = ?1",
-                params![source_key],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let account_exists = linked_account_key
-            .as_deref()
-            .map(|key| account_exists(conn, key))
-            .transpose()?
-            .unwrap_or(false);
-
-        let needs_reindex = match stored {
+        let needs_reindex = match existing.get(source_key) {
             None => true,
-            Some((stored_size, stored_modified)) => {
-                stored_size as u64 != size || stored_modified != modified_ns_to_i64(modified_ns)
+            Some(&(stored_size, stored_modified, account_exists)) => {
+                !account_exists
+                    || stored_size as u64 != size
+                    || stored_modified != modified_ns_to_i64(modified_ns)
             }
         };
 
-        if needs_reindex || !account_exists {
+        if needs_reindex {
             dirty.push((source_key.clone(), path.clone()));
         }
     }
@@ -1604,6 +1619,12 @@ mod tests {
         let sync = sync_dashboard_db(&root, None).unwrap();
         assert_eq!(sync.dirty_accounts, 1);
         assert_eq!(sync.reindexed_accounts, 1);
+
+        // Second sync with no changes must be a zero-write idle no-op
+        let idle = sync_dashboard_db(&root, None).unwrap();
+        assert_eq!(idle.dirty_accounts, 0);
+        assert_eq!(idle.reindexed_accounts, 0);
+        assert_eq!(idle.removed_accounts, 0);
 
         let conn = open_connection(&root).unwrap();
         let instance: String = conn
