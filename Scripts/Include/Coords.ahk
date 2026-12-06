@@ -94,7 +94,7 @@ needlesDict.Add(new Needle("FriendLimit", "FriendLimit", new Coordinate(221, 267
 ; Wonderpick
 needlesDict.Add(new Needle("WonderPick_NoEnergy", "noWPenergy", new Coordinate(40, 422, 50, 433)))
 needlesDict.Add(new Needle("WonderPick_WonderPickButtonInHome", "WonderPick", new Coordinate(244, 79, 259, 92)))
-needlesDict.Add(new Needle("WonderPick_EnergyStatusAfterSelect", "WonderPickRaminItems", new Coordinate(22, 439, 38, 474)))
+needlesDict.Add(new Needle("WonderPick_EnergyStatusAfterSelect", "WonderPickRemainItems", new Coordinate(22, 439, 38, 474)))
 needlesDict.Add(new Needle("WonderPick_SelectCards", "Card", new Coordinate(166, 331, 194, 359)))
 
 ;==============================================================================================================================

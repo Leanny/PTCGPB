@@ -970,7 +970,7 @@ adbReadUntilDone(isReturnning, timeoutMs, ByRef status, command := "", doneMarke
             return result
         }
 
-        if (isReturnning)
+        if (isReturning)
             result .= line . "`n"
     }
 }
@@ -1060,7 +1060,7 @@ adbWriteNoWait(command) {
     return adbWriteRaw(command)
 }
 
-adbWriteRaw(command, isReturnning := false, timeoutMs := 60000) {
+adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
     prof := Prof_Scope(A_ThisFunc)
     global session
     retries := 0
@@ -1080,7 +1080,7 @@ adbWriteRaw(command, isReturnning := false, timeoutMs := 60000) {
             status := ""
             result := adbReadUntilDone(isReturnning, timeoutMs, status, command, marker)
             if (status = "done") {
-                if (isReturnning) {
+                if (isReturning) {
                     ADB_LogTrace("adbWriteRaw done outputBytes=" . StrLen(result))
                     return result
                 }
@@ -1089,7 +1089,7 @@ adbWriteRaw(command, isReturnning := false, timeoutMs := 60000) {
             }
 
             if (status = "timeout")
-                return isReturnning ? result : false
+                return isReturning ? result : false
 
             ; status = "dead": the shell was reinitialized by adbReadUntilDone, retry up to MaxRetries.
             retries++
