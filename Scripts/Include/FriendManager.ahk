@@ -735,14 +735,25 @@ RemoveFriends() {
                 continue
 
             adbClick(143, 507)
-            Sleep, 750
-            if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
-                Sleep, 1000
-                adbClick(38, 460)
-                Sleep, 2000
-                break
+            pollStart := A_TickCount
+            backDone := false
+            Loop {
+                Sleep, 150
+                if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
+                    Sleep, 1000
+                    adbClick(38, 460)
+                    Sleep, 2000
+                    backDone := true
+                    break
+                }
+                else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime)) {
+                    backDone := true
+                    break
+                }
+                if (A_TickCount - pollStart >= 750)
+                    break
             }
-            else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime))
+            if (backDone)
                 break
         }
         friendsProcessed++
@@ -769,7 +780,6 @@ RemoveFriends() {
 interceptErrorCheck(actionType){
     global interceptProc, errorImageList
 
-    Delay(1)
     priorIntercept := interceptProc
     interceptProc := true
 
@@ -1471,15 +1481,14 @@ AccountFriendInfo_ReadNameFromFriendProfile(statusPrefix := "Retrieving account 
 
     username := ""
     try {
-        if (IsFunc("ocr")) {
-            CreateStatusMessage(statusPrefix . "`nRunning OCR on name...",,,, false)
-            playerName := ""
-            allowedUsernameChars := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-+_"
-            usernamePattern := "[\w-_]+"
-
-            if (RefinedOCRText(usernameScreenshotFile, 145, 235, 250, 35, allowedUsernameChars, usernamePattern, playerName))
-                username := playerName
-        }
+        CreateStatusMessage(statusPrefix . "`nRunning OCR on name...",,,, false)
+        playerName := ""
+        ; No latin-only allowlist: names may be jp/ko/zh. Client/account language
+        ; selects the RapidOCR recognizer.
+        usernamePattern := "^.{1,20}$"
+        ocrTag := RapidOcr_TagFromClientLang()
+        if (RefinedOCRText(usernameScreenshotFile, 145, 235, 250, 35, "", usernamePattern, playerName, ocrTag))
+            username := playerName
     } catch e {
         LogWarn("Failed to OCR account name: " . e.message, "OCR.txt")
     }

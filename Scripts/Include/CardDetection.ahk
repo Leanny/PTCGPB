@@ -678,19 +678,19 @@ CheckCardsSimple(result) {
     pack := result.pack
     rarity := result.rarity
 
-    found1Dmnd       := CountOccurances(cards, rarity, 1)
-    found2Dmnd       := CountOccurances(cards, rarity, 2)
-    found3Dmnd       := CountOccurances(cards, rarity, 3)
-    found4Dmnd       := CountOccurances(cards, rarity, 4)
-    found1Star       := CountOccurances(cards, rarity, 7)
-    foundTrainer     := CountOccurances(cards, rarity, 5, "TR_")
-    foundFullArt     := CountOccurances(cards, rarity, 5, "PK_")
-    foundRainbow     := CountOccurances(cards, rarity, 8)
-    foundImmersive   := CountOccurances(cards, rarity, 9)
-    foundCrown       := CountOccurances(cards, rarity, 10)
-    foundShiny1Star  := CountOccurances(cards, rarity, 11)
-    foundShiny2Star  := CountOccurances(cards, rarity, 12)
-    foundRGB         := CountOccurances(cards, rarity, 13)
+    found1Dmnd       := CountOccurrences(cards, rarity, 1)
+    found2Dmnd       := CountOccurrences(cards, rarity, 2)
+    found3Dmnd       := CountOccurrences(cards, rarity, 3)
+    found4Dmnd       := CountOccurrences(cards, rarity, 4)
+    found1Star       := CountOccurrences(cards, rarity, 7)
+    foundTrainer     := CountOccurrences(cards, rarity, 5, "TR_")
+    foundFullArt     := CountOccurrences(cards, rarity, 5, "PK_")
+    foundRainbow     := CountOccurrences(cards, rarity, 8)
+    foundImmersive   := CountOccurrences(cards, rarity, 9)
+    foundCrown       := CountOccurrences(cards, rarity, 10)
+    foundShiny1Star  := CountOccurrences(cards, rarity, 11)
+    foundShiny2Star  := CountOccurrences(cards, rarity, 12)
+    foundRGB         := CountOccurrences(cards, rarity, 13)
 
     Wishlist_EnsureFresh()
     wishlistMap      := session.get("wishlistMap")
@@ -976,7 +976,7 @@ ProcessPendingTradeables() {
     session.set("s4tPendingTradeables", [])
 }
 
-CountOccurances(cards, rarity, value, prefix := "") {
+CountOccurrences(cards, rarity, value, prefix := "") {
     count := 0
     total := cards.MaxIndex()
 

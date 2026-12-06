@@ -105,8 +105,7 @@ SetPackFavorite(packName) {
         return false
     }
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    output := Trim(CmdRet(adbCommand . " shell /data/ptcgp/ptcgpb --pack " . expansionId), "`r`n`t ")
+    output := Trim(adbWriteRaw("/data/ptcgp/ptcgpb --pack " . expansionId . " 2>/dev/null", true, 15000), "`r`n`t ")
     LogInfo("SetPackFavorite: pack=" . packName . " expansion=" . expansionId . " result=" . output, "ADB.txt")
 
     if (InStr(output, "True") || output = "")
@@ -118,35 +117,36 @@ SetPackFavorite(packName) {
 StartPtcgpbWatchCards(full := false) {
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
+    adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
     if (full)
         watchArgs := " watch-cards --full --duplicate"
     else
         watchArgs := " watch-cards --duplicate"
-    RunWait, % adbCommand . " shell ""nohup /data/ptcgp/ptcgpb" . watchArgs . " >/dev/null 2>&1 </dev/null &""", , Hide
+    RunWait, % adbCommand . " shell ""nohup /data/ptcgp/ptcgpb" . watchArgs . " >/dev/null 2>&1 </dev/null &""", , Hide UseErrorLevel
     Sleep, 300
-    return true
+    return (ErrorLevel = 0)
 }
 
 ; True once the watch-cards Helper has written a card result (result.rc).
 HelperHasCardResult() {
-    global session
+    prof := Prof_Scope(A_ThisFunc)
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    ; Use test -s so we only consider the result valid when the file has actual content.
-    RunWait, % adbCommand . " shell test -s /data/ptcgp/result.rc", , Hide
-    return (ErrorLevel = 0)
+    ; Use test -s via the persistent shell so we only consider the result valid
+    ; when the file has actual content, without spawning a new adb.exe per poll.
+    res := Trim(adbWriteRaw("if [ -s /data/ptcgp/result.rc ]; then echo 1; else echo 0; fi", true, 5000), "`r`n`t ")
+    return (res = "1")
 }
 
 GetPtcgpbPackCount() {
+    prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    output := Trim(CmdRet(adbCommand . " shell /data/ptcgp/ptcgpb packcount"), "`r`n`t ")
+    output := Trim(adbWriteRaw("/data/ptcgp/ptcgpb packcount 2>/dev/null", true, 10000), "`r`n`t ")
     output := StrReplace(output, "`r")
     output := Trim(output, "`n ")
     if !RegExMatch(output, "^-?\d+$") {
         LogDebug("GetPtcgpbPackCount returned non-numeric output: " . output)
+        session.set("ptcgpbHelperVerified", false)
         return 0
     }
 
@@ -156,6 +156,9 @@ GetPtcgpbPackCount() {
 
 EnsurePTCGPBHelperInstalled() {
     global session
+
+    if (session.get("ptcgpbHelperVerified"))
+        return true
 
     remotePath := "/data/ptcgp/ptcgpb"
     safeScriptName := RegExReplace(session.get("scriptName"), "[^A-Za-z0-9_.-]", "_")
@@ -172,6 +175,7 @@ EnsurePTCGPBHelperInstalled() {
     remoteSize := RegExReplace(remoteSize, "[^\d]")
     if (remoteSize >= minHelperSize) {
         LogTrace("ptcgpb helper already exists on device size=" . remoteSize, "ADB.txt")
+        session.set("ptcgpbHelperVerified", true)
         return true
     }
     if (remoteSize > 0) {
@@ -192,7 +196,7 @@ EnsurePTCGPBHelperInstalled() {
     }
     adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
     LogTrace("Pushing ptcgpb helper to " . sdcardTmpPath, "ADB.txt")
-    RunWait, % adbCommand . " push """ . localPath . """ " . sdcardTmpPath,, Hide
+    RunWait, % adbCommand . " push """ . localPath . """ " . sdcardTmpPath,, Hide UseErrorLevel
 
     if (ErrorLevel) {
         LogWarn("Failed to push ptcgpb helper to device. ErrorLevel=" . ErrorLevel)
@@ -208,6 +212,7 @@ EnsurePTCGPBHelperInstalled() {
     }
 
     LogInfo("ptcgpb helper installed via Windows download and adb push")
+    session.set("ptcgpbHelperVerified", true)
     return true
 }
 

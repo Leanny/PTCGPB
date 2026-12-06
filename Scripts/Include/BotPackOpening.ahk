@@ -618,30 +618,30 @@ PackOpening(tenPackOpening := false) {
     lastClicked := ""
     lastClickTick := 0
     Loop {
-        WaitForPostPackScreen(packAfterOpenNeedles, lastClicked, lastClickTick, failSafeTime, "PackOpening")
-        if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, failSafeTime)) {
+        matched := WaitForPostPackScreen(packAfterOpenNeedles, lastClicked, lastClickTick, failSafeTime, "PackOpening")
+        if (matched = "Pack_SkipButtonAfterOpenPack") {
             adbClick_wbb(247, 500)
             lastClicked := "Pack_SkipButtonAfterOpenPack"
             lastClickTick := A_TickCount
             Delay(1)
-        } else if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, failSafeTime)) {
+        } else if (matched = "Pack_SkipButtonAfterOpenPack2") {
             adbClick_wbb(256, 505)
             lastClicked := "Pack_SkipButtonAfterOpenPack2"
             lastClickTick := A_TickCount
             Delay(1)
-        } else if(FindOrLoseImage("Pack_NextButtonAfterOpenPack", 0, failSafeTime)) {
+        } else if (matched = "Pack_NextButtonAfterOpenPack") {
             adbClick_wbb(146, 489) ;146, 494
             lastClicked := "Pack_NextButtonAfterOpenPack"
             lastClickTick := A_TickCount
             Delay(1)
-        } else if(FindOrLoseImage("Next2", 0, failSafeTime)) {
+        } else if (matched = "Next2") {
             adbClick_wbb(146, 489) ;146, 494
             lastClicked := "Next2"
             lastClickTick := A_TickCount
             Delay(1)
-        } else if(FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, failSafeTime)) {
+        } else if (matched = "Pack_BackButtonInSelectPackScreen") {
             break
-        } else if(FindOrLoseImage("Create_TutorialUseResourceForOpenPack", 0, failSafeTime)) {
+        } else if (matched = "Create_TutorialUseResourceForOpenPack") {
             break
         } else {
             adbClick_wbb(146, 489) ;146, 494
@@ -833,23 +833,23 @@ HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
     lastClicked := ""
     lastClickTick := 0
     Loop {
-        WaitForPostPackScreen(hourglassAfterOpenNeedles, lastClicked, lastClickTick, failSafeTime, "HourglassOpening")
-        if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, failSafeTime)) {
+        matched := WaitForPostPackScreen(hourglassAfterOpenNeedles, lastClicked, lastClickTick, failSafeTime, "HourglassOpening")
+        if (matched = "Pack_SkipButtonAfterOpenPack") {
             adbClick_wbb(239, 497)
             lastClicked := "Pack_SkipButtonAfterOpenPack"
             lastClickTick := A_TickCount
             Delay(1)
-        } else if(FindOrLoseImage("Pack_NextButtonAfterOpenPack", 0, failSafeTime)) {
+        } else if (matched = "Pack_NextButtonAfterOpenPack") {
             adbClick_wbb(146, 494)
             lastClicked := "Pack_NextButtonAfterOpenPack"
             lastClickTick := A_TickCount
             Delay(1)
-        } else if(FindOrLoseImage("Next2", 0, failSafeTime)) {
+        } else if (matched = "Next2") {
             adbClick_wbb(146, 494)
             lastClicked := "Next2"
             lastClickTick := A_TickCount
             Delay(1)
-        } else if(FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, failSafeTime)) {
+        } else if (matched = "Pack_BackButtonInSelectPackScreen") {
             break
         } else {
             adbClick_wbb(146, 494)
