@@ -65,9 +65,9 @@ RapidOcr_EnsureInstalled(baseDir := "") {
         return true
 
     sizeMb := Round(RapidOcr_ArchiveSize() / 1048576)
-    message := "Some bot modes need the RapidOCR text recognition engine.`n"
+    message := "The bot needs the RapidOCR text recognition engine.`n"
         . "It is not included with the bot. Click OK to download it now (about " . sizeMb . " MB).`n"
-        . "If you click Cancel, some modes will not work, and you will be asked again the next time the bot starts."
+        . "If you click Cancel, the bot will not work, and you will be asked again the next time the bot starts."
     MsgBox, 0x41, RapidOCR Required, %message%
     IfMsgBox, Cancel
     {
