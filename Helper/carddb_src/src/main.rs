@@ -179,7 +179,7 @@ enum Command {
         #[arg(long, default_value_t = 8083)]
         legacy_port: u16,
         /// Background catch-up interval while carddb serve is running (full sync, no batch cap).
-        #[arg(long, default_value_t = 10)]
+        #[arg(long, default_value_t = 30)]
         background_sync_interval_secs: u64,
     },
     SnapshotAccounts,
@@ -235,9 +235,22 @@ fn write_carddb_error(root: &Path, error_text: &str) {
     let _ = fs::write(saved_dir(root).join("carddb_error.txt"), error_text);
 }
 
+const CARDDB_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
+
+fn rotate_carddb_log_if_needed(path: &Path) {
+    if let Ok(meta) = fs::metadata(path) {
+        if meta.len() >= CARDDB_LOG_MAX_BYTES {
+            let backup = path.with_extension("log.old");
+            let _ = fs::remove_file(&backup);
+            let _ = fs::rename(path, &backup);
+        }
+    }
+}
+
 fn append_carddb_log(root: &Path, message: &str) {
     let _ = fs::create_dir_all(saved_dir(root));
     let path = saved_dir(root).join("carddb_balance.log");
+    rotate_carddb_log_if_needed(&path);
     let timestamp = Local::now().format("%Y-%m-%d %H:%M:%S%.3f");
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(file, "[{timestamp}] {message}");
@@ -424,7 +437,11 @@ fn run(cli: Cli) -> Result<()> {
             legacy_port,
             background_sync_interval_secs,
         } => {
-            let rt = tokio::runtime::Runtime::new().context("Could not start async runtime")?;
+            let rt = tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .context("Could not start async runtime")?;
             rt.block_on(dashboard_serve::run_serve(
                 &cli.root,
                 port,
@@ -903,6 +920,18 @@ fn snapshot_accounts(root: &Path) -> Result<()> {
     remove_legacy_accounts_data_cache(root);
     let (signature, source_count, source_bytes) =
         dashboard_index::compute_dashboard_manifest_signature(root)?;
+    let (archive_path, _) = repair_archive_files(root);
+    if archive_path.exists() {
+        if let Ok(old_meta) = read_repair_archive_meta(root) {
+            if old_meta.get("signature").and_then(Value::as_str) == Some(signature.as_str()) {
+                append_carddb_log(
+                    root,
+                    "snapshot_accounts skipped; signature unchanged",
+                );
+                return Ok(());
+            }
+        }
+    }
     let paths = gather_dashboard_paths(root)?;
     let (payload, _meta_payload) =
         build_dashboard_payload(&paths, &signature, source_count, source_bytes)?;
@@ -1597,17 +1626,22 @@ fn write_store(path: &Path, store: &Value) -> Result<()> {
     Ok(())
 }
 
+#[derive(serde::Deserialize)]
+struct AccountMetadataOnly {
+    #[serde(rename = "deviceAccount")]
+    device_account: Option<String>,
+    metadata: Option<Value>,
+}
+
 fn load_account_file(path: &Path, fallback_key: &str) -> Result<(String, Value)> {
     let text = fs::read_to_string(path).with_context(|| format!("Could not read {:?}", path))?;
-    let value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
+    let parsed: AccountMetadataOnly = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .with_context(|| format!("Could not parse {:?}", path))?;
-    let key = value
-        .get("deviceAccount")
-        .and_then(Value::as_str)
+    let key = parsed
+        .device_account
         .filter(|s| !s.is_empty())
-        .unwrap_or(fallback_key)
-        .to_owned();
-    let metadata = value.get("metadata").cloned().unwrap_or_else(|| json!({}));
+        .unwrap_or_else(|| fallback_key.to_owned());
+    let metadata = parsed.metadata.unwrap_or_else(|| json!({}));
     Ok((key, metadata))
 }
 
@@ -1656,7 +1690,17 @@ fn account_files_exist(root: &Path) -> bool {
 
 fn load_account_document(path: &Path, device_account: &str) -> Result<Value> {
     if path.exists() {
-        if is_account_json_corrupted(path)? {
+        let bytes = fs::read(path).with_context(|| format!("Could not read {:?}", path))?;
+        let sample_len = bytes.len().min(4096);
+        let empty_or_nul = bytes.is_empty() || bytes[..sample_len].iter().all(|byte| *byte == 0);
+        let parsed = if empty_or_nul {
+            None
+        } else {
+            std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|text| serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).ok())
+        };
+        let Some(mut value) = parsed else {
             return Ok(json!({
                 "deviceAccount": device_account,
                 "metadata": {},
@@ -1665,11 +1709,8 @@ fn load_account_document(path: &Path, device_account: &str) -> Result<Value> {
                 "tradedCards": {},
                 "sharedCards": {}
             }));
-        }
+        };
 
-        let text = fs::read_to_string(path)?;
-        let mut value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
-            .with_context(|| format!("Could not parse {:?}", path))?;
         if !value.is_object() {
             value = json!({});
         }
@@ -5018,5 +5059,53 @@ mod tests {
             Some(json!("20260519123045"))
         );
         assert_eq!(normalize_created_at_value(&json!("0")), None);
+    }
+
+    #[test]
+    fn load_account_file_reads_metadata_and_skips_pulls() {
+        let dir = env::temp_dir().join(format!("carddb_meta_only_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("acc1.json");
+        fs::write(
+            &path,
+            "\u{feff}{\"deviceAccount\":\"dev_xyz\",\"metadata\":{\"packCount\":42,\"instance\":\"3\"},\"pulls\":[{\"pack\":\"A1\",\"cards\":[\"C1\",\"C2\"]}],\"extra\":123}",
+        )
+        .unwrap();
+
+        let (key, meta) = load_account_file(&path, "fallback").unwrap();
+        assert_eq!(key, "dev_xyz");
+        assert_eq!(meta.get("packCount").and_then(Value::as_i64), Some(42));
+        assert_eq!(meta.get("instance").and_then(Value::as_str), Some("3"));
+
+        let corrupt = dir.join("corrupt.json");
+        fs::write(&corrupt, "{not valid json").unwrap();
+        assert!(load_account_file(&corrupt, "fallback").is_err());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rotate_carddb_log_moves_oversized_log_to_old() {
+        let dir = env::temp_dir().join(format!("carddb_log_rot_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let log_path = dir.join("carddb_balance.log");
+        let old_path = dir.join("carddb_balance.log.old");
+
+        // Below threshold: not rotated
+        fs::write(&log_path, vec![b'a'; 1024]).unwrap();
+        rotate_carddb_log_if_needed(&log_path);
+        assert!(log_path.exists());
+        assert!(!old_path.exists());
+
+        // At/above threshold: rotated to .log.old
+        fs::write(&log_path, vec![b'b'; CARDDB_LOG_MAX_BYTES as usize]).unwrap();
+        rotate_carddb_log_if_needed(&log_path);
+        assert!(!log_path.exists());
+        assert!(old_path.exists());
+        assert_eq!(fs::metadata(&old_path).unwrap().len(), CARDDB_LOG_MAX_BYTES);
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
