@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Formats AutoHotkey v1 scripts: indentation and trailing whitespace.
 
@@ -78,7 +78,7 @@ $IndentUnit = '    '
 $ReString = [regex]'"(?:[^"]|"")*"'
 $ReComment = [regex]'(?:^|[ \t]);.*$'
 # v1 merges a line that starts with "," or an operator (except ++ and --) into the previous one.
-$ReContinuation = [regex]'^(?:,|&&|\|\||(?:and|or)\b|\?|\.(?!\.)|:(?!:)|\+(?!\+)|-(?!-)|\*|/|<|>|=|!=|~=|&|\||\^)'
+$ReContinuation = [regex]'(?i)^(?:,|&&|\|\||(?:and|or)\b|\?|\.(?!\.)|:(?!:)|\+(?!\+)|-(?!-)|\*|/|<|>|=|!=|~=|&|\||\^)'
 $ReHotkey = [regex]'^[^\s,;]\S*?(?:\s+&\s+\S+?)?(?:\s+up)?::(.*)$'
 $ReLabel = [regex]'^(?!default:)[^\s,;:"''(){}\[\]%=]+:$'
 $ReIfDirective = [regex]'(?i)^#If(?:WinActive|WinNotActive|WinExist|WinNotExist)?(?![\w])(.*)$'
@@ -440,18 +440,24 @@ function Read-AhkText([byte[]]$bytes) {
     $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
     $offset = 0
     if ($bom) { $offset = 3 }
-    $text = (New-Object System.Text.UTF8Encoding $false).GetString($bytes, $offset, $bytes.Length - $offset)
+    $hasNonAscii = $false
+    for ($i = $offset; $i -lt $bytes.Length; $i++) {
+        if ($bytes[$i] -gt 0x7F) { $hasNonAscii = $true; break }
+    }
+    $utf8Strict = New-Object System.Text.UTF8Encoding($false, $true)
+    $text = $utf8Strict.GetString($bytes, $offset, $bytes.Length - $offset)
     $crlf = $text.Contains("`r`n")
     $text = $text.Replace("`r`n", "`n")
     if ($text.EndsWith("`n")) { $text = $text.Substring(0, $text.Length - 1) }
-    return @{ Bom = $bom; Crlf = $crlf; Lines = $text.Split("`n") }
+    return @{ Bom = $bom; HasNonAscii = $hasNonAscii; Crlf = $crlf; Lines = $text.Split("`n") }
 }
 
 function Get-AhkBytes($file, [string[]]$lines) {
     $newline = "`n"
     if ($file.Crlf) { $newline = "`r`n" }
     $text = [string]::Join($newline, $lines) + $newline
-    $encoding = New-Object System.Text.UTF8Encoding $file.Bom
+    $emitBom = [bool]($file.Bom -or $file.HasNonAscii)
+    $encoding = New-Object System.Text.UTF8Encoding $emitBom
     return [byte[]]($encoding.GetPreamble() + $encoding.GetBytes($text))
 }
 
@@ -543,7 +549,28 @@ function Invoke-SelfTest {
         if ($problems) { $failed++; Write-Host "FAIL $($f.Name): $($problems -join '; ')" }
         else { Write-Host "ok   $($f.Name)" }
     }
-    Write-Host "$($files.Count - $failed) of $($files.Count) tests passed"
+
+    # Verify strict UTF-8 decoding rejects invalid ANSI bytes instead of corrupting with U+FFFD
+    $ansiRejected = $false
+    try {
+        $null = Read-AhkText ([byte[]]@(0x61, 0xE9, 0x0A))
+    }
+    catch {
+        $ansiRejected = $true
+    }
+    if ($ansiRejected) { Write-Host 'ok   strict-utf8-rejects-ansi' }
+    else { $failed++; Write-Host 'FAIL strict-utf8-rejects-ansi: invalid UTF-8 byte was not rejected' }
+
+    # Verify non-ASCII UTF-8 without BOM gets UTF-8 BOM on output
+    $utf8NoBom = (New-Object System.Text.UTF8Encoding $false).GetBytes("x := ""café""`n")
+    $parsedNonAscii = Read-AhkText $utf8NoBom
+    $outNonAscii = Get-AhkBytes $parsedNonAscii $parsedNonAscii.Lines
+    $hasBomOut = ($outNonAscii.Length -ge 3 -and $outNonAscii[0] -eq 0xEF -and $outNonAscii[1] -eq 0xBB -and $outNonAscii[2] -eq 0xBF)
+    if ($parsedNonAscii.HasNonAscii -and $hasBomOut) { Write-Host 'ok   non-ascii-enforces-utf8-bom' }
+    else { $failed++; Write-Host 'FAIL non-ascii-enforces-utf8-bom: missing UTF-8 BOM for non-ASCII content' }
+
+    $totalTests = $files.Count + 2
+    Write-Host "$($totalTests - $failed) of $totalTests tests passed"
     if ($failed) { exit 1 }
     exit 0
 }
@@ -600,8 +627,14 @@ foreach ($relative in Get-TargetFiles) {
         if (-not $changed) { continue }
         if ($Check) {
             $needsFormat++
-            Write-Host "Needs formatting: $relative (line $line)"
-            if ($GitHubActions) { Write-Host "::error file=$relative,line=$line::Not formatted. Run .\Helper\Format-Ahk.ps1 $relative" }
+            if ($file.HasNonAscii -and -not $file.Bom -and $line -gt $file.Lines.Count) {
+                Write-Host "Needs formatting: $relative (missing UTF-8 BOM for non-ASCII content)"
+                if ($GitHubActions) { Write-Host "::error file=$relative,line=1::Non-ASCII AHK file is missing UTF-8 BOM. Run .\Helper\Format-Ahk.ps1 $relative" }
+            }
+            else {
+                Write-Host "Needs formatting: $relative (line $line)"
+                if ($GitHubActions) { Write-Host "::error file=$relative,line=$line::Not formatted. Run .\Helper\Format-Ahk.ps1 $relative" }
+            }
         }
         else {
             [IO.File]::WriteAllBytes($fullPath, (Get-AhkBytes $file $lines))

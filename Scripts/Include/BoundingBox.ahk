@@ -67,7 +67,7 @@ bboxAndPause_click(X, Y, doPause := False) {
 }
 
 ; Displays a bounding box for image search debugging.
-bboxAndPause_immage(X1, Y1, X2, Y2, pNeedleObj, vret := False, doPause := False) {
+bboxAndPause_image(X1, Y1, X2, Y2, pNeedleObj, vret := False, doPause := False) {
     ; ------------------------------------------------------------------------------
     ; Parameters:
     ;   X1 (Int)         - Top-left X coordinate of search region
