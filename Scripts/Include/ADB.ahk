@@ -1,5 +1,4 @@
 ﻿#Include *i %A_LineFile%\..\Gdip_All.ahk
-
 #Include %A_LineFile%\..\PTCGPHelper.ahk
 
 ADB_RedactCommand(command) {
@@ -925,7 +924,7 @@ adbEnsureShell() {
 ; Reads shell output until the expected completion marker line.
 ; status is set to "done", "dead" (shell died and was reinitialized) or "timeout" (shell was replaced).
 ; StdOut.AtEndOfStream blocks until output arrives, so no polling sleep is needed between lines.
-adbReadUntilDone(isReturnning, timeoutMs, ByRef status, command := "", doneMarker := "done") {
+adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "", doneMarker := "done") {
     global session
     result := ""
     status := ""
@@ -966,6 +965,16 @@ adbReadUntilDone(isReturnning, timeoutMs, ByRef status, command := "", doneMarke
 
         line := RTrim(shell.StdOut.ReadLine(), "`r")
         if (line = doneMarker) {
+            status := "done"
+            return result
+        }
+
+        ; Output without a trailing newline (e.g. `cat` of a file lacking one) puts the marker
+        ; at the end of the last output line. Only safe for unique markers, not legacy "done".
+        markerLen := StrLen(doneMarker)
+        if (doneMarker != "done" && StrLen(line) > markerLen && SubStr(line, 1 - markerLen) == doneMarker) {
+            if (isReturning)
+                result .= SubStr(line, 1, StrLen(line) - markerLen) . "`n"
             status := "done"
             return result
         }
@@ -1074,11 +1083,11 @@ adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
                 initializeAdbShell()
             }
             marker := ADB_NextDoneMarker()
-            ADB_LogTrace("adbWriteRaw send returning=" . (isReturnning ? 1 : 0) . " timeoutMs=" . timeoutMs . " command=" . ADB_RedactCommand(command))
+            ADB_LogTrace("adbWriteRaw send returning=" . (isReturning ? 1 : 0) . " timeoutMs=" . timeoutMs . " command=" . ADB_RedactCommand(command))
             session.get("adbShell").StdIn.WriteLine(command . ";echo " . marker . ";")
 
             status := ""
-            result := adbReadUntilDone(isReturnning, timeoutMs, status, command, marker)
+            result := adbReadUntilDone(isReturning, timeoutMs, status, command, marker)
             if (status = "done") {
                 if (isReturning) {
                     ADB_LogTrace("adbWriteRaw done outputBytes=" . StrLen(result))
@@ -1095,7 +1104,7 @@ adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
             retries++
             LogWarn("[" . A_ScriptName . "] ADB shell died during command(" . retries . "/" . MaxRetries . ") Command: " . ADB_RedactCommand(command), "ADB.txt")
             if (retries >= MaxRetries)
-                return isReturnning ? result : false
+                return isReturning ? result : false
 
         } catch e {
             errorMessage := IsObject(e) ? e.Message : e
@@ -1103,7 +1112,7 @@ adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
             LogWarn("[" . A_ScriptName . "] ADB write error(" . retries . "/" . MaxRetries . ") Command: " . ADB_RedactCommand(command) . ", Error: " . errorMessage, "ADB.txt")
             ADB_CloseShell()
             if (retries >= MaxRetries)
-                return isReturnning ? "" : false
+                return isReturning ? "" : false
             LogInfo("[" . A_ScriptName . "] Reconnecting ADB shell after write error. command: " . ADB_RedactCommand(command), "ADB.txt")
             initializeAdbShell()
             Sleep, 300
