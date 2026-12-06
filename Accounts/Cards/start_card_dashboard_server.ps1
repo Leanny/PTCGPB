@@ -3366,10 +3366,42 @@ function Invoke-OpenAccountJson {
     }
 }
 
+function Test-LocalLoopbackOrigin {
+    param([string]$Origin)
+    if ([string]::IsNullOrWhiteSpace($Origin)) {
+        return $false
+    }
+    return ($Origin.Trim() -match '^http://(127\.0\.0\.1|localhost):\d+$')
+}
+
 function Is-LocalRequest {
     param([Parameter(Mandatory = $true)]$Context)
     $remoteAddress = $Context.Request.RemoteEndPoint.Address.ToString()
-    return $remoteAddress -eq "127.0.0.1" -or $remoteAddress -eq "::1"
+    if ($remoteAddress -ne "127.0.0.1" -and $remoteAddress -ne "::1") {
+        return $false
+    }
+    $method = $Context.Request.HttpMethod
+    if ($method -in @("POST", "PUT", "PATCH", "DELETE")) {
+        $secFetchSite = $Context.Request.Headers["Sec-Fetch-Site"]
+        if (-not [string]::IsNullOrWhiteSpace($secFetchSite)) {
+            $site = $secFetchSite.Trim().ToLowerInvariant()
+            if ($site -ne "same-origin" -and $site -ne "none") {
+                return $false
+            }
+        }
+        $origin = $Context.Request.Headers["Origin"]
+        if (-not [string]::IsNullOrWhiteSpace($origin)) {
+            if (-not (Test-LocalLoopbackOrigin -Origin $origin)) {
+                return $false
+            }
+        } else {
+            $referer = $Context.Request.Headers["Referer"]
+            if (-not [string]::IsNullOrWhiteSpace($referer) -and ($referer.Trim() -notmatch '^http://(127\.0\.0\.1|localhost):\d+/')) {
+                return $false
+            }
+        }
+    }
+    return $true
 }
 
 function Resolve-RequestedPath {
@@ -3382,10 +3414,25 @@ function Resolve-RequestedPath {
 
     $relativePath = $requestPath.TrimStart("/").Replace("/", [System.IO.Path]::DirectorySeparatorChar)
     $candidate = [System.IO.Path]::GetFullPath((Join-Path $resolvedRoot $relativePath))
-    if (-not $candidate.StartsWith($resolvedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+    $rootPrefix = $resolvedRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $candidate.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         return $null
     }
-    return $candidate
+
+    # Only serve dashboard frontend assets; never expose Settings.ini, Accounts/*.xml, logs, or scripts.
+    $allowedHtml = [System.IO.Path]::GetFullPath((Join-Path $resolvedRoot "Accounts\Cards\card_database.html"))
+    $allowedCardMap = [System.IO.Path]::GetFullPath((Join-Path $resolvedRoot "Helper\cardmap.json"))
+    $allowedImageDir = [System.IO.Path]::GetFullPath((Join-Path $resolvedRoot "Helper\CardImageCache"))
+    $allowedImagePrefix = $allowedImageDir.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+
+    if (
+        $candidate.Equals($allowedHtml, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $candidate.Equals($allowedCardMap, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $candidate.StartsWith($allowedImagePrefix, [System.StringComparison]::OrdinalIgnoreCase)
+    ) {
+        return $candidate
+    }
+    return $null
 }
 
 $script:CardImageBaseUrl = "https://leanny.github.io/pocket_tcg_resources/img/M/US"
@@ -3813,6 +3860,11 @@ try {
             if (-not (Is-LocalRequest -Context $context)) {
                 Write-TextResponse -Context $context -StatusCode 403 -Body "Local requests only"
                 continue
+            }
+            $origin = $request.Headers["Origin"]
+            if (Test-LocalLoopbackOrigin -Origin $origin) {
+                $context.Response.Headers["Access-Control-Allow-Origin"] = $origin.Trim()
+                $context.Response.Headers["Vary"] = "Origin"
             }
             $shutdownAt = $null
             $context.Response.StatusCode = 204

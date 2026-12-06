@@ -47,6 +47,7 @@ jobs:
         shell: pwsh
         run: |
           Push-Location Helper/carddb_src
+          cargo test --target x86_64-pc-windows-msvc
           cargo build --release --target x86_64-pc-windows-msvc
           Pop-Location
           Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/carddb.exe" -Destination Helper/carddb.exe -Force
@@ -55,6 +56,7 @@ jobs:
         shell: pwsh
         run: |
           Push-Location Helper/cardimage_src
+          cargo test --target x86_64-pc-windows-msvc
           cargo build --release --target x86_64-pc-windows-msvc
           Pop-Location
           Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/cardimage.exe" -Destination Helper/cardimage.exe -Force

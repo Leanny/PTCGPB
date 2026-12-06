@@ -329,12 +329,12 @@ CommitAndPushGit(gitRoot, logFile, pathsList) {
         }
 
         ; -f: include paths that are normally gitignored (user data backups)
-        RunWait, %ComSpec% /c git -C "%gitRoot%" add -f%addPaths% > "%tmpFile%" 2>&1,, Hide
+        RunWait, %ComSpec% /c git -C "%gitRoot%" add -f%addPaths% > "%tmpFile%" 2>&1,, Hide UseErrorLevel
         FileRead, addOutput, %tmpFile%
         LogDebug("git add output: " . addOutput, logFile)
 
         ; Get staged changes
-        RunWait, %ComSpec% /c git -C "%gitRoot%" diff --cached --name-status > "%tmpFile%" 2>&1,, Hide
+        RunWait, %ComSpec% /c git -C "%gitRoot%" diff --cached --name-status > "%tmpFile%" 2>&1,, Hide UseErrorLevel
         FileRead, diffOutput, %tmpFile%
         LogDebug("git diff --cached --name-status output: " . diffOutput, logFile)
 
@@ -389,14 +389,30 @@ CommitAndPushGit(gitRoot, logFile, pathsList) {
 
         LogInfo("Committing: " . commitMsg, logFile)
 
+        ; Write commit message to a temp file so cmd.exe never interprets metacharacters in entry paths.
+        msgFile := A_Temp . "\ptcgpb_git_commit_msg_" . DllCall("GetCurrentProcessId", "UInt") . ".txt"
+        msgHandle := FileOpen(msgFile, "w", "UTF-8-RAW")
+        if (!IsObject(msgHandle)) {
+            LogError("Could not write temporary git commit message file: " . msgFile, logFile)
+            return False
+        }
+        msgHandle.Write(commitMsg . "`n")
+        msgHandle.Close()
+
         ; Commit
-        RunWait, %ComSpec% /c git -C "%gitRoot%" commit -m "%commitMsg%" > "%tmpFile%" 2>&1,, Hide
+        RunWait, %ComSpec% /c git -C "%gitRoot%" commit -F "%msgFile%" > "%tmpFile%" 2>&1,, Hide UseErrorLevel
+        commitExit := ErrorLevel
+        FileDelete, %msgFile%
         FileRead, commitOutput, %tmpFile%
         LogDebug("git commit output: " . commitOutput, logFile)
+        if (commitExit) {
+            LogError("Git commit failed (exit " . commitExit . "): " . Trim(commitOutput, "`r`n`t "), logFile)
+            return False
+        }
 
         try {
             ; Push
-            RunWait, %ComSpec% /c git -C "%gitRoot%" push > "%tmpFile%" 2>&1,, Hide
+            RunWait, %ComSpec% /c git -C "%gitRoot%" push > "%tmpFile%" 2>&1,, Hide UseErrorLevel
             FileRead, pushOutput, %tmpFile%
             LogDebug("git push output: " . pushOutput, logFile)
         } catch pushError {

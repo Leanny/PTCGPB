@@ -10,8 +10,9 @@
 #Include %A_LineFile%\..\Utils.ahk
 #Include %A_LineFile%\..\Logging.ahk
 #Include %A_LineFile%\..\ADB.ahk
-#Include %A_LineFile%\..\OCR.ahk
 #Include %A_LineFile%\..\Gdip_Extra.ahk
+#Include %A_LineFile%\..\RapidOcr.ahk
+#Include %A_LineFile%\..\OCR.ahk
 #Include %A_LineFile%\..\AccountMetadata.ahk
 #Include %A_LineFile%\..\Database.ahk
 #Include %A_LineFile%\..\Wishlist.ahk

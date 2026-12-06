@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use chrono::{NaiveDateTime, TimeZone, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -97,9 +97,9 @@ pub fn rebuild_dashboard_db_with_progress(
     });
     remove_database_files(root)?;
     fs::create_dir_all(dashboard_cache_dir(root))?;
-    let conn = open_connection(root)?;
+    let mut conn = open_connection(root)?;
     init_schema(&conn)?;
-    let stats = index_all_sources(root, &conn, progress.as_ref(), started)?;
+    let stats = index_all_sources(root, &mut conn, progress.as_ref(), started)?;
     checkpoint_database(&conn)?;
     touch_progress(&progress, |p| {
         p.phase = "checkpoint".into();
@@ -117,13 +117,17 @@ pub fn sync_dashboard_db(root: &Path, max_accounts: Option<usize>) -> Result<Syn
 
 /// Sync only when account JSON files are dirty. Returns true when a sync ran.
 pub fn sync_dashboard_db_if_dirty(root: &Path) -> Result<bool> {
-    let conn = open_connection(root)?;
-    init_schema(&conn)?;
+    if !dashboard_db_path(root).exists() {
+        sync_dashboard_db(root, None)?;
+        return Ok(true);
+    }
+    let conn = open_read_connection(root)?;
     let paths = crate::gather_dashboard_paths(root)?;
     let dirty = find_dirty_sources(&conn, &paths)?;
     if dirty.is_empty() {
         return Ok(false);
     }
+    drop(conn);
     sync_dashboard_db(root, None)?;
     Ok(true)
 }
@@ -143,14 +147,11 @@ pub fn sync_dashboard_db_with_progress(
         p.error = None;
     });
     fs::create_dir_all(dashboard_cache_dir(root))?;
-    let conn = open_connection(root)?;
+    let mut conn = open_connection(root)?;
     init_schema(&conn)?;
 
     let paths = crate::gather_dashboard_paths(root)?;
     let mut dirty = find_dirty_sources(&conn, &paths)?;
-    let removed_sources = remove_orphan_sources(root, &conn, &paths)?;
-    let removed_accounts = remove_orphan_accounts(&conn)?;
-    let removed = removed_sources + removed_accounts;
 
     if let Some(limit) = max_accounts {
         dirty.truncate(limit);
@@ -166,7 +167,10 @@ pub fn sync_dashboard_db_with_progress(
     });
 
     let mut skipped_files = 0usize;
-    let tx = conn.unchecked_transaction()?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let removed_sources = remove_orphan_sources(root, &tx, &paths)?;
+    let removed_accounts = remove_orphan_accounts(&tx)?;
+    let removed = removed_sources + removed_accounts;
     {
         let mut inserter = AccountInserter::new(&tx)?;
         for (idx, (source_key, path)) in dirty.iter().enumerate() {
@@ -188,15 +192,15 @@ pub fn sync_dashboard_db_with_progress(
             }
         }
     }
+    set_meta(&tx, "last_sync_at", &Utc::now().to_rfc3339())?;
     tx.commit()?;
 
-    set_meta(&conn, "last_sync_at", &Utc::now().to_rfc3339())?;
     touch_progress(&progress, |p| {
         p.phase = "checkpoint".into();
         p.message = "Finalizing SQLite updates…".into();
         p.elapsed_ms = started.elapsed().as_millis();
     });
-    checkpoint_database(&conn)?;
+    checkpoint_passive(&conn)?;
 
     if let Ok(stats) = read_db_stats(&conn, root) {
         touch_progress(&progress, |p| {
@@ -224,10 +228,7 @@ pub fn read_dashboard_db_build_progress(root: &Path) -> DashboardDbBuildProgress
         };
     }
 
-    match open_connection(root).and_then(|conn| {
-        init_schema(&conn)?;
-        read_db_stats(&conn, root)
-    }) {
+    match open_read_connection(root).and_then(|conn| read_db_stats(&conn, root)) {
         Ok(stats) if stats.account_count > 0 => DashboardDbBuildProgress {
             phase: "ready".into(),
             mode: "ready".into(),
@@ -250,10 +251,21 @@ pub fn ensure_dashboard_db(
 ) -> Result<EnsureDbResult> {
     let started = Instant::now();
     let needs_full = !dashboard_db_path(root).exists()
-        || open_connection(root)
+        || open_read_connection(root)
             .ok()
-            .and_then(|conn| init_schema(&conn).ok().map(|_| conn))
             .and_then(|conn| {
+                let stored_version: Option<String> = conn
+                    .query_row(
+                        "SELECT value FROM db_meta WHERE key = 'schema_version'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten();
+                if stored_version.as_deref() != Some(SCHEMA_VERSION) {
+                    return Some(0i64);
+                }
                 conn.query_row("SELECT COUNT(*) FROM accounts", [], |row| row.get(0))
                     .ok()
             })
@@ -459,8 +471,7 @@ pub fn export_dashboard_rows_page(
 }
 
 pub fn export_accounts_summary_payload(root: &Path) -> Result<Value> {
-    let conn = open_connection(root)?;
-    init_schema(&conn)?;
+    let conn = open_read_or_init_connection(root)?;
     let stats = read_db_stats(&conn, root)?;
     let accounts = query_accounts(&conn, 0, stats.account_count.max(1))?;
     Ok(json!({
@@ -482,8 +493,7 @@ pub fn stream_dashboard_rows_ndjson(
     root: PathBuf,
     tx: tokio::sync::mpsc::Sender<Result<bytes::Bytes, std::convert::Infallible>>,
 ) -> Result<()> {
-    let conn = open_connection(&root)?;
-    init_schema(&conn)?;
+    let conn = open_read_or_init_connection(&root)?;
     let mut stmt = conn.prepare(
         "SELECT account_key, pack, source_pack, timestamp, card_ids_json
          FROM rows ORDER BY id",
@@ -524,8 +534,7 @@ pub fn stream_dashboard_rows_ndjson(
 
 pub fn export_account_card_marks_payload(root: &Path) -> Result<Value> {
     let started = Instant::now();
-    let conn = open_connection(root)?;
-    init_schema(&conn)?;
+    let conn = open_read_or_init_connection(root)?;
     let mut stmt = conn.prepare(
         "SELECT account_key, card_id, mark_type, count, mark_value_json
          FROM card_marks
@@ -598,6 +607,30 @@ pub fn init_schema_public(conn: &Connection) -> Result<()> {
     init_schema(conn)
 }
 
+fn open_read_connection(root: &Path) -> Result<Connection> {
+    let db_path = dashboard_db_path(root);
+    let conn = Connection::open_with_flags(
+        &db_path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .with_context(|| format!("Could not open {:?} read-only", db_path))?;
+    conn.busy_timeout(Duration::from_secs(10))?;
+    conn.pragma_update(None, "query_only", "ON")?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    Ok(conn)
+}
+
+fn open_read_or_init_connection(root: &Path) -> Result<Connection> {
+    if dashboard_db_path(root).exists() {
+        if let Ok(conn) = open_read_connection(root) {
+            return Ok(conn);
+        }
+    }
+    let conn = open_connection(root)?;
+    init_schema(&conn)?;
+    Ok(conn)
+}
+
 fn open_connection(root: &Path) -> Result<Connection> {
     let db_path = dashboard_db_path(root);
     let conn = Connection::open(&db_path).with_context(|| format!("Could not open {:?}", db_path))?;
@@ -609,6 +642,13 @@ fn open_connection(root: &Path) -> Result<Connection> {
     // Merge WAL back into the main DB periodically (pages, not bytes).
     conn.pragma_update(None, "wal_autocheckpoint", 1000)?;
     Ok(conn)
+}
+
+fn checkpoint_passive(conn: &Connection) -> Result<()> {
+    let _ = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+        Ok(row.get::<_, i32>(0)?)
+    });
+    Ok(())
 }
 
 fn checkpoint_database(conn: &Connection) -> Result<()> {
@@ -727,7 +767,16 @@ fn init_schema(conn: &Connection) -> Result<()> {
         ",
     )?;
     ensure_card_marks_value_column(conn)?;
-    set_meta(conn, "schema_version", SCHEMA_VERSION)?;
+    let stored_version: Option<String> = conn
+        .query_row(
+            "SELECT value FROM db_meta WHERE key = 'schema_version'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if stored_version.as_deref() != Some(SCHEMA_VERSION) {
+        set_meta(conn, "schema_version", SCHEMA_VERSION)?;
+    }
     Ok(())
 }
 
@@ -878,7 +927,7 @@ impl<'conn> AccountInserter<'conn> {
 
 fn index_all_sources(
     root: &Path,
-    conn: &Connection,
+    conn: &mut Connection,
     progress: Option<&ProgressHandle>,
     started: Instant,
 ) -> Result<DashboardDbStats> {
@@ -891,7 +940,7 @@ fn index_all_sources(
         p.current = 0;
         p.message = format!("Indexing {} account JSON file(s)…", paths.len());
     });
-    let tx = conn.unchecked_transaction()?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     tx.execute("DELETE FROM card_marks", [])?;
     tx.execute("DELETE FROM account_card_counts", [])?;
     tx.execute("DELETE FROM rows", [])?;
@@ -1030,15 +1079,20 @@ pub fn reindex_account_source_file(root: &Path, device_account: &str) -> Result<
         .and_then(|name| name.to_str())
         .unwrap_or_default();
     let source_key = format!("accounts/{file_name}");
-    let conn = open_connection(root)?;
+    let mut conn = open_connection(root)?;
     init_schema(&conn)?;
-    reindex_source_file(root, &conn, &source_key, &path)?;
-    checkpoint_database(&conn)?;
+    reindex_source_file(root, &mut conn, &source_key, &path)?;
+    checkpoint_passive(&conn)?;
     Ok(())
 }
 
-fn reindex_source_file(root: &Path, conn: &Connection, source_key: &str, path: &Path) -> Result<()> {
-    let tx = conn.unchecked_transaction()?;
+fn reindex_source_file(
+    root: &Path,
+    conn: &mut Connection,
+    source_key: &str,
+    path: &Path,
+) -> Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     {
         let mut inserter = AccountInserter::new(&tx)?;
         reindex_source_in_tx(root, &tx, &mut inserter, source_key, path)?;
@@ -1088,9 +1142,6 @@ fn plan_append(
     let stored_rows = stored_rows as usize;
     let compact_row_count = summary.compact_row_count as usize;
 
-    if compact_row_count == stored_rows {
-        return Ok(AppendPlan::MetadataOnly);
-    }
     if compact_row_count < stored_rows {
         return Ok(AppendPlan::FullReindex);
     }
@@ -1108,6 +1159,10 @@ fn plan_append(
         if !last_row_matches(conn, &summary.account, expected)? {
             return Ok(AppendPlan::FullReindex);
         }
+    }
+
+    if compact_row_count == stored_rows {
+        return Ok(AppendPlan::MetadataOnly);
     }
 
     Ok(AppendPlan::AppendNewRows(new_rows))
@@ -1208,9 +1263,7 @@ fn sync_append_or_metadata(
     }
 
     update_account_record(conn, summary)?;
-    if !appended_new_rows {
-        refresh_card_marks(conn, inserter, &summary.account, doc)?;
-    }
+    refresh_card_marks(conn, inserter, &summary.account, doc)?;
 
     let (size, modified_ns) = file_fingerprint(path)?;
     inserter.upsert_source_file.execute(params![
@@ -1620,6 +1673,136 @@ mod tests {
             })
             .unwrap();
         assert_eq!(row_count, 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn incremental_sync_preserves_card_marks_when_new_pulls_are_appended() {
+        let root = std::env::temp_dir().join(format!(
+            "ptcgpb_db_marks_with_pull_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let accounts_dir = root.join("Accounts").join("Cards").join("accounts");
+        fs::create_dir_all(&accounts_dir).unwrap();
+        let acc_path = accounts_dir.join("dev_marks.json");
+
+        fs::write(
+            &acc_path,
+            serde_json::to_string_pretty(&json!({
+                "deviceAccount": "dev_marks",
+                "metadata": { "instance": "1", "packCount": 1 },
+                "pulls": [
+                    { "timestamp": "2026-05-05 04:53:46", "pack": "A1", "cards": ["PK_01_000001"] }
+                ],
+                "tradedCards": {},
+                "sharedCards": {}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        rebuild_dashboard_db(&root).unwrap();
+
+        // Append a new pull AND add a tradedCard mark in the same sync window
+        std::thread::sleep(Duration::from_millis(25));
+        fs::write(
+            &acc_path,
+            serde_json::to_string_pretty(&json!({
+                "deviceAccount": "dev_marks",
+                "metadata": { "instance": "1", "packCount": 2 },
+                "pulls": [
+                    { "timestamp": "2026-05-05 04:53:46", "pack": "A1", "cards": ["PK_01_000001"] },
+                    { "timestamp": "2026-05-05 05:10:00", "pack": "A1", "cards": ["PK_01_000002"] }
+                ],
+                "tradedCards": { "PK_01_000001": 1 },
+                "sharedCards": { "PK_01_000002": 1 }
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        sync_dashboard_db(&root, None).unwrap();
+
+        let marks = export_account_card_marks_payload(&root).unwrap();
+        assert_eq!(marks["accounts"].as_array().unwrap().len(), 1);
+        assert_eq!(marks["accounts"][0]["deviceAccount"], json!("dev_marks"));
+        assert_eq!(
+            marks["accounts"][0]["tradedCards"]["PK_01_000001"],
+            json!(1)
+        );
+        assert_eq!(
+            marks["accounts"][0]["sharedCards"]["PK_01_000002"],
+            json!(1)
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn incremental_sync_reindexes_when_same_row_count_pull_is_edited() {
+        let root = std::env::temp_dir().join(format!(
+            "ptcgpb_db_same_count_edit_{}_{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let accounts_dir = root.join("Accounts").join("Cards").join("accounts");
+        fs::create_dir_all(&accounts_dir).unwrap();
+        let acc_path = accounts_dir.join("dev_edit.json");
+
+        fs::write(
+            &acc_path,
+            serde_json::to_string_pretty(&json!({
+                "deviceAccount": "dev_edit",
+                "metadata": { "instance": "1", "packCount": 1 },
+                "pulls": [
+                    { "timestamp": "2026-05-05 04:53:46", "pack": "A1", "cards": ["PK_01_000001"] }
+                ],
+                "tradedCards": {},
+                "sharedCards": {}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        rebuild_dashboard_db(&root).unwrap();
+
+        // Edit the existing pull's card list while keeping row count == 1 and file size >= old size
+        std::thread::sleep(Duration::from_millis(25));
+        fs::write(
+            &acc_path,
+            serde_json::to_string_pretty(&json!({
+                "deviceAccount": "dev_edit",
+                "metadata": { "instance": "1", "packCount": 1 },
+                "pulls": [
+                    { "timestamp": "2026-05-05 04:53:46", "pack": "A1", "cards": ["PK_01_000099", "PK_01_000100"] }
+                ],
+                "tradedCards": {},
+                "sharedCards": {}
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        sync_dashboard_db(&root, None).unwrap();
+
+        let conn = open_read_connection(&root).unwrap();
+        let cards_json: String = conn
+            .query_row(
+                "SELECT card_ids_json FROM rows WHERE account_key = 'dev_edit'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(cards_json.contains("PK_01_000099"));
+        assert!(cards_json.contains("PK_01_000100"));
 
         let _ = fs::remove_dir_all(&root);
     }
