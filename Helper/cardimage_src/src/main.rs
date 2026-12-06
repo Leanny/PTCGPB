@@ -684,20 +684,14 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("{failed} image(s) failed to download (shown as placeholders)");
     }
 
-    let mut decoded_cache: HashMap<PathBuf, Option<RgbaImage>> = HashMap::new();
     let mut cards: Vec<(String, Option<RgbaImage>)> = Vec::with_capacity(card_ids.len());
     for (cid, path_opt) in card_ids.iter().zip(cached_paths.iter()) {
         let img = path_opt.as_ref().and_then(|p| {
-            decoded_cache
-                .entry(p.clone())
-                .or_insert_with(|| {
-                    if p.exists() && std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) > 1000 {
-                        image::open(p).ok().map(|i| i.to_rgba8())
-                    } else {
-                        None
-                    }
-                })
-                .clone()
+            if p.exists() && std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) > 1000 {
+                image::open(p).ok().map(|i| i.to_rgba8())
+            } else {
+                None
+            }
         });
         cards.push((cid.clone(), img));
     }
