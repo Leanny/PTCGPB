@@ -49,3 +49,7 @@ jobs:
       - name: Build ${{ matrix.crate }}
         working-directory: Helper/${{ matrix.crate }}_src
         run: cargo build --target x86_64-pc-windows-msvc
+
+      - name: Test ${{ matrix.crate }}
+        working-directory: Helper/${{ matrix.crate }}_src
+        run: cargo test --target x86_64-pc-windows-msvc
