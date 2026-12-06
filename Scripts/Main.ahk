@@ -374,7 +374,6 @@ FindOrLoseImage(needleName := "DEFAULT", EL := 1, safeTime := 0, searchVariation
     }
 
     vRet := ImageSearchClient(pNeedle, X1, Y1, X2, Y2, searchVariation, vPosXY, MuMuBias())
-    ErrorCheckInScreen(0)
     if(EL = 0)
         GDEL := 1
     else
@@ -384,6 +383,8 @@ FindOrLoseImage(needleName := "DEFAULT", EL := 1, safeTime := 0, searchVariation
     } else if(!confirmed && vRet = GDEL && GDEL = 0) {
         confirmed := true
     }
+    if (!confirmed)
+        ErrorCheckInScreen(0)
     if(imageName = "Country" || imageName = "Social")
         FSTime := 90
     else if(imageName = "Button")
@@ -447,10 +448,10 @@ FindImageAndClick(needleName := "DEFAULT", clickx := 0, clicky := 0, searchVaria
         X2 := needleObj.coords.endX
         Y2 := needleObj.coords.endY
         vRet := ImageSearchClient(pNeedle, X1, Y1, X2, Y2, searchVariation, vPosXY, MuMuBias())
-        ErrorCheckInScreen(0)
         if (!confirmed && vRet = 1) {
             confirmed := vPosXY
         } else {
+            ErrorCheckInScreen(0)
             if(skip < 45) {
                 ElapsedTime := (A_TickCount - session.get("StartSkipTime")) // 1000
                 FSTime := 45

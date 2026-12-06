@@ -15,10 +15,6 @@ SetDefaultMouseSpeed, 0
 SetWinDelay, -1
 SetControlDelay, -1
 SendMode Input
-DllCall("ntdll\ZwSetTimerResolution","Int",5000,"Int",1,"Int*",MyCurrentTimerResolution)
-
-DllCall("Sleep","UInt",1)
-DllCall("ntdll\ZwDelayExecution","Int",0,"Int64*",-5000)
 
 #Include %A_ScriptDir%\Scripts\Include\
 #Include Config.ahk

@@ -1171,7 +1171,8 @@ FindOrLoseImage(needleName := "DEFAULT", EL := 1, safeTime := 0, searchVariation
         TryHandleTradeTutorialForShowcase()
     }
 
-    ErrorCheckInScreen(0)
+    if (!confirmed)
+        ErrorCheckInScreen(0)
 
     if(imageName = "Social" || imageName = "Country" || imageName = "Account2" || imageName = "Account" || imageName = "Points") { ;only look for deleted account on start up.
         Path = %imagePath%NoSave.png ; look for No Save Data error message > if loaded account > delete xml > reload
@@ -1294,7 +1295,8 @@ FindImageAndClick(needleName := "DEFAULT", clickx := 0, clicky := 0, searchVaria
             }
         }
 
-        ErrorCheckInScreen(0)
+        if (!confirmed)
+            ErrorCheckInScreen(0)
 
         if (imageName = "CommunityShowcase" || imageName = "Add" || imageName = "Search") {
             Path = %imagePath%Tutorial.png

@@ -778,14 +778,22 @@ RemoveFriends() {
 }
 
 interceptErrorCheck(actionType){
-    global interceptProc, errorImageList
+    global interceptProc, errorImageList, needlesDict
 
     priorIntercept := interceptProc
     interceptProc := true
 
     matchedError := ""
+    imagePath := A_ScriptDir . "\Needles\"
+    yBias := (A_ScriptName = "Main.ahk") ? -5 + MuMuBias() : MuMuBias()
     For index, needleName in errorImageList {
-        if(FindOrLoseImage(needleName, 0, , , true)) {
+        needleObj := needlesDict.Get(needleName)
+        if (!IsObject(needleObj))
+            continue
+        Path := imagePath . needleObj.imageName . ".png"
+        pNeedle := GetNeedle(Path)
+        if (ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
+            , needleObj.coords.endX, needleObj.coords.endY, 20, vPosXY, yBias) = 1) {
             matchedError := needleName
             break
         }
