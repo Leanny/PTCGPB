@@ -633,14 +633,13 @@ pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .with_context(|| format!("Could not move {:?} to {:?}", tmp, path))
 }
 
+/// Exclusive per-account lock backed by an OS file lock (LockFileEx / flock).
+/// The OS releases it when the handle closes, including when the process
+/// crashes or is killed, so there is no stale-lock cleanup. The lock file
+/// itself is never deleted: deleting it would let a later opener lock a
+/// different inode/file than a current holder.
 struct AccountFileLock {
-    path: PathBuf,
-}
-
-impl Drop for AccountFileLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
+    _file: fs::File,
 }
 
 fn acquire_account_lock(root: &Path, device_account: &str) -> Result<AccountFileLock> {
@@ -648,29 +647,19 @@ fn acquire_account_lock(root: &Path, device_account: &str) -> Result<AccountFile
     fs::create_dir_all(&locks_dir)?;
     let lock_path = locks_dir.join(format!("{}.lock", safe_file_name(device_account)));
     let deadline = Instant::now() + StdDuration::from_secs(10);
-    let stale_after = StdDuration::from_secs(60);
+
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+        .with_context(|| format!("Could not open lock {:?}", lock_path))?;
 
     loop {
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
-        {
-            Ok(mut file) => {
-                let _ = writeln!(file, "pid={}", std::process::id());
-                return Ok(AccountFileLock { path: lock_path });
-            }
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => {
-                if let Ok(meta) = fs::metadata(&lock_path) {
-                    if let Ok(modified) = meta.modified() {
-                        if let Ok(age) = SystemTime::now().duration_since(modified) {
-                            if age >= stale_after {
-                                let _ = fs::remove_file(&lock_path);
-                                continue;
-                            }
-                        }
-                    }
-                }
+        match file.try_lock() {
+            Ok(()) => return Ok(AccountFileLock { _file: file }),
+            Err(fs::TryLockError::WouldBlock) => {
                 if Instant::now() >= deadline {
                     anyhow::bail!(
                         "Timed out waiting for account lock {:?} for '{}'",
@@ -680,7 +669,7 @@ fn acquire_account_lock(root: &Path, device_account: &str) -> Result<AccountFile
                 }
                 thread::sleep(StdDuration::from_millis(15));
             }
-            Err(err) => {
+            Err(fs::TryLockError::Error(err)) => {
                 return Err(err).with_context(|| format!("Could not acquire lock {:?}", lock_path));
             }
         }
@@ -3758,9 +3747,32 @@ fn extract_metadata(
     write_store(output, &out)
 }
 
+/// Lock and load one account for a bulk operation. On failure (lock timeout,
+/// corrupted file with no archive copy, ...) logs it, bumps `failed`, and
+/// returns None so the caller skips this account instead of aborting the run.
+fn lock_and_load_for_bulk(
+    root: &Path,
+    path: &Path,
+    fallback: &str,
+    op: &str,
+    failed: &mut usize,
+) -> Option<(AccountFileLock, Value)> {
+    let result = acquire_account_lock(root, fallback)
+        .and_then(|lock| load_account_document(root, path, fallback).map(|doc| (lock, doc)));
+    match result {
+        Ok(pair) => Some(pair),
+        Err(err) => {
+            *failed += 1;
+            append_carddb_log(root, &format!("{op} skipped {:?}: {err:#}", path));
+            None
+        }
+    }
+}
+
 fn clear_flag(root: &Path, flag: &str) -> Result<()> {
     let dir = account_files_dir(root);
     let mut changed = 0usize;
+    let mut failed = 0usize;
 
     if dir.exists() {
         write_clear_flag_progress(root, 1, "Preparing reset")?;
@@ -3782,8 +3794,9 @@ fn clear_flag(root: &Path, flag: &str) -> Result<()> {
         write_clear_flag_progress(root, 5, "Scanning account files")?;
         for (index, path) in paths.into_iter().enumerate() {
             let fallback = account_key_from_file(&path).unwrap_or_default();
-            let _lock = acquire_account_lock(root, &fallback)?;
-            let mut doc = load_account_document(root, &path, &fallback)?;
+            let Some((_lock, mut doc)) = lock_and_load_for_bulk(root, &path, &fallback, "clear_flag", &mut failed) else {
+                continue;
+            };
             let Some(metadata) = doc.get_mut("metadata").and_then(Value::as_object_mut) else {
                 if index % 50 == 0 {
                     let percent = 5 + ((index + 1) * 90 / total) as u8;
@@ -3829,6 +3842,9 @@ fn clear_flag(root: &Path, flag: &str) -> Result<()> {
         }
     }
 
+    if failed > 0 {
+        append_carddb_log(root, &format!("clear_flag({flag}) changed={changed} failed={failed}"));
+    }
     fs::create_dir_all(saved_dir(root))?;
     fs::write(
         saved_dir(root).join("clear_flag_result.txt"),
@@ -3868,6 +3884,7 @@ fn clear_pull_history_document(doc: &mut Value) -> bool {
 fn clear_pull_history(root: &Path) -> Result<()> {
     let dir = account_files_dir(root);
     let mut changed = 0usize;
+    let mut failed = 0usize;
 
     write_clear_flag_progress(root, 1, "Preparing reset")?;
     if dir.exists() {
@@ -3886,8 +3903,11 @@ fn clear_pull_history(root: &Path) -> Result<()> {
         write_clear_flag_progress(root, 5, "Scanning account files")?;
         for (index, path) in paths.into_iter().enumerate() {
             let fallback = account_key_from_file(&path).unwrap_or_default();
-            let _lock = acquire_account_lock(root, &fallback)?;
-            let mut doc = load_account_document(root, &path, &fallback)?;
+            let Some((_lock, mut doc)) =
+                lock_and_load_for_bulk(root, &path, &fallback, "clear_pull_history", &mut failed)
+            else {
+                continue;
+            };
             if clear_pull_history_document(&mut doc) {
                 let device_account = doc
                     .get("deviceAccount")
@@ -3905,6 +3925,9 @@ fn clear_pull_history(root: &Path) -> Result<()> {
         }
     }
 
+    if failed > 0 {
+        append_carddb_log(root, &format!("clear_pull_history changed={changed} failed={failed}"));
+    }
     fs::create_dir_all(saved_dir(root))?;
     fs::write(
         saved_dir(root).join("clear_flag_result.txt"),
@@ -5277,6 +5300,80 @@ mod tests {
 
         let final_doc: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(final_doc["pulls"].as_array().unwrap().len(), 24);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn leftover_lock_file_from_dead_process_does_not_block() {
+        let root = make_integrity_temp_root("leftover_lock");
+        let dev = "0011223344556677";
+        // Simulate a crashed holder: the lock file exists but nobody holds the OS lock.
+        let locks_dir = account_files_dir(&root).join(".locks");
+        fs::create_dir_all(&locks_dir).unwrap();
+        fs::write(locks_dir.join(format!("{dev}.lock")), "pid=999999\n").unwrap();
+
+        let started = Instant::now();
+        append_pull_to_account_file(
+            &root,
+            dev,
+            json!({"timestamp": "2026-12-05 12:00:00", "pack": "A1", "cards": ["PK_10_000010_00"]}),
+        )
+        .unwrap();
+        assert!(started.elapsed() < StdDuration::from_secs(2));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn held_account_lock_excludes_second_acquirer_until_dropped() {
+        let root = make_integrity_temp_root("lock_exclusion");
+        let dev = "8899aabbccddeeff";
+        let held = acquire_account_lock(&root, dev).unwrap();
+
+        let root_clone = root.clone();
+        let waiter = thread::spawn(move || {
+            let started = Instant::now();
+            let _lock = acquire_account_lock(&root_clone, dev).unwrap();
+            started.elapsed()
+        });
+        thread::sleep(StdDuration::from_millis(200));
+        drop(held);
+        let waited = waiter.join().unwrap();
+        assert!(waited >= StdDuration::from_millis(150), "second acquirer did not wait: {waited:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn clear_pull_history_skips_corrupted_file_and_processes_the_rest() {
+        let root = make_integrity_temp_root("bulk_skip_corrupt");
+        let bad = "0000000000000001";
+        let good = "0000000000000002";
+        let bad_path = account_file_path(&root, bad);
+        fs::write(&bad_path, vec![0u8; 64]).unwrap();
+        write_account_document(
+            &root,
+            good,
+            &json!({
+                "deviceAccount": good,
+                "metadata": {},
+                "pulls": [{"timestamp": "2026-12-01 10:00:00", "pack": "A1", "cards": []}],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+
+        clear_pull_history(&root).unwrap();
+
+        let good_doc: Value =
+            serde_json::from_str(&fs::read_to_string(account_file_path(&root, good)).unwrap()).unwrap();
+        assert_eq!(good_doc["pulls"].as_array().unwrap().len(), 0);
+        assert_eq!(fs::read(&bad_path).unwrap(), vec![0u8; 64]);
+        let result = fs::read_to_string(saved_dir(&root).join("clear_flag_result.txt")).unwrap();
+        assert_eq!(result.trim(), "1");
 
         let _ = fs::remove_dir_all(&root);
     }
