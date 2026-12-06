@@ -5,7 +5,7 @@
 ;   BT_Tap   -> adbClick_wbb (same window->device conversion)
 ;   BT_Adb   -> adbWriteRaw / adbSwipe (device coords)
 ;   BT_Match -> ImageSearchClient on the needle box; masks still use from_window
-;   BT_Ocr   -> BTT_RapidOcr (RapidOCR-json.exe, device space)
+;   BT_Ocr   -> RapidOcr_Run (RapidOCR-json.exe, device space)
 ;   BT_Log   -> LogInfo / LogWarn to Logs\BattleTutorial.txt
 ;   BTT_Status -> CreateStatusMessage (status bar) + BTT_Log
 ;
@@ -625,7 +625,7 @@ BTT_ScanMissions() {
     shot := BTT_DevShot()
     if (!FileExist(shot))
         return BTT_Fail("screencap failed")
-    words := BTT_RapidOcr(shot, "", 30, 290, 140, 610)
+    words := RapidOcr_Run(shot, "", 30, 290, 140, 610)
     if (!IsObject(words) || words.MaxIndex() = "")
         return BTT_Fail("OCR returned nothing on badge column")
 
@@ -738,7 +738,7 @@ BTT_HubNumbersVisible() {
     shot := BTT_DevShot()
     if (!FileExist(shot))
         return -1
-    words := BTT_RapidOcr(shot, "", 30, 290, 140, 610)
+    words := RapidOcr_Run(shot, "", 30, 290, 140, 610)
     n := 0
     if (IsObject(words))
         for _, w in words
@@ -1660,19 +1660,4 @@ BotBattleTutorial_MarkDone() {
     accountMeta["flags"]["BT"]["validUntil"] := ""
     AccountMetadata_SaveAccount(session.get("scriptName"), session.get("accountFileName"), accountMeta)
     BTT_Log("flags.BT=1 written for " . session.get("accountFileName"))
-}
-
-;-------------------------------------------------------------------------------
-; BTT_RapidOcr - thin wrapper around the shared RapidOCR helper.
-;-------------------------------------------------------------------------------
-BTT_RapidOcrLang(ocrTag) {
-    return RapidOcr_LangArgs(ocrTag)
-}
-
-BTT_CropImage(srcFile, dstFile, x, y, w, h) {
-    return RapidOcr_CropImage(srcFile, dstFile, x, y, w, h)
-}
-
-BTT_RapidOcr(shotFile, ocrTag := "", cX := 0, cY := 0, cW := 0, cH := 0) {
-    return RapidOcr_Run(shotFile, ocrTag, cX, cY, cW, cH)
 }

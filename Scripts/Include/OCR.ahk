@@ -133,13 +133,6 @@ RefinedOCRText(screenshotFile, x, y, w, h, allowedChars, validPattern, ByRef out
 }
 
 ;-------------------------------------------------------------------------------
-; RegExEscape - Escapes special characters for use in regex
-;-------------------------------------------------------------------------------
-RegExEscape(str) {
-    return RegExReplace(str, "([-[\]{}()*+?.,\^$|#\s])", "\$1")
-}
-
-;-------------------------------------------------------------------------------
 ; CountShinedust - Navigate to Social > Trade and OCR shinedust value
 ;-------------------------------------------------------------------------------
 CountShinedust() {
