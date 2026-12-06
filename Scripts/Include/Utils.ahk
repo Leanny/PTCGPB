@@ -32,11 +32,8 @@ Delay(n) {
 
 DelayH(ms) {
     prof := Prof_ScopeWithCaller(A_ThisFunc)
-    StartTime := A_TickCount
-
-    while (A_TickCount - StartTime < ms) {
-        Sleep, 10
-    }
+    if (ms > 0)
+        Sleep, %ms%
 }
 ;-------------------------------------------------------------------------------
 ; MonthToDays - Convert month number to days elapsed in year
@@ -1448,27 +1445,10 @@ ImageSearchClient(pNeedle, x1, y1, x2, y2, variation, ByRef outPos, yBias := "",
         x2 := clientW - 1
     if (y2 > clientH - 1)
         y2 := clientH - 1
-    pBitmap := CaptureClientBitmap(hwnd, x1, y1, x2, y2)
-    if (pBitmap) {
-        ; Dynamic call: scripts that include Utils without Gdip_Imagesearch.ahk must still load.
-        searchFn := "Gdip_ImageSearch"
-        vRet := %searchFn%(pBitmap, needleBmp, outPos, 0, 0, x2 - x1, y2 - y1, variation, "", 1, instances)
-        disposeFn := "Gdip_DisposeImage"
-        %disposeFn%(pBitmap)
-        ImageSearchClient_Shift(outPos, x1, y1)
-        return vRet
-    }
-    static warned := false
-    ; With fast capture off, RegionCap_SelfTest already logged why; the warning is only for a failing DLL.
-    if (!warned && FastScreenCaptureEnabled()) {
-        warned := true
-        if (IsFunc("LogWarn")) {
-            logFn := "LogWarn"
-            %logFn%("Region capture unavailable; falling back to a full window capture")
-        }
-    }
-    ; Shared full-window frame (owned by the cache, do not dispose here). One capture now serves the
-    ; needle, the error popups and the extra checks of a pass instead of one capture per search.
+    ; Shared full-client frame (owned by the cache, do not dispose here). Uses RegionCap.dll
+    ; fast capture via from_window() with a persistent full-client DIBSection (0 GDI reallocs),
+    ; falling back to PrintWindow if fast capture is off or unavailable. One capture serves the
+    ; needle, error popups and secondary checks of a pass instead of one capture per search.
     pBitmap := ImageFrameCache_Get(hwnd)
     if (!pBitmap)
         return 0
@@ -1477,10 +1457,11 @@ ImageSearchClient(pNeedle, x1, y1, x2, y2, variation, ByRef outPos, yBias := "",
     return vRet
 }
 
-; Full-window frame cache for the ImageSearchClient fallback (RegionCap.dll missing or failing).
-; A frame is reused for up to maxAgeMs and dropped on every input (ImageFrameCache_Invalidate is called
-; by adbClick, adbInputEvent, adbSwipe, adbInput and adbGesture), so a search after a click never sees
-; the screen from before it. Polling loops (100+ ms apart) still get a fresh frame each pass.
+; Full-window frame cache for ImageSearchClient (uses RegionCap.dll fast capture when enabled,
+; or PrintWindow fallback). A frame is reused for up to maxAgeMs and dropped on every input
+; (ImageFrameCache_Invalidate is called by adbClick, adbInputEvent, adbSwipe, adbInput and
+; adbGesture), so a search after a click never sees the screen from before it. Polling loops
+; (100+ ms apart) still get a fresh frame each pass.
 ImageFrameCache_Get(hwnd) {
     return ImageFrameCache_Op("get", hwnd)
 }
@@ -1553,6 +1534,15 @@ from_window(ByRef image) {
     pFast := CaptureClientBitmap(image, 0, 0, width - 1, height - 1)
     if (pFast)
         return pFast
+
+    static warnedRegionCap := false
+    if (!warnedRegionCap && FastScreenCaptureEnabled()) {
+        warnedRegionCap := true
+        if (IsFunc("LogWarn")) {
+            logFn := "LogWarn"
+            %logFn%("Region capture unavailable; falling back to a full window capture")
+        }
+    }
 
     ; struct BITMAPINFOHEADER - https://docs.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader
     hdc := DllCall("CreateCompatibleDC", "ptr", 0, "ptr")

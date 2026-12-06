@@ -16,6 +16,15 @@ errorFuncList["Common_Error_3ButtonError_Nodata"] := Func("procError_NoSaveData"
 
 ErrorCheckInScreen(pBitmap, searchVariation := 20){
     global needlesDict, errorImageList, errorFuncList, interceptProc
+    static lastCheckTick := 0
+
+    if (interceptProc)
+        return
+
+    now := A_TickCount
+    if (lastCheckTick && (now - lastCheckTick) < 500)
+        return
+    lastCheckTick := now
 
     imagePath := A_ScriptDir . "\Needles\"
     For key, value in errorImageList {
@@ -26,9 +35,10 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
         yBias := (A_ScriptName = "Main.ahk") ? -5 + MuMuBias() : MuMuBias()
         vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
             , needleObj.coords.endX, needleObj.coords.endY, searchVariation, vPosXY, yBias)
-        if (vRet = 1 && !interceptProc) {
+        if (vRet = 1) {
             LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
             errorFuncList[value].Call()
+            break
         }
     }
 
