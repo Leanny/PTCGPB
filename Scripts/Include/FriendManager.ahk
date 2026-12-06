@@ -1471,15 +1471,14 @@ AccountFriendInfo_ReadNameFromFriendProfile(statusPrefix := "Retrieving account 
 
     username := ""
     try {
-        if (IsFunc("ocr")) {
-            CreateStatusMessage(statusPrefix . "`nRunning OCR on name...",,,, false)
-            playerName := ""
-            allowedUsernameChars := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-+_"
-            usernamePattern := "[\w-_]+"
-
-            if (RefinedOCRText(usernameScreenshotFile, 145, 235, 250, 35, allowedUsernameChars, usernamePattern, playerName))
-                username := playerName
-        }
+        CreateStatusMessage(statusPrefix . "`nRunning OCR on name...",,,, false)
+        playerName := ""
+        ; No latin-only allowlist: names may be jp/ko/zh. Client/account language
+        ; selects the RapidOCR recognizer.
+        usernamePattern := "^.{1,20}$"
+        ocrTag := RapidOcr_TagFromClientLang()
+        if (RefinedOCRText(usernameScreenshotFile, 145, 235, 250, 35, "", usernamePattern, playerName, ocrTag))
+            username := playerName
     } catch e {
         LogWarn("Failed to OCR account name: " . e.message, "OCR.txt")
     }

@@ -5,12 +5,17 @@ InitPackOpening(full := false) {
 
     if (!EnsurePTCGPBHelperInstalled())
         return false
-    adbWriteRaw("rm -f /data/ptcgp/result.rc")
-    adbWriteRaw("rm -f /data/ptcgp/result.log")
-    adbWriteRaw("pkill -f /data/ptcgp/ptcgpb")
 
-    SavePackOpeningMissionUserPrefsSnapshot("pre")
+    sourcePath := PackOpeningMissionUserPrefsPath()
+    prePath := PackOpeningMissionUserPrefsSnapshotPath("pre")
+    prepCmd := "rm -f /data/ptcgp/result.rc /data/ptcgp/result.log " . prePath
+        . "; pkill -f '[p]tcgpb' 2>/dev/null"
+        . "; mkdir -p /data/ptcgp"
+        . "; if [ -f " . sourcePath . " ]; then cp -f " . sourcePath . " " . prePath . "; fi"
+    adbWriteRaw(prepCmd)
+
     StartPtcgpbWatchCards(full)
+    return true
 }
 
 PackOpeningMissionUserPrefsPath() {
@@ -26,9 +31,7 @@ SavePackOpeningMissionUserPrefsSnapshot(kind) {
     sourcePath := PackOpeningMissionUserPrefsPath()
     snapshotPath := PackOpeningMissionUserPrefsSnapshotPath(kind)
 
-    adbWriteRaw("mkdir -p /data/ptcgp")
-    adbWriteRaw("rm -f " . snapshotPath)
-    adbWriteRaw("if [ -f " . sourcePath . " ]; then cp -f " . sourcePath . " " . snapshotPath . "; fi")
+    adbWriteRaw("mkdir -p /data/ptcgp && rm -f " . snapshotPath . " && if [ -f " . sourcePath . " ]; then cp -f " . sourcePath . " " . snapshotPath . "; fi")
 }
 
 PullPackOpeningMissionUserPrefsSnapshot(kind, failedDir, uniquePrefix) {
@@ -46,7 +49,7 @@ PullPackOpeningMissionUserPrefsSnapshot(kind, failedDir, uniquePrefix) {
 
     adbWriteRaw("rm -f " . sdcardPath)
     adbWriteRaw("if [ -f " . remotePath . " ]; then cp -f " . remotePath . " " . sdcardPath . " && chmod 666 " . sdcardPath . "; fi")
-    RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull """ . sdcardPath . """ """ . localPath . """",, Hide
+    RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull """ . sdcardPath . """ """ . localPath . """",, Hide UseErrorLevel
     adbWriteRaw("rm -f " . sdcardPath)
 
     exists := FileExist(localPath) ? true : false
@@ -75,7 +78,7 @@ PullPackOpeningResultLog(failedDir, uniquePrefix) {
 
     stagingCleanupStatus := Trim(StrReplace(adbWriteRaw("if rm -f " . sdcardPath . "; then echo ok; else echo failed; fi", true), "`r"), "`n`t ")
     stagingCopyStatus := Trim(StrReplace(adbWriteRaw("if [ ! -f " . remotePath . " ]; then echo remote-missing; elif cp -f " . remotePath . " " . sdcardPath . " && chmod 666 " . sdcardPath . "; then echo ok; else echo failed; fi", true), "`r"), "`n`t ")
-    RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull """ . sdcardPath . """ """ . localPath . """",, Hide
+    RunWait, % """" . session.get("adbPath") . """ -s " . AdbAddress() . " pull """ . sdcardPath . """ """ . localPath . """",, Hide UseErrorLevel
     pullExitCode := ErrorLevel
     finalCleanupStatus := Trim(StrReplace(adbWriteRaw("if rm -f " . sdcardPath . "; then echo ok; else echo failed; fi", true), "`r"), "`n`t ")
 
@@ -148,7 +151,7 @@ GetStdout(cmd) {
 }
 
 TerminateHelper() {
-    adbWriteRaw("pkill -f /data/ptcgp/ptcgpb")
+    adbWriteRaw("pkill -f '[p]tcgpb' 2>/dev/null")
 }
 
 ParsePackResultOutput(output) {
@@ -231,10 +234,9 @@ ReadEliteDeckResult(timeoutSec := 45) {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
     session.set("failSafe", A_TickCount)
     Loop {
-        output := GetStdout(adbCommand . " shell cat /data/ptcgp/result.rc")
+        output := adbWriteRaw("if [ -s /data/ptcgp/result.rc ]; then cat /data/ptcgp/result.rc; fi", true, 10000)
         result := ParsePackResultOutput(output)
         if (result)
             return result
@@ -291,13 +293,11 @@ UpdatePackCountAfterOpening(defaultOpenedPacks := 1) {
 EvaluatePack() {
     prof := Prof_Scope(A_ThisFunc)
     global session
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
     expectedOpenedPacks := session.get("expectedPackOpenCount") + 0
     maxAttempts := expectedOpenedPacks > 1 ? 100 : 10
     foundResult := false
     Loop, %maxAttempts% {
-        RunWait, % adbCommand . " shell test -f /data/ptcgp/result.rc", , Hide
-        if (ErrorLevel = 0) {
+        if (HelperHasCardResult()) {
             foundResult := true
             break
         }
@@ -305,12 +305,12 @@ EvaluatePack() {
     }
     if (foundResult && expectedOpenedPacks > 1)
         Sleep, 1000
-    adbWriteRaw("pkill -f /data/ptcgp/ptcgpb")
+    TerminateHelper()
     waitadb()
 
     SavePackOpeningMissionUserPrefsSnapshot("post")
 
-    output := GetStdout(adbCommand . " shell cat /data/ptcgp/result.rc")
+    output := adbWriteRaw("cat /data/ptcgp/result.rc 2>/dev/null", true, 10000)
     parsedResult := ParsePackResultOutput(output)
     if (!parsedResult && expectedOpenedPacks > 1)
         LogDebug("EvaluatePack 10-pack parse failed. result.rc length=" . StrLen(output), "debug_cards.txt")
@@ -327,15 +327,12 @@ EvaluatePackCount() {
 RecoverPack() {
     prof := Prof_Scope(A_ThisFunc)
     global session
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
 
     pre := PackOpeningMissionUserPrefsSnapshotPath("pre")
     post := PackOpeningMissionUserPrefsSnapshotPath("post")
 
-    adbWriteRaw("rm -f /data/ptcgp/result.rc")
-    adbWriteRaw("rm -f /data/ptcgp/result.log")
-    adbWriteRaw("/data/ptcgp/ptcgpb diff-files --duplicate " . pre . " " . post)
-    output := GetStdout(adbCommand . " shell cat /data/ptcgp/result.rc")
+    adbWriteRaw("rm -f /data/ptcgp/result.rc /data/ptcgp/result.log && /data/ptcgp/ptcgpb diff-files --duplicate " . pre . " " . post)
+    output := adbWriteRaw("cat /data/ptcgp/result.rc 2>/dev/null", true, 10000)
     return ParsePackResultOutput(output)
 }
 
@@ -569,19 +566,19 @@ CheckPack(stopEarly := false) {
         Delay(1)
     }
 
-    found1Dmnd       := CountOccurances(cards, rarity, 1)
-    found2Dmnd       := CountOccurances(cards, rarity, 2)
-    found3Dmnd       := CountOccurances(cards, rarity, 3)
-    found4Dmnd       := CountOccurances(cards, rarity, 4)
-    found1Star       := CountOccurances(cards, rarity, 7)
-    foundTrainer     := CountOccurances(cards, rarity, 5, "TR_")
-    foundFullArt     := CountOccurances(cards, rarity, 5, "PK_")
-    foundRainbow     := CountOccurances(cards, rarity, 8)
-    foundImmersive   := CountOccurances(cards, rarity, 9)
-    foundCrown       := CountOccurances(cards, rarity, 10)
-    foundShiny1Star  := CountOccurances(cards, rarity, 11)
-    foundShiny2Star  := CountOccurances(cards, rarity, 12)
-    foundRGB         := CountOccurances(cards, rarity, 13)
+    found1Dmnd       := CountOccurrences(cards, rarity, 1)
+    found2Dmnd       := CountOccurrences(cards, rarity, 2)
+    found3Dmnd       := CountOccurrences(cards, rarity, 3)
+    found4Dmnd       := CountOccurrences(cards, rarity, 4)
+    found1Star       := CountOccurrences(cards, rarity, 7)
+    foundTrainer     := CountOccurrences(cards, rarity, 5, "TR_")
+    foundFullArt     := CountOccurrences(cards, rarity, 5, "PK_")
+    foundRainbow     := CountOccurrences(cards, rarity, 8)
+    foundImmersive   := CountOccurrences(cards, rarity, 9)
+    foundCrown       := CountOccurrences(cards, rarity, 10)
+    foundShiny1Star  := CountOccurrences(cards, rarity, 11)
+    foundShiny2Star  := CountOccurrences(cards, rarity, 12)
+    foundRGB         := CountOccurrences(cards, rarity, 13)
 
     PackMethod_UpdateSkipFriendRenewFromCounts(foundImmersive, foundCrown, foundShiny1Star, foundShiny2Star, foundRGB)
 
