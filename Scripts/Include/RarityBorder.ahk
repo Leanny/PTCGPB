@@ -26,9 +26,17 @@ class RarityBorder {
         this.MaskAnchors := RarityBorder.DefaultMaskAnchors
 
         this.ValidPixelSets := []
+        this.MaskFolder := ""
+        this.MaskLoaded := false
+    }
+
+    SetMaskFolder(maskFolder) {
+        this.MaskFolder := maskFolder
+        this.MaskLoaded := false
     }
 
     LoadMaskReferences(maskFolder) {
+        this.MaskLoaded := true
         prefix := this.BasePrefix
 
         Loop, Files, %maskFolder%\Mask_%prefix%*.png, F
@@ -37,27 +45,33 @@ class RarityBorder {
             if (!pMask)
                 continue
 
-            Sleep, 20
-
             imgW := Gdip_GetImageWidth(pMask)
             imgH := Gdip_GetImageHeight(pMask)
 
-            pixels := []
-            Loop, %imgH% {
-                Y := A_Index - 1
-                Loop, %imgW% {
-                    X := A_Index - 1
-                    RefColor := Gdip_GetPixel(pMask, X, Y)
-
-                    if (!this.IsMaskColor(RefColor)) {
-                        pixels.Push({ "X": X, "Y": Y, "Color": RefColor })
+            xs := []
+            ys := []
+            cs := []
+            if (imgW > 0 && imgH > 0) {
+                Gdip_LockBits(pMask, 0, 0, imgW, imgH, stride, scan0, bmpData)
+                Loop, %imgH% {
+                    Y := A_Index - 1
+                    rowOffset := Y * stride
+                    Loop, %imgW% {
+                        X := A_Index - 1
+                        RefColor := NumGet(scan0 + 0, rowOffset + (X * 4), "UInt")
+                        if (!this.IsMaskColor(RefColor)) {
+                            xs.Push(X)
+                            ys.Push(Y)
+                            cs.Push(RefColor)
+                        }
                     }
                 }
+                Gdip_UnlockBits(pMask, bmpData)
             }
             Gdip_DisposeImage(pMask)
 
-            if (pixels.MaxIndex() > 0)
-                this.ValidPixelSets.Push(pixels)
+            if (xs.Length() > 0)
+                this.ValidPixelSets.Push({ xs: xs, ys: ys, cs: cs })
         }
     }
 
@@ -91,6 +105,8 @@ class RarityBorder {
 
     Search(pBitmap, cardCount, targetIndex) {
         if (this.SearchMode == "MASK") {
+            if (!this.MaskLoaded && this.MaskFolder != "")
+                this.LoadMaskReferences(this.MaskFolder)
             anchor := this.MaskAnchors[cardCount][targetIndex]
             if (!anchor || anchor.x == "")
                 return false
@@ -206,10 +222,14 @@ class RarityBorder {
         Variation := 15
         CurrentConsecutive := 0
 
-        for index, pixel in pixelSet {
-            CurrentColor := NumGet(Scan0+0, (pixel.X*4) + (pixel.Y*Stride), "UInt")
+        xs := pixelSet.xs
+        ys := pixelSet.ys
+        cs := pixelSet.cs
+        count := xs.Length()
+        Loop, %count% {
+            CurrentColor := NumGet(Scan0+0, (xs[A_Index]*4) + (ys[A_Index]*Stride), "UInt")
 
-            if (this.ColorMatch(CurrentColor, pixel.Color, Variation)) {
+            if (this.ColorMatch(CurrentColor, cs[A_Index], Variation)) {
                 CurrentConsecutive++
                 if (CurrentConsecutive >= TargetConsecutive) {
                     return true
@@ -242,7 +262,7 @@ border1Star := new RarityBorder("1star", "1star")
 borderTrainer := new RarityBorder("trainer", "trainer")
 borderRainbow := new RarityBorder("rainbow", "rainbow")
 borderFullArt := new RarityBorder("fullart", "fullart", "MASK")
-borderFullArt.LoadMaskReferences(A_ScriptDir . "\Mask")
+borderFullArt.SetMaskFolder(A_ScriptDir . "\Mask")
 borderImmersive := new RarityBorder("immersive", "immersive")
 borderCrown := new RarityBorder("crown", "crown")
 borderGimmighoul := new RarityBorder("gimmighoul", "gimmighoul")

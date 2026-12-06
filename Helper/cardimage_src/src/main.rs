@@ -428,6 +428,8 @@ fn composite(
 
     let mut canvas: RgbaImage = ImageBuffer::from_pixel(side, side, BG);
 
+    let mut resized_cache: HashMap<String, RgbaImage> = HashMap::new();
+
     for (idx, (card_id, img_opt)) in cards.iter().enumerate() {
         let col = (idx % max_cols) as u32;
         let row = (idx / max_cols) as u32;
@@ -453,21 +455,22 @@ fn composite(
         let x = pad_x + PADDING + center_offset + col * (card_w + PADDING);
         let y = pad_y + PADDING + row * (card_h + PADDING);
 
-        let card_img: RgbaImage = match img_opt {
-            Some(src) => {
-                // Resize to fit slot
-                let resized = image::imageops::resize(
+        let card_img: &RgbaImage = if let Some(cached) = resized_cache.get(card_id.as_str()) {
+            cached
+        } else {
+            let built = match img_opt {
+                Some(src) => image::imageops::resize(
                     src,
                     card_w,
                     card_h,
-                    image::imageops::FilterType::Lanczos3,
-                );
-                resized
-            }
-            None => make_placeholder(card_id, font, card_w, card_h),
+                    image::imageops::FilterType::CatmullRom,
+                ),
+                None => make_placeholder(card_id, font, card_w, card_h),
+            };
+            resized_cache.entry(card_id.clone()).or_insert(built)
         };
 
-        image::imageops::overlay(&mut canvas, &card_img, x as i64, y as i64);
+        image::imageops::overlay(&mut canvas, card_img, x as i64, y as i64);
 
         if highlight.contains(card_id) {
             let scale = card_w as f32 / CARD_W as f32;
@@ -632,7 +635,7 @@ mod tests {
     }
 }
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
