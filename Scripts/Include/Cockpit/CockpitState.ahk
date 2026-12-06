@@ -189,6 +189,12 @@ CockpitState_Commit(builder) {
 ; Atomic whole-file write (.tmp -> rename) of a builder to any INI path.
 ; One disk write per commit vs one full rewrite+flush per IniWrite call.
 CockpitState_CommitTo(builder, path) {
+    static lastBufByPath := ""
+    if (!IsObject(lastBufByPath))
+        lastBufByPath := {}
+    if (lastBufByPath.HasKey(path) && lastBufByPath[path] == builder["buf"] && FileExist(path))
+        return 1
+
     tmpPath := path . ".tmp"
 
     SplitPath, path,, dir
@@ -213,6 +219,7 @@ CockpitState_CommitTo(builder, path) {
     if (ErrorLevel) {
         return 0
     }
+    lastBufByPath[path] := builder["buf"]
     return 1
 }
 

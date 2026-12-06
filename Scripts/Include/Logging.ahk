@@ -197,13 +197,35 @@ LogToFile(message, logFile := "") {
     Loop, 100 {
         try {
             FileAppend, % "[" readableTime "] " message "`n", %logFile%
-            if !ErrorLevel
+            if !ErrorLevel {
+                LogRotateIfOversized(logFile)
                 return true
+            }
         } catch {
         }
         Sleep, 10
     }
     return false
+}
+
+LogRotateIfOversized(logFile) {
+    static writeCounts := ""
+    if (!IsObject(writeCounts))
+        writeCounts := {}
+    cnt := (writeCounts.HasKey(logFile) ? writeCounts[logFile] : 0) + 1
+    if (cnt < 200) {
+        writeCounts[logFile] := cnt
+        return
+    }
+    writeCounts[logFile] := 0
+    try {
+        FileGetSize, fSize, %logFile%
+        if (!ErrorLevel && fSize >= 5242880) {
+            oldFile := logFile . ".old"
+            FileMove, %logFile%, %oldFile%, 1
+        }
+    } catch {
+    }
 }
 
 ; Locale-independent and sortable, so log retention can parse it back and
@@ -381,7 +403,13 @@ LogConfiguredLevel() {
 }
 
 ShouldLog(level := "info") {
-    return LogLevelValue(level) <= LogLevelValue(LogConfiguredLevel())
+    static cachedLevelVal := -1, cachedAt := 0
+    nowTick := A_TickCount
+    if (cachedLevelVal < 0 || (nowTick - cachedAt) >= 5000) {
+        cachedLevelVal := LogLevelValue(LogConfiguredLevel())
+        cachedAt := nowTick
+    }
+    return LogLevelValue(level) <= cachedLevelVal
 }
 
 LogMessage(level, message, logFile := "") {
