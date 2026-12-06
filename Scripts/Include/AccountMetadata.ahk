@@ -711,10 +711,8 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
 
     if FileExist(tempPath)
         FileDelete, %tempPath%
-    FileAppend, %jsonText%, %tempPath%, UTF-8
+    FileAppend, %jsonText%, %tempPath%, UTF-8-RAW
     FileMove, %tempPath%, %path%, 1
-    if (!ErrorLevel)
-        AccountMetadata_FormatAccount(deviceAccount)
     return !ErrorLevel
 }
 
@@ -1417,23 +1415,41 @@ AccountMetadata_Get(instance, fileName, filePath := "") {
 }
 
 AccountMetadata_GetPackCountMap() {
+    static fileCache := ""
+    if (!IsObject(fileCache))
+        fileCache := {}
+
     result := {}
     accountDir := AccountMetadata_AccountDir()
 
     if (FileExist(accountDir)) {
+        seen := {}
         Loop, Files, %accountDir%\*.json, F
         {
-            jsonText := AccountMetadata_ReadUtf8(A_LoopFileFullPath)
-            metadataJson := AccountMetadata_ExtractObjectValue(jsonText, "metadata")
-            if (metadataJson = "")
-                continue
+            fname := A_LoopFileName
+            seen[fname] := true
+            sig := A_LoopFileTimeModified . "|" . A_LoopFileSize
+            entry := fileCache.HasKey(fname) ? fileCache[fname] : ""
+            if (!IsObject(entry) || entry.sig != sig) {
+                jsonText := AccountMetadata_ReadUtf8(A_LoopFileFullPath)
+                metadataJson := AccountMetadata_ExtractObjectValue(jsonText, "metadata")
+                fileName := metadataJson != "" ? AccountMetadata_ParseString(metadataJson, "fileName") : ""
+                packCount := metadataJson != "" ? (AccountMetadata_ParseNumber(metadataJson, "packCount", 0) + 0) : 0
+                entry := {sig: sig, fileName: fileName, packCount: packCount}
+                fileCache[fname] := entry
+            }
+            if (entry.fileName != "")
+                result[entry.fileName] := entry.packCount
+        }
 
-            fileName := AccountMetadata_ParseString(metadataJson, "fileName")
-            if (fileName = "")
-                continue
-
-            packCount := AccountMetadata_ParseNumber(metadataJson, "packCount", 0)
-            result[fileName] := packCount + 0
+        if (fileCache.Count() > seen.Count()) {
+            stale := []
+            for fname in fileCache {
+                if (!seen.HasKey(fname))
+                    stale.Push(fname)
+            }
+            for idx, fname in stale
+                fileCache.Delete(fname)
         }
 
         if (result.Count() > 0)

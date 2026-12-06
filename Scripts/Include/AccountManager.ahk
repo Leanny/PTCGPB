@@ -18,8 +18,8 @@
 ;-------------------------------------------------------------------------------
 ; Schedule lock - serialize carddb schedule-accounts across instances
 ;-------------------------------------------------------------------------------
-CreateAccountListSchedule_AcquireLock(timeoutMs := 0) {
-    lockName := "Global\PTCGPB_ScheduleAccounts"
+CreateAccountListSchedule_AcquireLock(timeoutMs := 0, instance := "") {
+    lockName := (instance != "") ? ("Global\PTCGPB_ScheduleAccounts_" . instance) : "Global\PTCGPB_ScheduleAccounts"
     hMutex := DllCall("CreateMutex", "Ptr", 0, "Int", false, "Str", lockName, "Ptr")
     if (!hMutex)
         return 0
@@ -1135,7 +1135,7 @@ CreateAccountList(instance) {
     if (forceRegeneration && botConfig.get("deleteMethod") != "Rename Account" && botConfig.get("deleteMethod") != "Claim Shop Packs" && botConfig.get("deleteMethod") != "Battle Tutorial")
         command .= " --force-clear-used"
 
-    hScheduleLock := CreateAccountListSchedule_AcquireLock()
+    hScheduleLock := CreateAccountListSchedule_AcquireLock(0, instance)
     if (!hScheduleLock) {
         LogError("Could not acquire schedule lock for instance " . instance)
         return
