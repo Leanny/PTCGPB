@@ -73,7 +73,7 @@ FindPackStats() {
         ocrParts := StrSplit(trophyOCR, "/")
         session.set("accountOpenPacks", ocrParts[1])
         ;MsgBox, %accountOpenPacks%
-        session.get("ocrSuccess", 1)
+        session.set("ocrSuccess", 1)
 
         UpdateAccount()
     }
