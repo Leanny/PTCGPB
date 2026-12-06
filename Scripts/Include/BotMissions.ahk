@@ -349,7 +349,7 @@ NavigateToMissions() {
         CreateStatusMessage("Moving to Missions...(" . failSafeTime . "/60 seconds)")
     }
 
-    ; Activate the List tab and confirm ListActivated is visible for 2 seconds
+    ; Activate the List tab and confirm ListActivated is stable for 500ms
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop {
@@ -360,7 +360,7 @@ NavigateToMissions() {
                     confirmedStart := 0
                     break
                 }
-                if (A_TickCount - confirmedStart >= 2000)
+                if (A_TickCount - confirmedStart >= 500)
                     return true
                 Delay(0.5)
             }

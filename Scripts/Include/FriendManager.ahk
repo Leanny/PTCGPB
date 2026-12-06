@@ -735,14 +735,25 @@ RemoveFriends() {
                 continue
 
             adbClick(143, 507)
-            Sleep, 750
-            if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
-                Sleep, 1000
-                adbClick(38, 460)
-                Sleep, 2000
-                break
+            pollStart := A_TickCount
+            backDone := false
+            Loop {
+                Sleep, 150
+                if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
+                    Sleep, 1000
+                    adbClick(38, 460)
+                    Sleep, 2000
+                    backDone := true
+                    break
+                }
+                else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime)) {
+                    backDone := true
+                    break
+                }
+                if (A_TickCount - pollStart >= 750)
+                    break
             }
-            else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime))
+            if (backDone)
                 break
         }
         friendsProcessed++
@@ -769,7 +780,6 @@ RemoveFriends() {
 interceptErrorCheck(actionType){
     global interceptProc, errorImageList
 
-    Delay(1)
     priorIntercept := interceptProc
     interceptProc := true
 
