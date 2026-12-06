@@ -418,6 +418,8 @@ fn composite(
 
     let mut canvas: RgbaImage = ImageBuffer::from_pixel(side, side, BG);
 
+    let mut resized_cache: HashMap<String, RgbaImage> = HashMap::new();
+
     for (idx, (card_id, img_opt)) in cards.iter().enumerate() {
         let col = (idx % max_cols) as u32;
         let row = (idx / max_cols) as u32;
@@ -443,21 +445,22 @@ fn composite(
         let x = pad_x + PADDING + center_offset + col * (card_w + PADDING);
         let y = pad_y + PADDING + row * (card_h + PADDING);
 
-        let card_img: RgbaImage = match img_opt {
-            Some(src) => {
-                // Resize to fit slot
-                let resized = image::imageops::resize(
+        let card_img: &RgbaImage = if let Some(cached) = resized_cache.get(card_id.as_str()) {
+            cached
+        } else {
+            let built = match img_opt {
+                Some(src) => image::imageops::resize(
                     src,
                     card_w,
                     card_h,
-                    image::imageops::FilterType::Lanczos3,
-                );
-                resized
-            }
-            None => make_placeholder(card_id, font, card_w, card_h),
+                    image::imageops::FilterType::CatmullRom,
+                ),
+                None => make_placeholder(card_id, font, card_w, card_h),
+            };
+            resized_cache.entry(card_id.clone()).or_insert(built)
         };
 
-        image::imageops::overlay(&mut canvas, &card_img, x as i64, y as i64);
+        image::imageops::overlay(&mut canvas, card_img, x as i64, y as i64);
 
         if highlight.contains(card_id) {
             let scale = card_w as f32 / CARD_W as f32;
@@ -588,7 +591,7 @@ mod tests {
     }
 }
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
@@ -636,14 +639,20 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("{failed} image(s) failed to download (shown as placeholders)");
     }
 
+    let mut decoded_cache: HashMap<PathBuf, Option<RgbaImage>> = HashMap::new();
     let mut cards: Vec<(String, Option<RgbaImage>)> = Vec::with_capacity(card_ids.len());
     for (cid, path_opt) in card_ids.iter().zip(cached_paths.iter()) {
         let img = path_opt.as_ref().and_then(|p| {
-            if p.exists() && std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) > 1000 {
-                image::open(p).ok().map(|i| i.to_rgba8())
-            } else {
-                None
-            }
+            decoded_cache
+                .entry(p.clone())
+                .or_insert_with(|| {
+                    if p.exists() && std::fs::metadata(p).map(|m| m.len()).unwrap_or(0) > 1000 {
+                        image::open(p).ok().map(|i| i.to_rgba8())
+                    } else {
+                        None
+                    }
+                })
+                .clone()
         });
         cards.push((cid.clone(), img));
     }
