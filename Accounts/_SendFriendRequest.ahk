@@ -45,6 +45,7 @@ global pToken := Gdip_Startup()
 #Include %A_ScriptDir%\..\Scripts\Include\AccountMetadata.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\Database.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\AccountManager.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\RapidOcr.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\OCR.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\ADB.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\Coords.ahk
