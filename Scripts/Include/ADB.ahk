@@ -1,5 +1,4 @@
 ﻿#Include *i %A_LineFile%\..\Gdip_All.ahk
-
 #Include %A_LineFile%\..\PTCGPHelper.ahk
 
 ADB_RedactCommand(command) {
@@ -239,7 +238,10 @@ RefreshAdbConnectionAfterInstanceRestart(timeoutMs = 30000) {
             if (InStr(connectionResult, "connected to " . ip) || InStr(connectionResult, "already connected to " . ip)) {
                 shellResult := CmdRet(session.get("adbPath") . " -s " . ip . " shell echo ready")
                 if (InStr(shellResult, "ready")) {
-                    session.set("adbShell", "")
+                    ADB_CloseShell()
+                    session.set("adbRootCheckedPort", "")
+                    session.set("adbMuMuConfigured", false)
+                    session.set("ptcgpbHelperVerified", false)
                     initializeAdbShell()
                     LogInfo("[" . A_ScriptName . "] ADB reconnected after instance restart on " . ip, "ADB.txt")
                     return true
@@ -331,6 +333,26 @@ DisableBackgroundServices() {
     }
 }
 
+ADB_CloseShell() {
+    global session
+    oldShell := session.get("adbShell")
+    if (IsObject(oldShell)) {
+        try {
+            oldShell.Terminate()
+        } catch {
+        }
+    }
+    session.set("adbShell", "")
+    session.set("adbPendingAcks", 0)
+    session.set("adbPendingMarker", "")
+}
+
+ADB_NextDoneMarker() {
+    static seq := 0
+    seq++
+    return "__PTCGPB_DONE_" . seq . "__"
+}
+
 initializeAdbShell() {
     prof := Prof_Scope(A_ThisFunc)
     global botConfig, session, Debug
@@ -343,45 +365,50 @@ initializeAdbShell() {
 
     Loop {
         try {
-            if (!session.get("adbShell") || session.get("adbShell").Status != 0) {
+            if (!IsObject(session.get("adbShell")) || session.get("adbShell").Status != 0) {
                 ADB_LogTrace("initializeAdbShell creating new shell")
-                oldShell := session.get("adbShell")
-                if (IsObject(oldShell)) {
-                    try {
-                        oldShell.Terminate()
-                    } catch {
-                    }
-                }
-                session.set("adbShell", "")  ; Reset before reattempting
-                session.set("adbPendingAcks", 0)  ; markers of the old shell are gone
+                ADB_CloseShell()
 
                 ; Validate adbPath and adbPort
-                if (!FileExist(session.get("adbPath"))) {
-                    throw Exception("ADB path is invalid: " . session.get("adbPath"))
+                adbPath := session.get("adbPath")
+                if (!FileExist(adbPath)) {
+                    throw Exception("ADB path is invalid: " . adbPath)
                 }
                 if (session.get("adbPort") < 0 || session.get("adbPort") > 65535) {
                     throw Exception("ADB port is invalid: " . session.get("adbPort"))
                 }
 
-                ; check graphics settings
-                isAutoRender(session.get("scriptName"))
+                ; Apply MuMu render/root config once per session (re-run on instance restart)
+                if (!session.get("adbMuMuConfigured")) {
+                    isAutoRender(session.get("scriptName"))
+                    MuMuDisableRoot(session.get("scriptName"))
+                    session.set("adbMuMuConfigured", true)
+                }
 
-                ; disable root and restart as root shell
-                MuMuDisableRoot(session.get("scriptName"))
-                ADB_LogTrace("initializeAdbShell adb shell port=" . session.get("adbPort"))
-                RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " root", , Hide
+                adbAddr := AdbAddress()
+                quotedAdb := """" . adbPath . """"
+
+                ; Only run `adb root` on first connect to this endpoint or after restart/zygote reset.
+                ; Running `adb root` on every shell reconnect restarts adbd and drops concurrent commands.
+                if (session.get("adbRootCheckedPort") != adbAddr) {
+                    ADB_LogTrace("initializeAdbShell adb root addr=" . adbAddr)
+                    RunWait, % quotedAdb . " -s " . adbAddr . " root", , Hide UseErrorLevel
+                    if (!ErrorLevel)
+                        session.set("adbRootCheckedPort", adbAddr)
+                }
 
                 ; Attempt to start adb shell
-                ADB_LogTrace("initializeAdbShell exec adb shell port=" . session.get("adbPort"))
-                session.set("adbShell", ComObjCreate("WScript.Shell").Exec(session.get("adbPath") . " -s " . AdbAddress() . " shell"))
+                ADB_LogTrace("initializeAdbShell exec adb shell addr=" . adbAddr)
+                session.set("adbShell", ComObjCreate("WScript.Shell").Exec(quotedAdb . " -s " . adbAddr . " shell"))
                 ADB_AssignToShellJob(session.get("adbShell").ProcessID)
 
-                ; Ensure adbShell is running before sending 'su'
+                ; Ensure adbShell is running
                 Sleep, 500
                 if (session.get("adbShell").Status != 0) {
                     RetryCount++
-                    disconnectionResult := CmdRet(session.get("adbPath") . " disconnect " . AdbAddress())
-                    connectionResult := CmdRet(session.get("adbPath") . " connect " . AdbAddress())
+                    ADB_CloseShell()
+                    disconnectionResult := CmdRet(quotedAdb . " disconnect " . adbAddr)
+                    connectionResult := CmdRet(quotedAdb . " connect " . adbAddr)
                     LogWarn("[" . A_ScriptName . "] ADB connection failed in initializeAdbShell. Bot is reconnecting to ADB.(" . RetryCount . "/" . MaxRetries . ") Connection result: " . connectionResult, "ADB.txt")
 
                     if (RetryCount > MaxRetries) {
@@ -393,7 +420,7 @@ initializeAdbShell() {
             }
 
             ; If adbShell is running, break loop
-            if (session.get("adbShell").Status = 0) {
+            if (IsObject(session.get("adbShell")) && session.get("adbShell").Status = 0) {
                 ADB_LogTrace("initializeAdbShell ready pid=" . session.get("adbShell").ProcessID)
                 break
             }
@@ -407,6 +434,13 @@ initializeAdbShell() {
                 else
                     CreateStatusMessage("Failed to connect to shell. Retrying...",,,, false)
 
+                ; Re-resolve ADB port in case MuMu restarted on a different port
+                refreshedPort := findAdbPorts()
+                if (refreshedPort && refreshedPort != session.get("adbPort")) {
+                    LogInfo("[" . A_ScriptName . "] initializeAdbShell refreshed ADB port: " . session.get("adbPort") . " -> " . refreshedPort, "ADB.txt")
+                    session.set("adbPort", refreshedPort)
+                }
+                session.set("adbRootCheckedPort", "")
                 RetryCount := 1  ; Reset retry count for next round
             }
         }
@@ -696,11 +730,8 @@ adbSetCameraFixedViaFile(package) {
     } catch {
     }
     Sleep, 3000
-    try {
-        session.get("adbShell").Terminate()
-    } catch {
-    }
-    session.set("adbShell", "")
+    ADB_CloseShell()
+    session.set("adbRootCheckedPort", "")
 
     ; The restart drops adb root. Reconnect and only continue once the shell is root and Android has booted.
     Loop, 30 {
@@ -709,11 +740,8 @@ adbSetCameraFixedViaFile(package) {
         if (InStr(state, "uid=0") && RegExMatch(state, "m)^1\s*$"))
             return true
 
-        try {
-            session.get("adbShell").Terminate()
-        } catch {
-        }
-        session.set("adbShell", "")
+        ADB_CloseShell()
+        session.set("adbRootCheckedPort", "")
         Sleep, 2000
     }
     LogWarn("Could not get a root shell back after restarting the Android framework", "ADB.txt")
@@ -886,19 +914,17 @@ adbEnsureShell() {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    pid := session.get("adbShell").ProcessID
-    Process, Exist, %pid%
-
-    if (!ErrorLevel || session.get("adbShell").Status != 0) {
+    if (adbShellIsDead(session.get("adbShell"), true)) {
         ADB_LogTrace("adbEnsureShell detected missing/dead shell; reinitializing")
+        ADB_CloseShell()
         initializeAdbShell()
     }
 }
 
-; Reads shell output until the next "done" marker.
+; Reads shell output until the expected completion marker line.
 ; status is set to "done", "dead" (shell died and was reinitialized) or "timeout" (shell was replaced).
 ; StdOut.AtEndOfStream blocks until output arrives, so no polling sleep is needed between lines.
-adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "") {
+adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "", doneMarker := "done") {
     global session
     result := ""
     status := ""
@@ -911,6 +937,7 @@ adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "") {
         ; so it is only used below, when the output stream has ended.
         if (adbShellIsDead(shell, false)) {
             ADB_LogTrace("adbWriteRaw detected dead shell while waiting for command")
+            ADB_CloseShell()
             initializeAdbShell()
             status := "dead"
             return result
@@ -918,11 +945,7 @@ adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "") {
 
         if (timeoutMs > 0 && (A_TickCount - startTime) > timeoutMs) {
             ADB_LogTrace("adbWriteRaw timeout elapsedMs=" . (A_TickCount - startTime) . " command=" . ADB_RedactCommand(command))
-            try {
-                shell.Terminate()
-            } catch e2 {
-            }
-            session.set("adbShell", "")
+            ADB_CloseShell()
             initializeAdbShell()
             status := "timeout"
             return result
@@ -931,6 +954,7 @@ adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "") {
         if (shell.StdOut.AtEndOfStream) {
             if (adbShellIsDead(shell, true)) {
                 ADB_LogTrace("adbWriteRaw detected dead shell while waiting for command")
+                ADB_CloseShell()
                 initializeAdbShell()
                 status := "dead"
                 return result
@@ -940,7 +964,17 @@ adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "") {
         }
 
         line := RTrim(shell.StdOut.ReadLine(), "`r")
-        if (line = "done") {
+        if (line = doneMarker) {
+            status := "done"
+            return result
+        }
+
+        ; Output without a trailing newline (e.g. `cat` of a file lacking one) puts the marker
+        ; at the end of the last output line. Only safe for unique markers, not legacy "done".
+        markerLen := StrLen(doneMarker)
+        if (doneMarker != "done" && StrLen(line) > markerLen && SubStr(line, 1 - markerLen) == doneMarker) {
+            if (isReturning)
+                result .= SubStr(line, 1, StrLen(line) - markerLen) . "`n"
             status := "done"
             return result
         }
@@ -958,6 +992,8 @@ adbShellIsDead(shell, checkProcess := false) {
 
     if (checkProcess) {
         pid := shell.ProcessID
+        if (!pid)
+            return true
         Process, Exist, %pid%
         if (!ErrorLevel)
             return true
@@ -971,16 +1007,25 @@ adbPendingAckCount() {
     return (pending = "") ? 0 : pending
 }
 
-; Consumes the "done" markers of commands sent with adbWriteNoWait, so the next reader
-; only sees output of its own command. Blocks until the device finished those commands.
+; Consumes the completion marker of any command sent with adbWriteNoWait, so the next reader
+; only sees output of its own command. Blocks until the device finished that command.
 adbDrainPendingCommands() {
     global session
+    pendingMarker := session.get("adbPendingMarker")
     pending := adbPendingAckCount()
-    if (pending <= 0)
+    if (pendingMarker = "" && pending <= 0)
         return true
 
     prof := Prof_Scope(A_ThisFunc)
+    session.set("adbPendingMarker", "")
     session.set("adbPendingAcks", 0)
+
+    if (pendingMarker != "") {
+        status := ""
+        adbReadUntilDone(false, 10000, status, "<pending ack>", pendingMarker)
+        return (status = "done")
+    }
+
     Loop, %pending% {
         status := ""
         adbReadUntilDone(false, 10000, status, "<pending ack>")
@@ -1003,17 +1048,19 @@ adbWriteNoWait(command) {
             adbDrainPendingCommands()
             ; A broken pipe makes WriteLine throw, which the catch below handles.
             if (adbShellIsDead(session.get("adbShell"), false)) {
-                session.set("adbShell", "")
+                ADB_CloseShell()
                 initializeAdbShell()
             }
+            marker := ADB_NextDoneMarker()
             ADB_LogTrace("adbWriteNoWait send command=" . ADB_RedactCommand(command))
-            session.get("adbShell").StdIn.WriteLine(command . ";echo done;")
-            session.set("adbPendingAcks", adbPendingAckCount() + 1)
+            session.get("adbShell").StdIn.WriteLine(command . ";echo " . marker . ";")
+            session.set("adbPendingMarker", marker)
+            session.set("adbPendingAcks", 1)
             return true
         } catch e {
             errorMessage := IsObject(e) ? e.Message : e
             LogWarn("[" . A_ScriptName . "] ADB no-wait write error(" . A_Index . "/3) Command: " . ADB_RedactCommand(command) . ", Error: " . errorMessage, "ADB.txt")
-            session.set("adbShell", "")
+            ADB_CloseShell()
             initializeAdbShell()
         }
     }
@@ -1027,16 +1074,20 @@ adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
     global session
     retries := 0
     MaxRetries := 3
-    loopCount := 0
 
     Loop {
         try {
             adbDrainPendingCommands()
+            if (adbShellIsDead(session.get("adbShell"), false)) {
+                ADB_CloseShell()
+                initializeAdbShell()
+            }
+            marker := ADB_NextDoneMarker()
             ADB_LogTrace("adbWriteRaw send returning=" . (isReturning ? 1 : 0) . " timeoutMs=" . timeoutMs . " command=" . ADB_RedactCommand(command))
-            session.get("adbShell").StdIn.WriteLine(command . ";echo done;")
+            session.get("adbShell").StdIn.WriteLine(command . ";echo " . marker . ";")
 
             status := ""
-            result := adbReadUntilDone(isReturning, timeoutMs, status, command)
+            result := adbReadUntilDone(isReturning, timeoutMs, status, command, marker)
             if (status = "done") {
                 if (isReturning) {
                     ADB_LogTrace("adbWriteRaw done outputBytes=" . StrLen(result))
@@ -1049,23 +1100,21 @@ adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
             if (status = "timeout")
                 return isReturning ? result : false
 
-            ; status = "dead": the shell was reinitialized, send the command again.
-            if(loopCount > 5){
-                throw Exception("[adbWriteRaw] Command was attempted more than 5 times but failed.")
-                loopCount := 0
-            }
-            else
-                loopCount++
+            ; status = "dead": the shell was reinitialized by adbReadUntilDone, retry up to MaxRetries.
+            retries++
+            LogWarn("[" . A_ScriptName . "] ADB shell died during command(" . retries . "/" . MaxRetries . ") Command: " . ADB_RedactCommand(command), "ADB.txt")
+            if (retries >= MaxRetries)
+                return isReturning ? result : false
 
         } catch e {
             errorMessage := IsObject(e) ? e.Message : e
             retries++
             LogWarn("[" . A_ScriptName . "] ADB write error(" . retries . "/" . MaxRetries . ") Command: " . ADB_RedactCommand(command) . ", Error: " . errorMessage, "ADB.txt")
-            session.set("adbShell", "")
-            if (retries >= MaxRetries){
-                LogInfo("[" . A_ScriptName . "] Reconnect to ADB Server. command: " . ADB_RedactCommand(command), "ADB.txt")
-                adbEnsureShell()
-            }
+            ADB_CloseShell()
+            if (retries >= MaxRetries)
+                return isReturning ? "" : false
+            LogInfo("[" . A_ScriptName . "] Reconnecting ADB shell after write error. command: " . ADB_RedactCommand(command), "ADB.txt")
+            initializeAdbShell()
             Sleep, 300
         }
     }
