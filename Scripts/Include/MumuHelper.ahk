@@ -153,11 +153,6 @@ MuMuSetSetting(instance, key, value) {
     return MuMuManagerCommand("setting -v " . MuMuQuoteArg(name) . " -k " . MuMuQuoteArg(key) . " -val " . MuMuQuoteArg(value))
 }
 
-MuMuEnableRoot(instance) {
-    MuMuSetSetting(instance, "root_permission", "true")
-    Sleep, 100
-}
-
 MuMuFixRenderStrategy(instance) {
     MuMuSetSetting(instance, "renderer_strategy", "auto")
     Sleep, 100
@@ -189,28 +184,8 @@ isAutoRender(instance) {
     return true
 }
 
-isMuMuV5() {
-    return MuMuIsV5()
-}
-
 getMuMuInstanceIndex(name) {
     return MuMuGetInstanceIndex(name)
-}
-
-startMuMu(instance) {
-    return MuMuStart(instance)
-}
-
-shutdownMuMuInstance(instance) {
-    return MuMuShutdownInstance(instance)
-}
-
-restartMuMu(instance) {
-    return MuMuRestart(instance)
-}
-
-setMuMuSetting(instance, key, value) {
-    return MuMuSetSetting(instance, key, value)
 }
 
 MuMuManagerCommand(args, captureOutput := false) {

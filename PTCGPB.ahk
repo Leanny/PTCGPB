@@ -26,7 +26,6 @@ SendMode Input
 #Include Gdip_Imagesearch.ahk
 #Include ADB.ahk
 #Include Logging.ahk
-#Include FontListHelper.ahk
 #Include ChooseColors.ahk
 #Include DropDownColor.ahk
 #Include SpecialEvent.ahk

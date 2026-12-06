@@ -723,10 +723,6 @@ writeMetricEpoch(scriptName, metricName) {
     return now
 }
 
-writeLastEndEpoch(scriptName) {
-    return writeMetricEpoch(scriptName, "LastEndEpoch")
-}
-
 writeLastStartEpoch(scriptName) {
     if(InStr(scriptName, "Main"))
         return 0
@@ -773,14 +769,6 @@ clearLastActivityEpoch(scriptName) {
     iniPath := GetScriptIniPathByName(scriptName)
     IniWrite, 0, %iniPath%, Metrics, LastActivityEpoch
     return 0
-}
-
-SerializeArray(arr) {
-    str := ""
-    for index, value in arr {
-        str .= index . ":" . value . ", "
-    }
-    return RTrim(str, ",")
 }
 
 restartInstance(){
@@ -1001,17 +989,6 @@ GetGPUProcessMemory(pid) {
         return {"Usage":0.00, "Mode":mode}
     else
         return {"Usage":Round(gpuMemValue / 1024 / 1024 / 1024, 2), "Mode":mode}
-}
-
-getScreenHandle(ParentTitle){
-    WinGet, ControlList, ControlList, %ParentTitle%
-    Loop, Parse, ControlList, `n
-    {
-        ControlGet, hCtrl, Hwnd,, %A_LoopField%, %ParentTitle%
-        if (A_LoopField = "nemuwin1") {
-            return hCtrl
-        }
-    }
 }
 
 FixInstanceScreen(instanceNo){
@@ -1620,19 +1597,6 @@ getKeyList(obj, type := "LIST"){
     return keyList
 }
 
-IsNumeric(var) {
-    if var is number
-        return true
-    return false
-}
-
-HttpGet(url) {
-    http := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-    http.Open("GET", url, false)
-    http.Send()
-    return http.ResponseText
-}
-
 ExtractJSONValue(json, key1, key2:="", ext:="") {
     ; Extract JSON string value using regex (handles commas and braces within values)
     needle := """" . key1 . """\s*:\s*""((?:[^""\\]|\\.)*)"""
@@ -1732,14 +1696,6 @@ VersionCompare(v1, v2) {
     }
 
     return 0
-}
-
-ShowCustomToolTip(text, x, y) {
-    ToolTip, % text, % x, % y
-}
-
-HideCustomToolTip() {
-    ToolTip
 }
 
 generateStatusText(){

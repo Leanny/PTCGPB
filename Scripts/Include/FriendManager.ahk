@@ -1180,21 +1180,6 @@ IsMyCardTabActiveOnHub(failSafeTime := 0) {
         && IsMyCardsReady()
 }
 
-ReturnToSocialHubIfNeeded() {
-    if (IsSocialHubReadyForFriends())
-        return
-
-    adbClick_wbb(143, 518)
-    waitStart := A_TickCount
-    Loop {
-        if (IsSocialHubReadyForFriends())
-            return
-        if ((A_TickCount - waitStart) // 1000 >= 10)
-            return
-        Delay(0.5)
-    }
-}
-
 GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
     global session
 

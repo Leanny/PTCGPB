@@ -8,7 +8,6 @@ CoordMode, Pixel, Screen
 #Include %A_ScriptDir%\Include\
 #Include BotCommon.ahk
 #Include StringCompare.ahk
-#Include Dictionary.ahk
 
 InitializeHiddenConsole()
 

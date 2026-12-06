@@ -559,11 +559,6 @@ hasPTCGPAppCrashInLogcat() {
     return false
 }
 
-isCrashPTCGPApp() {
-    prof := Prof_Scope(A_ThisFunc)
-    return hasPTCGPAppCrashInLogcat()
-}
-
 ; If for any reason any file has the wrong owner, the app crashes
 FixPTCGPAppUserPreferencesOwnership() {
     prof := Prof_Scope(A_ThisFunc)
@@ -762,15 +757,6 @@ isPTCGPAppInFocus() {
         result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
     ADB_LogTrace("isPTCGPAppInFocus focus=" . Trim(result))
     return InStr(result, "jp.pokemon.pokemontcgp")
-}
-
-isCurrentScreenHome(){
-    prof := Prof_Scope(A_ThisFunc)
-    if (!isPTCGPAppInFocus()) {
-        Sleep, 250
-        return true
-    }
-    return false
 }
 
 bringPTCGPAppToForeground() {

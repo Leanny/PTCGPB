@@ -112,17 +112,6 @@ CloseCardDatabase(deviceAccount := "") {
     return true
 }
 
-MergeCardDatabase() {
-    prof := Prof_Scope(A_ThisFunc)
-    helperPath := CardDatabase_HelperPath()
-    if (!FileExist(helperPath))
-        return false
-
-    root := getScriptBaseFolder()
-    RunWait, % """" . helperPath . """ --root """ . root . """ merge-card-db",, Hide
-    return !ErrorLevel
-}
-
 LogToCardDatabase(result) {
     prof := Prof_Scope(A_ThisFunc)
     deviceAccount := GetDeviceAccountFromXML()
@@ -198,55 +187,6 @@ EnsureDirExists(dir) {
 
     FileCreateDir, %dir%
     return InStr(FileExist(dir), "D")
-}
-
-EnsureCsvHeader(path, header) {
-    if (!FileExist(path))
-        return AppendTextWithRetry(path, header)
-
-    FileGetSize, size, %path%
-    if (size = 0)
-        return AppendTextWithRetry(path, header)
-
-    FileReadLine, firstLine, %path%, 1
-
-    ; Remove UTF-8 BOM if present.
-    if (SubStr(firstLine, 1, 1) = Chr(0xFEFF))
-        firstLine := SubStr(firstLine, 2)
-
-    ; Header already exists.
-    if (SubStr(firstLine, 1, 9) = "Timestamp")
-        return true
-
-    FileRead, oldContent, %path%
-    if (ErrorLevel) {
-        MsgBox, 16, Error, Could not read existing CSV:`n%path%
-        return false
-    }
-
-    tempPath := path . ".tmp"
-
-    FileDelete, %tempPath%
-    FileAppend, % header . oldContent, %tempPath%, UTF-8
-    if (ErrorLevel) {
-        MsgBox, 16, Error, Could not write temporary CSV:`n%tempPath%
-        return false
-    }
-
-    FileMove, %tempPath%, %path%, 1
-    if (ErrorLevel) {
-        MsgBox, 16, Error, Could not replace CSV with repaired version:`n%path%
-        return false
-    }
-
-    return true
-}
-
-CsvEscape(value) {
-    q := Chr(34)
-    value := "" . value
-    value := StrReplace(value, q, q . q)
-    return q . value . q
 }
 
 AppendTextWithRetry(path, text, retries := 50, sleepMs := 10) {

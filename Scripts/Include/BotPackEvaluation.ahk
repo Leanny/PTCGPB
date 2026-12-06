@@ -143,13 +143,6 @@ ReportPackRecognitionFailure(reason := "Card Recognition Failed, use fallback me
         LogWarn("Owner Discord webhook URL is not configured. Card recognition failure message was not sent.", "Discord.txt")
 }
 
-GetStdout(cmd) {
-    prof := Prof_Scope(A_ThisFunc)
-    shell := ComObjCreate("WScript.Shell")
-    exec := shell.Exec(cmd)
-    return exec.StdOut.ReadAll()
-}
-
 TerminateHelper() {
     adbWriteRaw("pkill -f '[p]tcgpb' 2>/dev/null")
 }

@@ -18,20 +18,12 @@ global METRICS_TREND_BIN_S  := 1800   ; 30 min * 12 = 6h window
 ;-------------------------------------------------------------------------------
 ; Ring buffer
 ;-------------------------------------------------------------------------------
-Metrics_NewRing() {
-    return []
-}
-
 Metrics_RingPush(ring, value) {
     if (value <= 0)
         return
     ring.Push(value + 0)
     while (ring.Length() > METRICS_RING_CAP)
         ring.RemoveAt(1)
-}
-
-Metrics_RingSize(ring) {
-    return ring.Length()
 }
 
 ;-------------------------------------------------------------------------------
@@ -225,42 +217,6 @@ Metrics_TrendIncrement(trend, binIndex, amount := 1) {
 }
 
 ;-------------------------------------------------------------------------------
-; Sparkline rendering (Unicode block characters)
-;-------------------------------------------------------------------------------
-Metrics_Sparkline(values) {
-    ; Use Chr() so that this source file is pure ASCII and AHK 1.1 reads it
-    ; correctly regardless of file encoding (default is Windows-1252).
-    chars := [Chr(0x2581), Chr(0x2582), Chr(0x2583), Chr(0x2584)
-        , Chr(0x2585), Chr(0x2586), Chr(0x2587), Chr(0x2588)]
-    n := values.Length()
-    if (n = 0)
-        return ""
-
-    maxV := 0
-    Loop, % n {
-        v := values[A_Index] + 0
-        if (v > maxV)
-            maxV := v
-    }
-
-    out := ""
-    Loop, % n {
-        v := values[A_Index] + 0
-        if (maxV <= 0) {
-            out .= chars[1]
-        } else {
-            idx := Floor(v / maxV * 7) + 1
-            if (idx < 1)
-                idx := 1
-            if (idx > 8)
-                idx := 8
-            out .= chars[idx]
-        }
-    }
-    return out
-}
-
-;-------------------------------------------------------------------------------
 ; CSV helper for storing arrays in INI values
 ;-------------------------------------------------------------------------------
 Metrics_ArrayToCsv(arr) {
@@ -270,13 +226,6 @@ Metrics_ArrayToCsv(arr) {
             out .= ","
         out .= arr[A_Index]
     }
-    return out
-}
-
-Metrics_CsvToArray(csv) {
-    out := []
-    Loop, Parse, csv, `,
-        out.Push(Trim(A_LoopField) + 0)
     return out
 }
 
