@@ -86,15 +86,42 @@ GetDownloadFolderSizeKB() {
 
 ; "Your battle was interrupted. Do you want to resume it?"
 ; Light No at (50,365) and (105,365), cyan Yes at (165,365) and (230,365).
-; Measured on instance 6: No's label is (80,364), Yes is (203,364).
+; The "Additional data will be downloaded" prompt shares the exact same light/cyan
+; button layout (Cancel/OK), so when the two buttons match, run RapidOCR on the
+; dialog text box to distinguish a download notice (MB/GB/KB or download terms)
+; from an interrupted-battle prompt across all client languages.
 DownloadUpdate_IsResumeBattle() {
-    global session
+    global session, botConfig
     pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
     if (!pBitmap)
         return false
-    resume := DownloadUpdate_IsLight(pBitmap, 50, 365) && DownloadUpdate_IsLight(pBitmap, 105, 365) && DownloadUpdate_IsCyan(pBitmap, 165, 365) && DownloadUpdate_IsCyan(pBitmap, 230, 365)
+    buttonsMatch := DownloadUpdate_IsLight(pBitmap, 50, 365)
+        && DownloadUpdate_IsLight(pBitmap, 105, 365)
+        && DownloadUpdate_IsCyan(pBitmap, 165, 365)
+        && DownloadUpdate_IsCyan(pBitmap, 230, 365)
+    if (!buttonsMatch) {
+        Gdip_DisposeImage(pBitmap)
+        return false
+    }
+
+    scriptName := IsObject(session) ? session.get("scriptName") : "dl"
+    tmpPng := A_Temp . "\ptcgpb_dlprompt_" . scriptName . ".png"
+    Gdip_SaveBitmapToFile(pBitmap, tmpPng)
     Gdip_DisposeImage(pBitmap)
-    return resume
+
+    yBias := MuMuBias()
+    ocrTag := IsObject(botConfig) ? RapidOcr_TagFromClientLang(botConfig.get("language")) : ""
+    words := RapidOcr_Run(tmpPng, ocrTag, 15, 200 + yBias, 253, 140)
+    FileDelete, %tmpPng%
+
+    text := RapidOcr_JoinWords(words)
+    if (text = "")
+        return false
+    ; Every language's download notice includes a numeric download size (e.g. "3,649 MB"),
+    ; whereas the interrupted-battle prompt contains no digits.
+    if (RegExMatch(text, "\d"))
+        return false
+    return true
 }
 
 DownloadUpdate_IsCyan(pBitmap, x, y) {
