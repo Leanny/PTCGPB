@@ -437,9 +437,11 @@ function Test-NextCodeIsBrace($role, $code, [int]$from) {
 # ---------------------------------------------------------------- files
 
 function Read-AhkText([byte[]]$bytes) {
-    $bom = ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF)
+    # Skip every leading BOM: repeated ones (left by an earlier editor round trip)
+    # would otherwise survive as U+FEFF characters at the start of line 1.
     $offset = 0
-    if ($bom) { $offset = 3 }
+    while ($bytes.Length -ge $offset + 3 -and $bytes[$offset] -eq 0xEF -and $bytes[$offset + 1] -eq 0xBB -and $bytes[$offset + 2] -eq 0xBF) { $offset += 3 }
+    $bom = $offset -gt 0
     $hasNonAscii = $false
     for ($i = $offset; $i -lt $bytes.Length; $i++) {
         if ($bytes[$i] -gt 0x7F) { $hasNonAscii = $true; break }
@@ -452,11 +454,11 @@ function Read-AhkText([byte[]]$bytes) {
     return @{ Bom = $bom; HasNonAscii = $hasNonAscii; Crlf = $crlf; Lines = $text.Split("`n") }
 }
 
-function Get-AhkBytes($file, [string[]]$lines) {
+function Get-AhkBytes($file, [string[]]$lines, [switch]$NoBom) {
     $newline = "`n"
     if ($file.Crlf) { $newline = "`r`n" }
     $text = [string]::Join($newline, $lines) + $newline
-    $emitBom = [bool]($file.Bom -or $file.HasNonAscii)
+    $emitBom = [bool](-not $NoBom -and ($file.Bom -or $file.HasNonAscii))
     $encoding = New-Object System.Text.UTF8Encoding $emitBom
     return [byte[]]($encoding.GetPreamble() + $encoding.GetBytes($text))
 }
@@ -569,7 +571,17 @@ function Invoke-SelfTest {
     if ($parsedNonAscii.HasNonAscii -and $hasBomOut) { Write-Host 'ok   non-ascii-enforces-utf8-bom' }
     else { $failed++; Write-Host 'FAIL non-ascii-enforces-utf8-bom: missing UTF-8 BOM for non-ASCII content' }
 
-    $totalTests = $files.Count + 2
+    # Verify repeated BOMs collapse to one, and editor (-Stdin) output has none
+    $tripleBom = [byte[]](@(0xEF, 0xBB, 0xBF) * 3 + $utf8NoBom)
+    $parsedTriple = Read-AhkText $tripleBom
+    $outTriple = Get-AhkBytes $parsedTriple $parsedTriple.Lines
+    $outStdin = Get-AhkBytes $parsedTriple $parsedTriple.Lines -NoBom
+    $oneBom = [Convert]::ToBase64String($outTriple) -ceq [Convert]::ToBase64String([byte[]](@(0xEF, 0xBB, 0xBF) + $utf8NoBom))
+    $noBom = [Convert]::ToBase64String($outStdin) -ceq [Convert]::ToBase64String($utf8NoBom)
+    if ($oneBom -and $noBom) { Write-Host 'ok   repeated-bom-collapses' }
+    else { $failed++; Write-Host 'FAIL repeated-bom-collapses: repeated BOMs not reduced to one, or -Stdin output has a BOM' }
+
+    $totalTests = $files.Count + 3
     Write-Host "$($totalTests - $failed) of $totalTests tests passed"
     if ($failed) { exit 1 }
     exit 0
@@ -589,7 +601,10 @@ if ($Stdin) {
     if (-not $excluded -and $bytes.Length -gt 0) {
         try {
             $file = Read-AhkText $bytes
-            $result = Get-AhkBytes $file (Format-AhkLines $file.Lines).Lines
+            # No BOM: the editor sends and receives text, not file bytes, and keeps
+            # the file's encoding itself. A BOM here would become a U+FEFF character
+            # in the document and be saved after the editor's own BOM.
+            $result = Get-AhkBytes $file (Format-AhkLines $file.Lines).Lines -NoBom
         }
         catch {
             [Console]::Error.WriteLine("Format-Ahk: left unchanged: $($_.Exception.Message)")
@@ -611,7 +626,7 @@ foreach ($relative in Get-TargetFiles) {
         if ($Staged -and $Check) {
             $content = Invoke-Git @('show', ":$relative")
             $file = @{ Bom = $false; Crlf = $false; Lines = @($content | ForEach-Object { $_ }) }
-            if ($file.Lines.Count -gt 0 -and $file.Lines[0].StartsWith([char]0xFEFF)) { $file.Lines[0] = $file.Lines[0].Substring(1) }
+            if ($file.Lines.Count -gt 0) { $file.Lines[0] = $file.Lines[0].TrimStart([char]0xFEFF) }
             if ($file.Lines.Count -eq 0) { continue }
         }
         else {

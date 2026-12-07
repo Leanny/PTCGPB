@@ -16,6 +16,7 @@
         "editor.defaultFormatter": "jkillian.custom-local-formatters",
         "editor.formatOnSave": true,
         "editor.formatOnSaveMode": "file",
+        "files.encoding": "utf8bom",
         "editor.insertSpaces": true,
         "editor.tabSize": 4,
         "editor.detectIndentation": false
