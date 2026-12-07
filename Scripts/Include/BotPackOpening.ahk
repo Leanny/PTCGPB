@@ -290,13 +290,10 @@ SelectPack(HG := false) {
                 onSpecialPackScreen := 1
                 break
             }
-            else if(!renew && !getFC) {
-                if(FindOrLoseImage("Common_AlertForAppCrachDuringOpenPack", 0)) {
-                    adbClick_wbb(139, 371)
-                }
+            else if (!renew && !getFC && FindOrLoseImage("Common_AlertForAppCrachDuringOpenPack", 0)) {
+                adbClick_wbb(139, 371)
             }
             else if(FindOrLoseImage("Create_TutorialUseResourceForOpenPack", 0)) {
-                ;TODO hourglass tutorial still broken after injection
                 Delay(3)
                 adbClick_wbb(146, 441)
                 Delay(3)
