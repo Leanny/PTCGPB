@@ -378,8 +378,10 @@ AddFriends(renew := false, getFC := false) {
                 }
                 break
             }
-            else
-                adbInputEvent("59 122 67")
+            else {
+                adbInputEvent("123") ; KEYCODE_MOVE_END
+                adbInputEvent("59 122 67") ; Shift + Home + Backspace
+            }
 
             if (!IsFriendSearchInputReady() && !IsFriendSearchDialogOpen())
                 RecoverWrongScreenBeforeFriendIDInput("processing index=" . friendIDIdx)
@@ -1009,7 +1011,8 @@ SubmitFriendIDSearch(value, num := 0, total := 0) {
             CreateStatusMessage("Entering friend ID " . num . "/" . total . " (" . A_Index . "/3)",,,, false)
 
         FindFriendIDInputAndClick(1000, "submit index=" . num)
-        adbInputEvent("59 122 67")
+        adbInputEvent("123") ; KEYCODE_MOVE_END
+        adbInputEvent("59 122 67") ; Shift + Home + Backspace
         Delay(0.25)
         adbInput(value)
         Delay(1)
@@ -1071,7 +1074,8 @@ EraseInput(num := 0, total := 0) {
             LogToFile("EraseInput clearing cannot-friend-request result | index=" . num)
             adbClick_wbb(138, 265)
             Delay(0.25)
-            adbInputEvent("59 122 67")
+            adbInputEvent("123") ; KEYCODE_MOVE_END
+            adbInputEvent("59 122 67") ; Shift + Home + Backspace
             if(FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime, , true))
                 return true
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
@@ -1092,6 +1096,7 @@ EraseInput(num := 0, total := 0) {
         }
 
         FindFriendIDInputAndClick("", "erase index=" . num)
+        adbInputEvent("123") ; KEYCODE_MOVE_END
         adbInputEvent("59 122 67") ; Press Shift + Home + Backspace
         if(FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime))
             break
