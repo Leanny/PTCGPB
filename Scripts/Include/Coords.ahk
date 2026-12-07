@@ -360,17 +360,44 @@ SetGameSpeed(speed) {
 ; Ctrl+1/2/3 reaches the SpeedMod only through MuMu's Qt input window
 ; (Qt5156QWindowIcon1). Sending it to the top-level window or to the render
 ; control (nemuwin1) does nothing, and adb key events are ignored.
+; Post WM_KEYDOWN/WM_KEYUP directly to the control HWND instead of ControlSend,
+; because ControlSend's {Ctrl down}/{Ctrl up} mutates keyboard modifier state
+; and interferes with other apps (e.g. fullscreen video players / games) and
+; non-QWERTY layouts (AZERTY).
 SetGameSpeedByShortcut(speed) {
     global session
-    win := session.get("winTitle") . " ahk_class Qt5156QWindowIcon"
-    if (!WinExist(win))
+    if (speed < 1 || speed > 3)
         return false
 
-    oldKeyDelay := A_KeyDelay, oldKeyDuration := A_KeyDuration
-    SetKeyDelay, 10, 10
-    ControlSend, Qt5156QWindowIcon1, {Ctrl down}%speed%{Ctrl up}, %win%
+    win := session.get("winTitle") . " ahk_class Qt5156QWindowIcon"
+    hwndMain := WinExist(win)
+    if (!hwndMain)
+        return false
+
+    ControlGet, hwndCtrl, Hwnd,, Qt5156QWindowIcon1, ahk_id %hwndMain%
+    if (!hwndCtrl) {
+        LogWarn("SetGameSpeed: Qt5156QWindowIcon1 not found, using SpeedMod menu", "ADB.txt")
+        return false
+    }
+
+    vk := 0x30 + speed
+    sc := speed + 1
+    lParamDown := (sc << 16) | 1
+    lParamUp := 0xC0000001 | (sc << 16)
+
+    ; Scan codes: Ctrl = 0x1D, '1'..'3' = 0x02..0x04
+    PostMessage, 0x100, 0x11, 0x001D0001,, ahk_id %hwndCtrl% ; WM_KEYDOWN VK_CONTROL
     sent := !ErrorLevel
-    SetKeyDelay, %oldKeyDelay%, %oldKeyDuration%
+    Sleep, 25
+    PostMessage, 0x100, %vk%, %lParamDown%,, ahk_id %hwndCtrl% ; WM_KEYDOWN '1'..'3'
+    sent := sent && !ErrorLevel
+    Sleep, 25
+    PostMessage, 0x101, %vk%, %lParamUp%,, ahk_id %hwndCtrl% ; WM_KEYUP '1'..'3'
+    sent := sent && !ErrorLevel
+    Sleep, 25
+    PostMessage, 0x101, 0x11, 0xC01D0001,, ahk_id %hwndCtrl% ; WM_KEYUP VK_CONTROL
+    sent := sent && !ErrorLevel
+
     if (!sent)
         LogWarn("SetGameSpeed: shortcut Ctrl+" . speed . " could not be sent, using SpeedMod menu", "ADB.txt")
     return sent
