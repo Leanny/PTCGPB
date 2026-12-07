@@ -64,9 +64,34 @@ SetBackupFlag(cfg, name, value) {
 EnsureDirExists(dirPath) {
     if (dirPath = "")
         return false
-    if (!FileExist(dirPath))
-        FileCreateDir, %dirPath%
+    if (!FileExist(dirPath)) {
+        try {
+            FileCreateDir, %dirPath%
+        } catch {
+            return false
+        }
+    }
     return InStr(FileExist(dirPath), "D")
+}
+
+BackupCopyFile(srcFile, destFile, logFile) {
+    try {
+        FileCopy, %srcFile%, %destFile%, 1
+        if (!ErrorLevel)
+            return true
+    } catch {
+    }
+    LogWarn("Disk backup copy failed (err=" . A_LastError . "): " . srcFile . " -> " . destFile, logFile)
+    return false
+}
+
+BackupDeleteFile(filePath) {
+    try {
+        FileDelete, %filePath%
+        return !ErrorLevel
+    } catch {
+        return false
+    }
 }
 
 ; Resolve a path without requiring it to exist. Comparison callers use this to
@@ -139,8 +164,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                         copyFailed := true
                         continue
                     }
-                    FileCopy, %A_LoopFileFullPath%, %destFile%, 1
-                    if (!ErrorLevel)
+                    if (BackupCopyFile(A_LoopFileFullPath, destFile, logFile))
                         copied++
                     else
                         copyFailed := true
@@ -157,8 +181,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                         copyFailed := true
                         continue
                     }
-                    FileCopy, %A_LoopFileFullPath%, %destFile%, 1
-                    if (!ErrorLevel)
+                    if (BackupCopyFile(A_LoopFileFullPath, destFile, logFile))
                         copied++
                     else
                         copyFailed := true
@@ -177,8 +200,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                         copyFailed := true
                         continue
                     }
-                    FileCopy, %A_LoopFileFullPath%, %destFile%, 1
-                    if (!ErrorLevel)
+                    if (BackupCopyFile(A_LoopFileFullPath, destFile, logFile))
                         copied++
                     else
                         copyFailed := true
@@ -192,8 +214,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                     copyFailed := true
                     continue
                 }
-                FileCopy, %absPath%, %destFile%, 1
-                if (!ErrorLevel)
+                if (BackupCopyFile(absPath, destFile, logFile))
                     copied++
                 else
                     copyFailed := true
@@ -229,8 +250,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                         rel := SubStr(A_LoopFileFullPath, StrLen(destFolder) + 2)
                         if (FileExist(srcRoot . "\" . rel))
                             continue
-                        FileDelete, %A_LoopFileFullPath%
-                        if (!ErrorLevel)
+                        if (BackupDeleteFile(A_LoopFileFullPath))
                             pruned++
                     }
                 }
@@ -242,8 +262,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                     rel := SubStr(A_LoopFileFullPath, StrLen(destFolder) + 2)
                     if (FileExist(srcRoot . "\" . rel))
                         continue
-                    FileDelete, %A_LoopFileFullPath%
-                    if (!ErrorLevel)
+                    if (BackupDeleteFile(A_LoopFileFullPath))
                         pruned++
                 }
             } else if (isDir) {
@@ -258,8 +277,7 @@ BackupToDisk(srcRoot, destFolder, pathsList, logFile) {
                         rel := SubStr(A_LoopFileFullPath, StrLen(destFolder) + 2)
                         if (FileExist(srcRoot . "\" . rel))
                             continue
-                        FileDelete, %A_LoopFileFullPath%
-                        if (!ErrorLevel)
+                        if (BackupDeleteFile(A_LoopFileFullPath))
                             pruned++
                     }
                 }
