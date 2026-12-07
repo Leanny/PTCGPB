@@ -2111,8 +2111,7 @@ Gdip_ImageSearch_wbb(pBitmapHaystack,pNeedle,ByRef OutputList=""
     ; Returns: Result from Gdip_ImageSearch
     ; ------------------------------------------------------------------------------
     global session
-    ; todo: figure out why this is originally at -5
-    yBias := -5 + MuMuBias()
+    yBias := MuMuBias()
 
     vret := Gdip_ImageSearch(pBitmapHaystack,pNeedle.needle,OutputList,OuterX1,OuterY1+yBias,OuterX2,OuterY2+yBias,Variation,Trans,SearchDirection,Instances,LineDelim,CoordDelim)
     if(session.get("dbg_bbox"))

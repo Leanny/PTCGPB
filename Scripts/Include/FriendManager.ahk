@@ -785,7 +785,7 @@ interceptErrorCheck(actionType){
 
     matchedError := ""
     imagePath := A_ScriptDir . "\Needles\"
-    yBias := (A_ScriptName = "Main.ahk") ? -5 + MuMuBias() : MuMuBias()
+    yBias := MuMuBias()
     For index, needleName in errorImageList {
         needleObj := needlesDict.Get(needleName)
         if (!IsObject(needleObj))

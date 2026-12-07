@@ -32,7 +32,7 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
 
         Path := imagePath . needleObj.imageName . ".png"
         pNeedle := GetNeedle(Path)
-        yBias := (A_ScriptName = "Main.ahk") ? -5 + MuMuBias() : MuMuBias()
+        yBias := MuMuBias()
         vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
             , needleObj.coords.endX, needleObj.coords.endY, searchVariation, vPosXY, yBias)
         if (vRet = 1) {
