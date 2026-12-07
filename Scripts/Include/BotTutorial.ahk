@@ -474,8 +474,13 @@ EnterGameFromWelcomeIfNeeded(timeoutSec := 60) {
             || FindOrLoseImage("Common_PopupXButtonInMain", 0, 0, , true))
             return true
 
+        if (DownloadUpdate(true, 3, false)) {
+            session.set("failSafe", A_TickCount)
+            continue
+        }
+
         if (DismissMainCloseAlertWindow("Welcome gate")) {
-            Delay(1)
+            Sleep, 1200
             adbClick_wbb(140, 450) ; Tap to Start under quit dialog
             Delay(2)
             CreateStatusMessage("Entering game from Welcome...")
