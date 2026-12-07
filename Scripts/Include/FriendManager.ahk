@@ -1241,16 +1241,25 @@ GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
             Delay(1)
         }
         else if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime, , true)) {
+            if(FindOrLoseImage("Common_ColorChangeButton2", 0, , 80)) {
+                adbClick_wbb(200, 80)
+                Delay(0.5)
+                continue
+            }
             if(!IsSocialHubReadyForFriends()) {
                 failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+                if (failSafeTime > 45) {
+                    restartGameInstance("Stuck at Waiting for Social hub")
+                    return
+                }
+                if (!skipTutorialProc && failSafeTime >= 4 && Mod(failSafeTime, 2) = 0) {
+                    adbClick_wbb(145, 420)
+                }
                 Delay(0.5)
                 CreateStatusMessage("Waiting for Social hub`n(" . failSafeTime . "/45 seconds)")
                 continue
             }
 
-            if(FindOrLoseImage("Common_ColorChangeButton2", 0, , 80)) {
-                adbClick_wbb(200, 80)
-            }
             ; If main screen(social): Click friends button
             adbClick_wbb(38, 470)
         }
