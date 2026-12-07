@@ -1,4 +1,4 @@
-﻿#NoEnv
+﻿﻿#NoEnv
 #MaxHotkeysPerInterval 99000000
 #HotkeyInterval 99000000
 #KeyHistory 0
@@ -42,7 +42,7 @@ OnError("ErrorHandler")
 
 repoUser := "Leanny"
     ,repoName := "PTCGPB"
-    ,localVersion := "v10.4.0-beta.4"
+    ,localVersion := "v10.4.0-beta.5"
     ,scriptFolder := A_ScriptDir
     ,g_UpdateReleases := []
 
