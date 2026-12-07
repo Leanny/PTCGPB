@@ -769,14 +769,6 @@ FriendListHasId(list, id) {
     return false
 }
 
-injectFriendSlotsToCsv() {
-    return FavoriteFriendIdsToCsv()
-}
-
-ValidateInjectFriendSlots() {
-    return ValidateInjectFavoriteFriends()
-}
-
 SaveInjectFriendIniSettings() {
     global winTitle, fileName, folderPath, selectedFilePath, sendFriendRequestAfterInject, settingsIniFriend
     IniWrite, %winTitle%, InjectAccount.ini, UserSettings, winTitle

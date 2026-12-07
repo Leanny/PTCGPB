@@ -1307,16 +1307,6 @@ function Invoke-DashboardRepairArchiveBuilder {
     }
 }
 
-function Invoke-DashboardCacheBuilder {
-    param(
-        [Parameter(Mandatory = $true)][string]$CachePath,
-        [Parameter(Mandatory = $true)][string]$MetaPath,
-        [Parameter(Mandatory = $true)]$Manifest
-    )
-
-    return (Invoke-DashboardRepairArchiveBuilder -Manifest $Manifest)
-}
-
 function Invoke-LoadAccountData {
     param([Parameter(Mandatory = $true)]$Context)
 
@@ -1697,26 +1687,6 @@ function Read-AccountJsonDocument {
     }
 }
 
-function Write-AccountJsonDocument {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)]$Doc
-    )
-
-    if ($Doc -isnot [hashtable]) {
-        if ($Doc -is [System.Collections.IDictionary]) {
-            $Doc = ConvertTo-JsonHashtable $Doc
-        } else {
-            throw "Account JSON document must be an object."
-        }
-    }
-
-    $json = ConvertTo-Json -InputObject $Doc -Depth 100
-    $tmp = "$Path.tmp"
-    Write-Utf8File -Path $tmp -Text $json
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
-}
-
 function Find-JsonValueEndIndex {
     param(
         [Parameter(Mandatory = $true)][string]$Text,
@@ -1823,45 +1793,6 @@ function Get-JsonPropertyValueSubstring {
     $valueStart = $SearchFrom + $match.Index + $match.Length
     $valueEnd = Find-JsonValueEndIndex -Text $Text -ValueStartIndex $valueStart
     return $Text.Substring($valueStart, $valueEnd - $valueStart).Trim()
-}
-
-function Remove-JsonObjectPropertyByName {
-    param(
-        [Parameter(Mandatory = $true)][string]$Text,
-        [Parameter(Mandatory = $true)][string]$PropertyName
-    )
-
-    $pattern = '(?ms),\s*"' + [regex]::Escape($PropertyName) + '"\s*:\s*'
-    $match = [regex]::Match($Text, $pattern)
-    if ($match.Success) {
-        $valueStart = $match.Index + $match.Length
-        $valueEnd = Find-JsonValueEndIndex -Text $Text -ValueStartIndex ($valueStart - 1)
-        while ($valueStart -lt $Text.Length -and [char]::IsWhiteSpace($Text, $valueStart)) {
-            $valueStart++
-        }
-        if ($valueStart -lt $Text.Length -and $Text[$valueStart] -ne '{' -and $Text[$valueStart] -ne '[') {
-            $valueEnd = Find-JsonValueEndIndex -Text $Text -ValueStartIndex $valueStart
-        }
-        return $Text.Remove($match.Index, $valueEnd - $match.Index)
-    }
-
-    $patternLead = '(?ms)"' + [regex]::Escape($PropertyName) + '"\s*:\s*'
-    $match = [regex]::Match($Text, $patternLead)
-    if (-not $match.Success) {
-        return $Text
-    }
-
-    $valueStart = $match.Index + $match.Length
-    while ($valueStart -lt $Text.Length -and [char]::IsWhiteSpace($Text, $valueStart)) {
-        $valueStart++
-    }
-    $valueEnd = Find-JsonValueEndIndex -Text $Text -ValueStartIndex $valueStart
-    $removeLength = $valueEnd - $match.Index
-    $tail = $Text.Substring($valueEnd)
-    if ($tail -match '^\s*,') {
-        $removeLength += ($tail.Length - $tail.TrimStart(',').Length)
-    }
-    return $Text.Remove($match.Index, $removeLength)
 }
 
 function Add-MetadataJsonComma {
@@ -2702,11 +2633,6 @@ function Test-AccountCardMarksCache {
     }
 }
 
-function Invoke-SetAccountTradeMarks {
-    param([Parameter(Mandatory = $true)]$Context)
-    Invoke-SetAccountCardMarks -Context $Context
-}
-
 function Get-AccountCardMarksCachePaths {
     $cacheDir = Join-Path $resolvedRoot "Accounts\Cards\database_cache"
     return [pscustomobject]@{
@@ -2770,32 +2696,6 @@ function Export-AccountCardMarksEntryFromFile {
         }
     }
 
-    return $entry
-}
-
-function Export-AccountCardMarksEntry {
-    param([Parameter(Mandatory = $true)][hashtable]$Doc)
-
-    Merge-AccountCardMarksFromMetadataToRoot -Doc $Doc | Out-Null
-    $entry = @{
-        deviceAccount = [string]$Doc['deviceAccount']
-    }
-    $traded = Get-AccountCardMarksTable -Doc $Doc -PropertyName 'tradedCards'
-    if ($traded -and $traded.Count -gt 0) {
-        $tradedOut = @{}
-        foreach ($markEntry in $traded.GetEnumerator()) {
-            $tradedOut[[string]$markEntry.Key] = ConvertTo-JsonHashtable $markEntry.Value
-        }
-        $entry['tradedCards'] = $tradedOut
-    }
-    $shared = Get-AccountCardMarksTable -Doc $Doc -PropertyName 'sharedCards'
-    if ($shared -and $shared.Count -gt 0) {
-        $sharedOut = @{}
-        foreach ($markEntry in $shared.GetEnumerator()) {
-            $sharedOut[[string]$markEntry.Key] = ConvertTo-JsonHashtable $markEntry.Value
-        }
-        $entry['sharedCards'] = $sharedOut
-    }
     return $entry
 }
 
@@ -3453,25 +3353,6 @@ $script:CardImagePrefetch = [hashtable]::Synchronized(@{
     FinishedAt = $null
     LastError = ""
 })
-
-function Get-SafeIllustrationFileName {
-    param([Parameter(Mandatory = $true)][string]$IllustrationId)
-    $bad = [char[]]@('\', '/', ':', '<', '>', '"', '*', '?', '|')
-    $chars = $IllustrationId.ToCharArray() | ForEach-Object {
-        if ($bad -contains $_) { '_' } else { $_ }
-    }
-    return -join $chars
-}
-
-function Test-ValidCachedCardImage {
-    param([Parameter(Mandatory = $true)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    try {
-        return ([System.IO.FileInfo]$Path).Length -gt 1000
-    } catch {
-        return $false
-    }
-}
 
 function Get-UniqueIllustrationIdsFromCardmap {
     $cardmapPath = Join-Path $resolvedRoot "Helper\cardmap.json"

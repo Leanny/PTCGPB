@@ -1469,22 +1469,6 @@ ImageFrameCache_Op(op, hwnd := 0) {
     return frame
 }
 
-ImageSearchClient_Shift(ByRef outPos, x1, y1) {
-    if (outPos = "")
-        return
-    rebuilt := ""
-    Loop, Parse, outPos, `n, `r
-    {
-        if (!RegExMatch(A_LoopField, "(\d+)\s*,\s*(\d+)", m))
-            continue
-        line := (x1 + m1) . "," . (y1 + m2)
-        if (rebuilt != "")
-            rebuilt .= "`n"
-        rebuilt .= line
-    }
-    outPos := rebuilt
-}
-
 CaptureClientArea(hwnd, x, y, w, h) {
     if (w < 2 || h < 2)
         return 0

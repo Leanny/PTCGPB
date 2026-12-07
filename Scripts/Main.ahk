@@ -623,18 +623,6 @@ ControlClick(X, Y) {
     ControlClick, x%X% y%Y%, % session.get("winTitle")
 }
 
-RandomUsername() {
-    FileRead, content, %A_ScriptDir%\..\usernames.txt
-
-    values := StrSplit(content, "`r`n") ; Use `n if the file uses Unix line endings
-
-    ; Get a random index from the array
-    Random, randomIndex, 1, values.MaxIndex()
-
-    ; Return the random value
-    return values[randomIndex]
-}
-
 Screenshot(fileType := "Valid", subDir := "", ByRef fileName := "") {
     prof := Prof_Scope(A_ThisFunc)
     global session
@@ -1018,34 +1006,6 @@ return
 ~+F9::
     Gosub, TestScript
 return
-
-bboxAndPause(X1, Y1, X2, Y2, doPause := False) {
-    BoxWidth := X2-X1
-    BoxHeight := Y2-Y1
-    ; Create a GUI
-    Gui, BoundingBox:+AlwaysOnTop +ToolWindow -Caption +E0x20
-    Gui, BoundingBox:Color, 123456
-    Gui, BoundingBox:+LastFound  ; Make the GUI window the last found window for use by the line below. (straght from documentation)
-    WinSet, TransColor, 123456 ; Makes that specific color transparent in the gui
-
-    ; Create the borders and show
-    Gui, BoundingBox:Add, Progress, x0 y0 w%BoxWidth% h2 BackgroundRed
-    Gui, BoundingBox:Add, Progress, x0 y0 w2 h%BoxHeight% BackgroundRed
-    Gui, BoundingBox:Add, Progress, x%BoxWidth% y0 w2 h%BoxHeight% BackgroundRed
-    Gui, BoundingBox:Add, Progress, x0 y%BoxHeight% w%BoxWidth% h2 BackgroundRed
-    Gui, BoundingBox:Show, x%X1% y%Y1% NoActivate
-    Sleep, 100
-
-    if (doPause) {
-        Pause
-    }
-
-    if GetKeyState("F4", "P") {
-        Pause
-    }
-
-    Gui, BoundingBox:Destroy
-}
 
 GetNeedle(Path) {
     prof := Prof_Scope(A_ThisFunc)
@@ -2105,31 +2065,6 @@ IsFriendAccountInList(inputFriend, friendList, ByRef matchedFriend) {
         }
     }
     return false
-}
-
-; Checks if an account has already been added to the friend list. If not, it adds the account to the list.
-IsRecentlyCheckedAccount(inputFriend, ByRef friendList) {
-    ; ------------------------------------------------------------------------------
-    ; Parameters:
-    ;   inputFriend (String) - The account to check against the list.
-    ;   friendList (Array)   - The list of friends to check the account against.
-    ;
-    ; Returns:
-    ;   (Bool) - True if the account is already in the list, false otherwise.
-    ; ------------------------------------------------------------------------------
-    if (inputFriend == "") {
-        return false
-    }
-
-    ; Check if the account is already in the list
-    if (IsFriendAccountInList(inputFriend, friendList, matchedFriend)) {
-        return true
-    }
-
-    ; Add the account to the end of the list
-    friendList.Push(inputFriend)
-
-    return false  ; Account was not found and has been added
 }
 
 ; Handles level up notifications during gameplay by clicking through them if detected.

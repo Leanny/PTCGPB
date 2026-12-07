@@ -962,43 +962,6 @@ GetActiveHeartbeatWebhookURL() {
     return botConfig.get("heartBeatWebhookURL")
 }
 
-ValidateDiscordSettingsBeforeStart() {
-    global botConfig
-
-    missing := ""
-
-    if (botConfig.get("groupRerollEnabled")) {
-        if (botConfig.get("groupRerollDiscordWebhookURL") = "")
-            missing .= "- Group Reroll webhook is empty. If your old webhook was used for Group Reroll, copy it into the Group Reroll profile.`n"
-    } else {
-        if (botConfig.get("discordWebhookURL") = "")
-            missing .= "- Solo webhook is empty.`n"
-    }
-
-    if (botConfig.get("s4tEnabled") && !botConfig.get("s4tSilent") && botConfig.get("s4tDiscordWebhookURL") = "")
-        missing .= "- Save for Trade webhook is empty.`n"
-
-    heartbeatNeedsUserWebhook := botConfig.get("heartBeat") && (botConfig.get("groupRerollEnabled") || botConfig.get("heartBeatOwnerWebHookURL") = "")
-    if (heartbeatNeedsUserWebhook && GetActiveHeartbeatWebhookURL() = "") {
-        activeHeartbeatProfile := botConfig.get("groupRerollEnabled") ? "Group Reroll" : "Solo"
-        missing .= "- " . activeHeartbeatProfile . " heartbeat webhook is empty.`n"
-    }
-
-    if (missing = "")
-        return true
-
-    msg := "Some Discord webhook settings are missing:`n`n" . missing
-    msg .= "`nOpen Discord Settings now? Select No to continue without those Discord messages."
-    MsgBox, 52, Missing Discord Webhooks, %msg%
-    IfMsgBox, Yes
-    {
-        ShowDiscordSettingsPopup()
-        return false
-    }
-
-    return true
-}
-
 ; Opens a popup to the right of a main-window control at the same baseline (top-aligned).
 ; If anchorCtl is empty, center horizontally from popupWidth in the active or main window client area.
 PTCGPB_PopupRightOfCtl(anchorCtl, popupWidth, gapPx, ByRef outX, ByRef outY) {

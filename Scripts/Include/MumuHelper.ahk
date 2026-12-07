@@ -133,21 +133,6 @@ MuMuGetInstanceIndex(name) {
     return instanceIndexes.HasKey(name) ? instanceIndexes[name] : ""
 }
 
-MuMuStart(instance) {
-    name := getMuMuInstanceIndex(instance)
-    return MuMuManagerCommand("control launch -v " . MuMuQuoteArg(name))
-}
-
-MuMuShutdownInstance(instance) {
-    name := getMuMuInstanceIndex(instance)
-    return MuMuManagerCommand("control shutdown -v " . MuMuQuoteArg(name))
-}
-
-MuMuRestart(instance) {
-    name := getMuMuInstanceIndex(instance)
-    return MuMuManagerCommand("control restart -v " . MuMuQuoteArg(name))
-}
-
 MuMuSetSetting(instance, key, value) {
     name := getMuMuInstanceIndex(instance)
     return MuMuManagerCommand("setting -v " . MuMuQuoteArg(name) . " -k " . MuMuQuoteArg(key) . " -val " . MuMuQuoteArg(value))

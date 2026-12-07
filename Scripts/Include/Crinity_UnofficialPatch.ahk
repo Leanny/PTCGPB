@@ -126,12 +126,6 @@ IsWelcomeBackMissionsScreen() {
     return FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)
 }
 
-; Welcome Back layout shifts the missions sub-tab strip — use (213,463) instead of normal tab clicks.
-HasWelcomeBackMissionsLayout() {
-    return FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)
-        && (FindOrLoseImage("Mission_WelcomeBackMissions", 0, 0, , true) || FindOrLoseImage("Mission_WelcomebackScreen", 0, 0, , true))
-}
-
 ; List → wait WelcomeBackPreClaim → dismiss (137,389) → claim → confirm → ESC to 2nd pack.
 ; Call from PackOpening "Waiting for Pack".
 TryRecoverWelcomeBackMissionsAfterPack(logContext, recoveryPack := "") {

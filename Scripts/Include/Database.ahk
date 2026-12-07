@@ -189,20 +189,6 @@ EnsureDirExists(dir) {
     return InStr(FileExist(dir), "D")
 }
 
-AppendTextWithRetry(path, text, retries := 50, sleepMs := 10) {
-    prof := Prof_Scope(A_ThisFunc)
-    Loop, %retries% {
-        FileAppend, %text%, %path%, UTF-8
-        if (!ErrorLevel)
-            return true
-
-        Sleep, %sleepMs%
-    }
-
-    MsgBox, 16, Error, Could not write to file after %retries% attempts:`n%path%
-    return false
-}
-
 ;-------------------------------------------------------------------------------
 ; UpdateTradesJSON - Compatibility no-op
 ;-------------------------------------------------------------------------------

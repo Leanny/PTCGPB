@@ -1441,46 +1441,6 @@ AccountMetadata_SaveAccount(instance, fileName, account) {
     return true
 }
 
-AccountMetadata_MoveToInstanceInStore(ByRef store, fileName, newInstance, filePath := "") {
-    foundKey := ""
-    account := ""
-    deviceAccount := AccountMetadata_GetDeviceAccountFromFile(filePath)
-
-    if (deviceAccount != "") {
-        foundKey := AccountMetadata_FindKey(store, "", "", "", deviceAccount)
-        if (store["accounts"].HasKey(foundKey))
-            account := store["accounts"][foundKey]
-    }
-
-    if (!IsObject(account)) {
-        suffix := "/" . fileName
-        for key, candidate in store["accounts"] {
-            if (candidate["fileName"] = fileName || (StrLen(key) >= StrLen(suffix) && SubStr(key, StrLen(key) - StrLen(suffix) + 1) = suffix)) {
-                foundKey := key
-                account := candidate
-                break
-            }
-        }
-    }
-
-    if (foundKey != "")
-        store["accounts"].Delete(foundKey)
-    if (!IsObject(account))
-        account := AccountMetadata_NewAccount(newInstance, fileName)
-
-    if (deviceAccount != "")
-        account["deviceAccount"] := deviceAccount
-    account["instance"] := newInstance
-    account["fileName"] := fileName
-    if (account["packCount"] = "")
-        account["packCount"] := AccountMetadata_ExtractPackCount(fileName)
-    if (account["createdAt"] = "" || account["createdAt"] = "0")
-        account["createdAt"] := AccountMetadata_ExtractCreatedAt(fileName)
-
-    newKey := account["deviceAccount"] != "" ? AccountMetadata_DeviceKey(account["deviceAccount"]) : AccountMetadata_Key(newInstance, fileName)
-    store["accounts"][newKey] := account
-}
-
 AccountMetadata_BulkMoveToInstances(moves) {
     hMutex := AccountMetadata_AcquireLock()
     if (!hMutex)

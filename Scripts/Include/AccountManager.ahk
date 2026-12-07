@@ -869,11 +869,6 @@ AccountEligibility_TFlagBlocks(accountMeta) {
     return !AccountEligibility_FlagIsExpired(accountMeta, "T", 5 * 24)
 }
 
-AccountEligibility_AddTimestamp(ByRef timestamps, timestamp) {
-    if (timestamp != "" && timestamp != "0")
-        timestamps.Push(timestamp)
-}
-
 AccountEligibility_GetShinedustLastUpdatedAt(accountMeta) {
     shinedust := AccountMetadata_NormalizeShinedust(accountMeta["shinedust"])
     return shinedust["lastUpdatedAt"]

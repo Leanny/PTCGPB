@@ -437,41 +437,6 @@ BTT_ClickUntilNeedle(name, tx, ty, timeoutSec) {
     }
 }
 
-; Do an action whose effect is proven by the pointer moving on: cur must be
-; gone AND next must show. cur still (or again) on screen means the action
-; did not land, so it is repeated. Neither on screen means a dialog sits in
-; between: advance it with the usual spam tap.
-BTT_ActUntilNext(cur, next, action, timeoutSec := 45, settleMs := 2000) {
-    deadline := A_TickCount + timeoutSec * 1000
-    lastAct := 0, acts := 0, curMisses := 0
-    Loop {
-        curUp := BTT_Match(cur)
-        if (curUp) {
-            curMisses := 0
-            if (A_TickCount - lastAct >= settleMs) {
-                if (acts)
-                    BTT_Log(cur . " still up - repeating the action")
-                action.Call()
-                acts++
-                lastAct := A_TickCount
-            }
-        } else {
-            ; a single absent poll is just animation flicker - only accept
-            ; "cur gone" after two misses in a row, or the next needle can
-            ; fire while the game still waits for this action
-            curMisses++
-            if (curMisses >= 2 && (pos := BTT_Match(next))) {
-                BTT_Log(next . " matched at " . pos[1] . "," . pos[2])
-                return true
-            }
-            BTT_BlindTap(30, 360)
-        }
-        if (A_TickCount > deadline)
-            return BTT_Fail(next . " not found within " . timeoutSec . "s after " . cur)
-        Sleep, 120
-    }
-}
-
 ; Repeat the action while the prompt needle is up. Drag prompts animate the
 ; hand glyph along the drag path, so a next-step needle at the destination
 ; can fire mid-animation - instead this waits for the prompt to be absent
@@ -556,25 +521,6 @@ BTT_WaitNeedle(name, timeoutSec) {
         }
         if (A_TickCount > deadline)
             return BTT_Fail(name . " not found within " . timeoutSec . "s")
-        Sleep, 100
-    }
-}
-
-; tap (tx,ty), then poll the needle every 100ms, re-tapping every reclickMs.
-BTT_TapForNeedle(name, tx, ty, timeoutSec, reclickMs := 2000) {
-    deadline := A_TickCount + timeoutSec * 1000
-    nextClick := 0
-    Loop {
-        if (pos := BTT_Match(name)) {
-            BTT_Log(name . " matched at " . pos[1] . "," . pos[2])
-            return pos
-        }
-        if (A_TickCount > deadline)
-            return BTT_Fail(name . " not found within " . timeoutSec . "s")
-        if (A_TickCount >= nextClick) {
-            BTT_BlindTap(tx, ty)
-            nextClick := A_TickCount + reclickMs
-        }
         Sleep, 100
     }
 }
