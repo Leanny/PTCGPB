@@ -1850,6 +1850,16 @@ GoToMain() {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop, {
+        ; Never run DownloadUpdate over an active Home screen (avoids OCR on
+        ; GoToMain's normal quit-dialog exit), and pass declineResumeBattle=false
+        ; so a quit dialog over Welcome is left to GoToMain's own handler below.
+        if (!FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true)
+            && DownloadUpdate(true, 3, false)) {
+            session.set("failSafe", A_TickCount)
+            failSafeTime := 0
+            continue
+        }
+
         ; 1.7.0: tutorials during GoToMain always force an app restart onto Welcome.
         ; ESC on Welcome opens quit confirmation — Cancel (if needed) + Tap to Start.
         if (FindOrLoseImage("Create_WelcomePopup", 0, 0, , true)
@@ -1857,7 +1867,7 @@ GoToMain() {
             || FindOrLoseImage("Boot_Welcome2", 0, 0, , true)) {
             if (FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true)) {
                 adbClick_wbb(75, 365) ; Cancel quit dialog
-                Delay(1)
+                Sleep, 1200
             }
             adbClick_wbb(140, 450) ; Tap to Start
             Delay(2)
@@ -1871,7 +1881,7 @@ GoToMain() {
         if (FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true)
             && !FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true)) {
             adbClick_wbb(75, 365) ; Cancel
-            Delay(1)
+            Sleep, 1200
             adbClick_wbb(140, 450) ; Tap to Start
             Delay(2)
             session.set("failSafe", A_TickCount)
