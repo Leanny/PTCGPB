@@ -378,8 +378,10 @@ AddFriends(renew := false, getFC := false) {
                 }
                 break
             }
-            else
-                adbInputEvent("59 122 67")
+            else {
+                adbInputEvent("123") ; KEYCODE_MOVE_END
+                adbInputEvent("59 122 67") ; Shift + Home + Backspace
+            }
 
             if (!IsFriendSearchInputReady() && !IsFriendSearchDialogOpen())
                 RecoverWrongScreenBeforeFriendIDInput("processing index=" . friendIDIdx)
@@ -785,7 +787,7 @@ interceptErrorCheck(actionType){
 
     matchedError := ""
     imagePath := A_ScriptDir . "\Needles\"
-    yBias := (A_ScriptName = "Main.ahk") ? -5 + MuMuBias() : MuMuBias()
+    yBias := MuMuBias()
     For index, needleName in errorImageList {
         needleObj := needlesDict.Get(needleName)
         if (!IsObject(needleObj))
@@ -1009,7 +1011,8 @@ SubmitFriendIDSearch(value, num := 0, total := 0) {
             CreateStatusMessage("Entering friend ID " . num . "/" . total . " (" . A_Index . "/3)",,,, false)
 
         FindFriendIDInputAndClick(1000, "submit index=" . num)
-        adbInputEvent("59 122 67")
+        adbInputEvent("123") ; KEYCODE_MOVE_END
+        adbInputEvent("59 122 67") ; Shift + Home + Backspace
         Delay(0.25)
         adbInput(value)
         Delay(1)
@@ -1071,7 +1074,8 @@ EraseInput(num := 0, total := 0) {
             LogToFile("EraseInput clearing cannot-friend-request result | index=" . num)
             adbClick_wbb(138, 265)
             Delay(0.25)
-            adbInputEvent("59 122 67")
+            adbInputEvent("123") ; KEYCODE_MOVE_END
+            adbInputEvent("59 122 67") ; Shift + Home + Backspace
             if(FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime, , true))
                 return true
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
@@ -1092,6 +1096,7 @@ EraseInput(num := 0, total := 0) {
         }
 
         FindFriendIDInputAndClick("", "erase index=" . num)
+        adbInputEvent("123") ; KEYCODE_MOVE_END
         adbInputEvent("59 122 67") ; Press Shift + Home + Backspace
         if(FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime))
             break
@@ -1178,21 +1183,6 @@ IsSocialTabActiveOnHub(failSafeTime := 0) {
 IsMyCardTabActiveOnHub(failSafeTime := 0) {
     return FindOrLoseImage("Common_ActivatedMyCardsInMainMenu", 0, failSafeTime)
         && IsMyCardsReady()
-}
-
-ReturnToSocialHubIfNeeded() {
-    if (IsSocialHubReadyForFriends())
-        return
-
-    adbClick_wbb(143, 518)
-    waitStart := A_TickCount
-    Loop {
-        if (IsSocialHubReadyForFriends())
-            return
-        if ((A_TickCount - waitStart) // 1000 >= 10)
-            return
-        Delay(0.5)
-    }
 }
 
 GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {

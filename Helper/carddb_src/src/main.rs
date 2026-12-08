@@ -1712,30 +1712,6 @@ fn load_account_file(path: &Path, fallback_key: &str) -> Result<(String, Value)>
     Ok((key, metadata))
 }
 
-fn load_account_files_store(root: &Path) -> Result<Value> {
-    let dir = account_files_dir(root);
-    let mut store = json!({ "accounts": {} });
-    if !dir.exists() {
-        return Ok(store);
-    }
-
-    let accounts = store["accounts"].as_object_mut().expect("accounts object");
-    for entry in fs::read_dir(&dir).with_context(|| format!("Could not read {:?}", dir))? {
-        let path = entry?.path();
-        if !path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("json"))
-        {
-            continue;
-        }
-        let fallback = account_key_from_file(&path).unwrap_or_default();
-        let (key, metadata) = load_account_file(&path, &fallback)?;
-        accounts.insert(key, metadata);
-    }
-    Ok(ensure_store(store))
-}
-
 fn account_files_exist(root: &Path) -> bool {
     let dir = account_files_dir(root);
     if !dir.exists() {
@@ -2293,21 +2269,6 @@ fn ensure_metadata(root: &Path) -> Result<Value> {
         write_migration_progress(root, 100, "Account data migration complete")?;
     }
     Ok(store)
-}
-
-fn merge_store(store: &mut Value, patch: &Value) {
-    let Some(base_accounts) = store.get_mut("accounts").and_then(Value::as_object_mut) else {
-        return;
-    };
-    let Some(patch_accounts) = patch.get("accounts").and_then(Value::as_object) else {
-        return;
-    };
-
-    for (key, patch_account) in patch_accounts {
-        let target_key = account_key(key, patch_account);
-        let base_account = base_accounts.entry(target_key).or_insert_with(|| json!({}));
-        merge_account(base_account, patch_account);
-    }
 }
 
 fn account_key(input_key: &str, account: &Value) -> String {

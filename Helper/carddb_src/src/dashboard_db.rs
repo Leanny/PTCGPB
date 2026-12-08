@@ -1549,12 +1549,6 @@ fn database_bytes(root: &Path) -> u64 {
         .sum()
 }
 
-fn account_key_from_source(source_key: &str, path: &Path) -> String {
-    path.file_stem()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_else(|| source_key.replace('/', "_"))
-}
-
 fn parse_timestamp_ms(text: &str) -> Option<i64> {
     let trimmed = text.trim();
     if trimmed.is_empty() {

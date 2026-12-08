@@ -481,17 +481,6 @@ Cockpit_ForceNoHScroll(hLv) {
     DllCall("SetWindowLong", "Ptr", hLv, "Int", GWL_STYLE, "UInt", style & ~WS_HSCROLL)
 }
 
-Cockpit_SetRedraw(hwnd, enabled) {
-    if (!hwnd)
-        return
-    ; WM_SETREDRAW (0x000B)
-    SendMessage, 0x000B, % enabled ? 1 : 0, 0, , ahk_id %hwnd%
-    if (enabled) {
-        ; RedrawWindow: RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN
-        DllCall("RedrawWindow", "Ptr", hwnd, "Ptr", 0, "Ptr", 0, "UInt", 0x0001 | 0x0100 | 0x0080)
-    }
-}
-
 ;===============================================================================
 ; Periodic UI refresh (~1 Hz): see Cockpit_RefreshTicker
 ; Manual F5 calls Cockpit_RefreshBody directly.
@@ -1775,11 +1764,6 @@ Cockpit_ColsLvRowChecked(row) {
     return (chk = row)
 }
 
-Cockpit_ColsClearSelection() {
-    Gui, CockpitCols:Default
-    LV_Modify(0, "-Select -Focus")
-}
-
 Cockpit_UIIniPath() {
     return getScriptBaseFolder() . "\Scripts\Include\Cockpit\CockpitUI.ini"
 }
@@ -2899,16 +2883,6 @@ Cockpit_AgeDriverTimeForMethod(method, jsonText, lastLoggedIn, hasLogin, rewards
     if (!hasLogin)
         return "--"
     return Cockpit_AgeRemainingToDailyReset(lastLoggedIn)
-}
-
-Cockpit_AgeDurationFromTimestamp(timestamp) {
-    if (timestamp = "" || timestamp = "0")
-        return "--"
-    sec := A_Now
-    EnvSub, sec, %timestamp%, Seconds
-    if (sec < 0)
-        sec := 0
-    return Metrics_FormatDurationHMSecs(sec)
 }
 
 Cockpit_AgeRemainingSecondsFromTimestamp(timestamp, requiredHours) {

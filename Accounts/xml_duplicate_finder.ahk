@@ -259,10 +259,3 @@ ExecuteDeletions(FilesToDelete) {
 
     return DeletedCount
 }
-
-; Emergency cleanup for script interruption
-CleanupTempData() {
-    ; Clear large objects from memory
-    ContentGroups := ""
-    FilesToDelete := ""
-}

@@ -14,7 +14,8 @@ global botConfig := new BotConfig()
 botConfig.loadSettingsToConfig("ALL")
 
 lastReduceMemory := 0
-lastBackup := 0
+lastGitBackup := 0
+lastDiskBackup := 0
 
 waitAfterBulkLaunch := botConfig.get("waitAfterBulkLaunch")
 instanceLaunchDelay := botConfig.get("instanceLaunchDelay")
@@ -121,26 +122,28 @@ Loop {
     }
 
     intervalMs := backupIntervalMinutes * 60000
-    if ((saveToGit || saveToDisk) && A_TickCount - lastBackup > intervalMs) {
+    gitDue := saveToGit && (!lastGitBackup || (A_TickCount - lastGitBackup) > intervalMs)
+    diskDue := saveToDisk && (!lastDiskBackup || (A_TickCount - lastDiskBackup) > intervalMs)
+    if (gitDue || diskDue) {
         gitRoot := A_ScriptDir . "\..\.."
         paths := BuildBackupPaths(botConfig)
         if (!paths.MaxIndex()) {
             LogInfo("Backup skipped: no categories selected.", "Monitor.txt")
-            lastBackup := A_TickCount
+            if (gitDue)
+                lastGitBackup := A_TickCount
+            if (diskDue)
+                lastDiskBackup := A_TickCount
         } else {
-            ok := true
-            if (saveToGit) {
+            if (gitDue) {
                 LogInfo("Git auto-commit start.", "Monitor.txt")
-                if (!CommitAndPushGit(gitRoot, "Monitor.txt", paths))
-                    ok := false
+                CommitAndPushGit(gitRoot, "Monitor.txt", paths)
+                lastGitBackup := A_TickCount
             }
-            if (saveToDisk) {
+            if (diskDue) {
                 LogInfo("Disk auto-backup start.", "Monitor.txt")
-                if (!BackupToDisk(gitRoot, diskBackupFolder, paths, "Monitor.txt"))
-                    ok := false
+                BackupToDisk(gitRoot, diskBackupFolder, paths, "Monitor.txt")
+                lastDiskBackup := A_TickCount
             }
-            if (ok)
-                lastBackup := A_TickCount
         }
     }
 

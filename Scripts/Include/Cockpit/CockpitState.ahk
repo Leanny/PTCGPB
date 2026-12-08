@@ -177,11 +177,6 @@ CockpitState_AddKey(builder, key, value) {
     builder["buf"] .= key . "=" . value . "`r`n"
 }
 
-CockpitState_AddKeyValues(builder, kvObj) {
-    for k, v in kvObj
-        CockpitState_AddKey(builder, k, v)
-}
-
 CockpitState_Commit(builder) {
     return CockpitState_CommitTo(builder, CockpitState_Path())
 }
@@ -221,27 +216,4 @@ CockpitState_CommitTo(builder, path) {
     }
     lastBufByPath[path] := builder["buf"]
     return 1
-}
-
-;-------------------------------------------------------------------------------
-; Lock (optional - used only if the writer ever becomes multi-process)
-;-------------------------------------------------------------------------------
-CockpitState_AcquireLock(timeoutMs := 5000) {
-    lockName := "Global\PTCGPB_CockpitState"
-    hMutex := DllCall("CreateMutex", "Ptr", 0, "Int", false, "Str", lockName, "Ptr")
-    if (!hMutex)
-        return 0
-    waitResult := DllCall("WaitForSingleObject", "Ptr", hMutex, "UInt", timeoutMs, "UInt")
-    if (waitResult != 0 && waitResult != 0x80) {
-        DllCall("CloseHandle", "Ptr", hMutex)
-        return 0
-    }
-    return hMutex
-}
-
-CockpitState_ReleaseLock(hMutex) {
-    if (!hMutex)
-        return
-    DllCall("ReleaseMutex", "Ptr", hMutex)
-    DllCall("CloseHandle", "Ptr", hMutex)
 }

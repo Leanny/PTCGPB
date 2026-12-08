@@ -153,9 +153,13 @@ DoWonderPick() {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop {
-        ; todo: x check
-        adbClick(261, 478)
-        Sleep, 1000
+        if (FindOrLoseImage("Common_PopupXButtonInMain", 0, , , true)) {
+            adbClick_wbb(137, 480)
+            Delay(1)
+        } else {
+            adbClick(261, 478)
+            Sleep, 1000
+        }
         if FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, failSafeTime)
             break
         else if FindOrLoseImage("Mission_GoToDexButtonIcon", 0, failSafeTime)

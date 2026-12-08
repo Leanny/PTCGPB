@@ -869,32 +869,6 @@ AccountEligibility_TFlagBlocks(accountMeta) {
     return !AccountEligibility_FlagIsExpired(accountMeta, "T", 5 * 24)
 }
 
-AccountEligibility_AddTimestamp(ByRef timestamps, timestamp) {
-    if (timestamp != "" && timestamp != "0")
-        timestamps.Push(timestamp)
-}
-
-AccountEligibility_AddFlagTimestamp(ByRef timestamps, accountMeta, flag) {
-    flagObj := AccountEligibility_GetFlag(accountMeta, flag)
-    if (flagObj["value"])
-        AccountEligibility_AddTimestamp(timestamps, flagObj["setAt"])
-}
-
-AccountEligibility_GetEarliestTimestamp(timestamps) {
-    earliest := ""
-    maxIndex := timestamps.MaxIndex()
-    if (!maxIndex)
-        return ""
-    Loop, % maxIndex {
-        timestamp := timestamps[A_Index]
-        if (timestamp = "" || timestamp = "0")
-            continue
-        if (earliest = "" || timestamp < earliest)
-            earliest := timestamp
-    }
-    return earliest
-}
-
 AccountEligibility_GetShinedustLastUpdatedAt(accountMeta) {
     shinedust := AccountMetadata_NormalizeShinedust(accountMeta["shinedust"])
     return shinedust["lastUpdatedAt"]
@@ -980,17 +954,6 @@ AccountEligibility_IsEligible(instance, fileName, filePath, accountMeta := "") {
         return AccountEligibility_InjectPackEligible(accountMeta, method)
 
     return true
-}
-
-AccountEligibility_GetSortTimestamp(instance, fileName, filePath, accountMeta) {
-    sortTime := ""
-    if (IsObject(accountMeta))
-        sortTime := accountMeta["lastPackPulled"]
-    if (sortTime != "")
-        return sortTime
-
-    FileGetTime, sortTime, %filePath%, M
-    return sortTime
 }
 
 ;-------------------------------------------------------------------------------

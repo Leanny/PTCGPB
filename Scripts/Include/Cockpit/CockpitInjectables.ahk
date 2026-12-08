@@ -152,28 +152,3 @@ Injectables_MinPacksForMode(mode) {
     return 0
 }
 
-;-------------------------------------------------------------------------------
-; Optional: per-mode breakdown (used by Cockpit standalone preview)
-;   Returns { "Inject Wonderpick 96P+": {total, perInstance{}}, ... }
-;-------------------------------------------------------------------------------
-Injectables_AllByMode(instances) {
-    modes := ["Inject Wonderpick 96P+", "Inject 13P+", "Inject Rewards", "Create Bots (13P)"]
-    out := {}
-    for _, m in modes {
-        out[m] := Injectables_GetAllUncached(instances, m)
-    }
-    return out
-}
-
-; Uncached variant used by AllByMode (we don't want to thrash the single-mode cache)
-Injectables_GetAllUncached(instances, mode) {
-    result := { "total": 0, "perInstance": {}, "perInstanceSource": {}, "source": "raw" }
-    Loop, % instances {
-        instanceNum := A_Index
-        info := Injectables_ForInstance(instanceNum, mode)
-        result.perInstance[instanceNum] := info["count"]
-        result.perInstanceSource[instanceNum] := info["source"]
-        result.total += info["count"]
-    }
-    return result
-}

@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+#[allow(dead_code)]
 pub struct DashboardIndexStats {
     pub account_count: usize,
     pub trade_account_count: usize,
@@ -244,7 +245,7 @@ pub(crate) fn build_account_summary(doc: &Value) -> Option<AccountSummaryRecord>
     let is_collection =
         source_type.eq_ignore_ascii_case("collection") || source_file_name.starts_with("collections/");
 
-    let mut account = if is_collection {
+    let account = if is_collection {
         let mut collection_account =
             json_str_value(doc, &["collectionId", "CollectionId"]);
         if collection_account.is_empty() {

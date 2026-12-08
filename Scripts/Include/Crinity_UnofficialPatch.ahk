@@ -126,21 +126,6 @@ IsWelcomeBackMissionsScreen() {
     return FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)
 }
 
-; Welcome Back layout shifts the missions sub-tab strip — use (213,463) instead of normal tab clicks.
-HasWelcomeBackMissionsLayout() {
-    return FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)
-        && (FindOrLoseImage("Mission_WelcomeBackMissions", 0, 0, , true) || FindOrLoseImage("Mission_WelcomebackScreen", 0, 0, , true))
-}
-
-ClickMissionSubTab(defaultX := 42, defaultY := 465) {
-    if (HasWelcomeBackMissionsLayout()) {
-        adbClick(213, 463)
-        return true
-    }
-    adbClick(defaultX, defaultY)
-    return false
-}
-
 ; List → wait WelcomeBackPreClaim → dismiss (137,389) → claim → confirm → ESC to 2nd pack.
 ; Call from PackOpening "Waiting for Pack".
 TryRecoverWelcomeBackMissionsAfterPack(logContext, recoveryPack := "") {
@@ -555,55 +540,4 @@ startPreProcess(methodType){
             restartGameInstance("Stuck at Finding " . findImageName . "...")
         }
     }
-}
-
-ReceiveGift(){
-    global session, receivedGiftOnly
-
-    if (HasFlagInMetadata(session.get("accountFileName"), "R"))
-        return false  ; Not a R flag account
-
-    Loop, {
-        if(FindOrLoseImage("Common_ShopButtonInMain", 0)) {
-            adbClick_wbb(247, 93)
-            Delay(4)
-        }
-
-        if(FindOrLoseImage("Gift_ClaimAllButton", 0)) {
-            break
-        }
-    }
-
-    ; Try 5 times
-    Loop, 5 {
-        adbClick(212, 427)
-        Delay(2)
-        if (FindOrLoseImage("Gift_ReceivedWindowRightBorder", 0)) {
-            adbInputEvent("111") ;send ESC
-            Delay(2)
-            break
-        }
-    }
-    Delay(1)
-    FindImageAndClick("Common_ShopButtonInMain", 138, 505, , 1000)
-
-    receivedGiftOnly := true
-}
-
-getDevelopmentScreenShot(packCardType, pBitmap := 0){
-    global session
-
-    fileDir := A_ScriptDir "\..\Screenshots\Development"
-
-    if !FileExist(fileDir)
-        FileCreateDir, %fileDir%
-
-    ; File path for saving the screenshot locally
-    fileName := A_Now . "_" . session.get("scriptName") . "_" . packCardType . ".png"
-    filePath := fileDir . "\" . fileName
-
-    if(pBitmap = 0)
-        pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
-
-    Gdip_SaveBitmapToFile(pBitmap, filePath)
 }

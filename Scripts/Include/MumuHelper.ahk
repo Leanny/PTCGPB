@@ -133,29 +133,9 @@ MuMuGetInstanceIndex(name) {
     return instanceIndexes.HasKey(name) ? instanceIndexes[name] : ""
 }
 
-MuMuStart(instance) {
-    name := getMuMuInstanceIndex(instance)
-    return MuMuManagerCommand("control launch -v " . MuMuQuoteArg(name))
-}
-
-MuMuShutdownInstance(instance) {
-    name := getMuMuInstanceIndex(instance)
-    return MuMuManagerCommand("control shutdown -v " . MuMuQuoteArg(name))
-}
-
-MuMuRestart(instance) {
-    name := getMuMuInstanceIndex(instance)
-    return MuMuManagerCommand("control restart -v " . MuMuQuoteArg(name))
-}
-
 MuMuSetSetting(instance, key, value) {
     name := getMuMuInstanceIndex(instance)
     return MuMuManagerCommand("setting -v " . MuMuQuoteArg(name) . " -k " . MuMuQuoteArg(key) . " -val " . MuMuQuoteArg(value))
-}
-
-MuMuEnableRoot(instance) {
-    MuMuSetSetting(instance, "root_permission", "true")
-    Sleep, 100
 }
 
 MuMuFixRenderStrategy(instance) {
@@ -189,28 +169,8 @@ isAutoRender(instance) {
     return true
 }
 
-isMuMuV5() {
-    return MuMuIsV5()
-}
-
 getMuMuInstanceIndex(name) {
     return MuMuGetInstanceIndex(name)
-}
-
-startMuMu(instance) {
-    return MuMuStart(instance)
-}
-
-shutdownMuMuInstance(instance) {
-    return MuMuShutdownInstance(instance)
-}
-
-restartMuMu(instance) {
-    return MuMuRestart(instance)
-}
-
-setMuMuSetting(instance, key, value) {
-    return MuMuSetSetting(instance, key, value)
 }
 
 MuMuManagerCommand(args, captureOutput := false) {
