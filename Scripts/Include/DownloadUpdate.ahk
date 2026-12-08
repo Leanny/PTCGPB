@@ -3,13 +3,16 @@
 ; Folder the game downloads its update data into (on the emulator).
 global DOWNLOAD_DATA_FOLDER := "/data/media/0/Android/data/jp.pokemon.pokemontcgp/"
 
-DownloadUpdate(notShowFinding := false, stallTimeoutSeconds := 3) {
+DownloadUpdate(notShowFinding := false, stallTimeoutSeconds := 3, declineResumeBattle := true) {
     progressSeen := false
     if (FindOrLoseImage("Create_DownloadAlertWindow", 0, 0, 20, notShowFinding)) {
-        ; The interrupted-battle prompt shares this pale needle. Its buttons
-        ; are a light No on the left and a cyan Yes on the right, and the
-        ; download tap (203,364) lands on Yes. Decline it instead.
+        ; The interrupted-battle prompt (and the quit-app prompt) share this
+        ; pale needle and light/cyan two-button layout, where (203,364) lands
+        ; on Yes/End. Decline it unless the caller handles non-download modals
+        ; itself (e.g. GoToMain / Welcome quit dialog).
         if (DownloadUpdate_IsResumeBattle()) {
+            if (!declineResumeBattle)
+                return false
             LogInfo("DownloadUpdate: interrupted battle prompt, declining")
             adbClick_wbb(80, 364) ; No
             Sleep, 800
@@ -95,10 +98,12 @@ DownloadUpdate_IsResumeBattle() {
     pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
     if (!pBitmap)
         return false
-    buttonsMatch := DownloadUpdate_IsLight(pBitmap, 50, 365)
-        && DownloadUpdate_IsLight(pBitmap, 105, 365)
-        && DownloadUpdate_IsCyan(pBitmap, 165, 365)
-        && DownloadUpdate_IsCyan(pBitmap, 230, 365)
+    yBias := MuMuBias()
+    btnY := 365 + yBias
+    buttonsMatch := DownloadUpdate_IsLight(pBitmap, 50, btnY)
+        && DownloadUpdate_IsLight(pBitmap, 105, btnY)
+        && DownloadUpdate_IsCyan(pBitmap, 165, btnY)
+        && DownloadUpdate_IsCyan(pBitmap, 230, btnY)
     if (!buttonsMatch) {
         Gdip_DisposeImage(pBitmap)
         return false
@@ -109,7 +114,6 @@ DownloadUpdate_IsResumeBattle() {
     Gdip_SaveBitmapToFile(pBitmap, tmpPng)
     Gdip_DisposeImage(pBitmap)
 
-    yBias := MuMuBias()
     ocrTag := IsObject(botConfig) ? RapidOcr_TagFromClientLang(botConfig.get("language")) : ""
     words := RapidOcr_Run(tmpPng, ocrTag, 15, 200 + yBias, 253, 140)
     FileDelete, %tmpPng%

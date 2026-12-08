@@ -398,7 +398,8 @@ startPreProcess(methodType){
             continue
 
         ; Update data download: wait for it to finish, then restart the failsafe timer.
-        if (DownloadUpdate(true)) {
+        ; Pass declineResumeBattle=false so a quit dialog over Welcome is left to the handler below.
+        if (DownloadUpdate(true, 3, false)) {
             session.set("failSafe", A_TickCount)
             failSafeTime := 0
             continue
@@ -414,7 +415,7 @@ startPreProcess(methodType){
         ; Quit dialog covering Welcome. ESC on that screen opens it; Cancel, then Tap to Start.
         if (FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true) && !IsMainNavConfirmed()) {
             adbClick_wbb(75, 365)
-            Delay(1)
+            Sleep, 1200
             TapToStartFromWelcome()
             Delay(2)
             continue

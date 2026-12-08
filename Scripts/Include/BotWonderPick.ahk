@@ -15,6 +15,41 @@ TryWonderPickDexSwipeRegister() {
     return true
 }
 
+; Inspect the upper interior band (above button text in all languages) of the
+; right confirm button on the Wonder Pick modal.
+;   - Cyan fill (pulses between B-R 106..187): "ok" (enough stamina)
+;   - White fill (B-R 13..15): "recover" (no stamina left)
+; Returns "" if the screen is mid-transition or unrecognizable.
+WonderPick_ConfirmButtonState() {
+    global session
+
+    hwnd := getMuMuHwnd(session.get("winTitle"))
+    if (!hwnd)
+        return ""
+    pBitmap := ImageFrameCache_Get(hwnd)
+    if (!pBitmap)
+        return ""
+
+    y := 452 + MuMuBias()
+    cyanCount := 0
+    whiteCount := 0
+    for _, x in [159, 203, 246] {
+        argb := Gdip_GetPixel(pBitmap, x, y)
+        r := (argb >> 16) & 0xFF
+        g := (argb >> 8) & 0xFF
+        b := argb & 0xFF
+        if (b >= 200 && g >= 170 && (b - r) >= 60)
+            cyanCount++
+        else if (r >= 205 && g >= 215 && b >= 220 && (b - r) <= 40)
+            whiteCount++
+    }
+    if (cyanCount >= 2)
+        return "ok"
+    if (whiteCount >= 2)
+        return "recover"
+    return ""
+}
+
 DoWonderPickOnly() {
     global session
 
@@ -35,23 +70,25 @@ DoWonderPickOnly() {
         }
         adbClick_wbb(30, 390) ; first wonderpick slot
         adbClick_wbb(250, 460) ; backup, second wonderpick slot
-        if(FindOrLoseImage("WonderPick_NoEnergy", 0, failSafeTime)) {
-            ; todo: this needs to be fixed for other languages
-            Sleep, 2000
-            CreateStatusMessage("No WonderPick Energy left!",,,, false)
-            Sleep, 2000
-            adbClick_wbb(137, 505)
-            Sleep, 2000
-            adbClick_wbb(35, 515)
-            Sleep, 4000
-            SetWonderPickMetadataFlag()
-            return
-        }
         if(FindOrLoseImage("WonderPick_WonderPickButtonInHome", 1, failSafeTime)) {
-            if(FindOrLoseImage("WonderPick_EnergyStatusAfterSelect", 0, failSafeTime)){
-                adbClick_wbb(198, 456)
-                Delay(3)
-                SetGameSpeed(3)
+            if(FindOrLoseImage("WonderPick_EnergyStatusAfterSelect", 0, failSafeTime)) {
+                btnState := WonderPick_ConfirmButtonState()
+                if (btnState = "recover") {
+                    Sleep, 2000
+                    CreateStatusMessage("No WonderPick Energy left!",,,, false)
+                    Sleep, 2000
+                    adbClick_wbb(137, 505)
+                    Sleep, 2000
+                    adbClick_wbb(35, 515)
+                    Sleep, 4000
+                    SetWonderPickMetadataFlag()
+                    return
+                }
+                if (btnState = "ok") {
+                    adbClick_wbb(198, 456)
+                    Delay(3)
+                    SetGameSpeed(3)
+                }
             }
             if(FindOrLoseImage("WonderPick_SelectCards", 0, failSafeTime))
                 break
