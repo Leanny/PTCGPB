@@ -1,4 +1,4 @@
-﻿; Includes shared by the bot scripts (1.ahk, Main.ahk). Order matters for files that run code at load time.
+﻿; Includes shared by the bot scripts (BotBase.ahk, BotMainBase.ahk). Order matters for files that run code at load time.
 #Include %A_LineFile%\..\Config.ahk
 #Include %A_LineFile%\..\Session.ahk
 #Include %A_LineFile%\..\Data.ahk

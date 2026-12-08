@@ -45,7 +45,7 @@
 
 .EXAMPLE
     .\Helper\Format-Ahk.ps1                  # format all tracked .ahk files
-    .\Helper\Format-Ahk.ps1 Scripts\1.ahk    # format one file
+    .\Helper\Format-Ahk.ps1 Scripts\Include\BotBase.ahk    # format one file
     .\Helper\Format-Ahk.ps1 -Check           # report files that need formatting
     .\Helper\Format-Ahk.ps1 -Staged          # format the files staged for commit
     .\Helper\Format-Ahk.ps1 -Check -Base origin/main   # check the files this branch changed

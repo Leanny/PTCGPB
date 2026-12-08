@@ -3270,6 +3270,7 @@ StartBot() {
         Loop, % botConfig.get("Mains")
         {
             if (A_Index != 1) {
+                ; Main.ahk is a stub that includes Include\BotMainBase.ahk, so copies never go stale.
                 SourceFile := "Scripts\Main.ahk"
                 TargetFolder := "Scripts\"
                 TargetFile := TargetFolder . "Main" . A_Index . ".ahk"
@@ -3311,6 +3312,7 @@ StartBot() {
     Loop, % botConfig.get("Instances")
     {
         if (A_Index != 1) {
+            ; 1.ahk is a stub that includes Include\BotBase.ahk, so copies never go stale.
             SourceFile := "Scripts\1.ahk"
             TargetFolder := "Scripts\"
             TargetFile := TargetFolder . A_Index . ".ahk"

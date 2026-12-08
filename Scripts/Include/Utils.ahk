@@ -13,7 +13,7 @@
 ;
 ; Dependencies: MumuHelper.ahk (getMuMuFolder); do not call LogToFile here - use AppendGPlog for GPlog.txt
 ;   (Utils is #included by LaunchAllMumu.ahk without Logging.ahk).
-; Used by: Multiple modules throughout 1.ahk
+; Used by: Multiple modules throughout BotBase.ahk
 ;===============================================================================
 
 #Include *i MumuHelper.ahk
@@ -1140,7 +1140,7 @@ HasVal(haystack, needle) {
 }
 
 ; Fast screen capture (RegionCap.dll) is off until RegionCap_SelfTest() has found a capture method that
-; returns real pixels on this machine. 1.ahk runs the test only when the Tools & System setting
+; returns real pixels on this machine. BotBase.ahk runs the test only when the Tools & System setting
 ; useFastScreenCapture is on (default off); scripts that never run it always use the full-window capture.
 ; g_regionCapMode: 0 = off, 1 = WGC, 2 = DwmGetDxSharedSurface, 3 = DLL default order (DLL without HC_SetMode).
 FastScreenCaptureEnabled() {
