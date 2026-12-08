@@ -991,6 +991,12 @@ GetGPUProcessMemory(pid) {
         return {"Usage":Round(gpuMemValue / 1024 / 1024 / 1024, 2), "Mode":mode}
 }
 
+MoveMuMuWindow(winSpec, x, y, w, h) {
+    WinMove, %winSpec%, , % x - 2, % y - 2, % w + 4, % h + 4
+    Sleep, 100
+    WinMove, %winSpec%, , %x%, %y%, %w%, %h%
+}
+
 FixInstanceScreen(instanceNo){
     instanceTitle := instanceNo . " ahk_class Qt5156QWindowIcon"
     SendMessage, 0x0005, 1, 0,, %instanceTitle%

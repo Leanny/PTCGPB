@@ -2752,7 +2752,7 @@ ArrangeWindows:
                 y := MonitorTop + (currentRow * rowHeight) + (currentRow * botConfig.get("rowGap"))
                 x := MonitorLeft + botConfig.get("StartOffset") + (Mod((instanceIndex - 1), botConfig.get("Columns")) * (scaleParam - borderWidth * 2))
 
-                WinMove, %mainInstanceName%,, %x%, %y%, %scaleParam%, %rowHeight%
+                MoveMuMuWindow(mainInstanceName, x, y, scaleParam, rowHeight)
                 WinSet, Redraw, , %mainInstanceName%
 
                 windowsPositioned++
@@ -2785,7 +2785,7 @@ ArrangeWindows:
                 if(x < 0)
                     x := 0
 
-                WinMove, %windowTitle%,, %x%, %y%, %scaleParam%, %rowHeight%
+                MoveMuMuWindow(windowTitle, x, y, scaleParam, rowHeight)
                 WinSet, Redraw, , %windowTitle%
 
                 windowsPositioned++

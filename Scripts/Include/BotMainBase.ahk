@@ -546,7 +546,7 @@ resetWindows(){
             x := MonitorLeft + botConfig.get("StartOffset") + (Mod((instanceIndex - 1), botConfig.get("Columns")) * (scaleParam - borderWidth * 2))
 
             WinSet, Style, -0xC00000, %Title%
-            WinMove, %Title%, , %x%, %y%, %scaleParam%, %rowHeight%
+            MoveMuMuWindow(Title, x, y, scaleParam, rowHeight)
             WinSet, Style, +0xC00000, %Title%
             WinSet, Redraw, , %Title%
             break
@@ -2146,7 +2146,7 @@ DirectlyPositionWindow() {
     x := MonitorLeft + botConfig.get("StartOffset") + (Mod((instanceIndex - 1), botConfig.get("Columns")) * (scaleParam - borderWidth * 2))
 
     WinSet, Style, -0xC00000, %Title%
-    WinMove, %Title%, , %x%, %y%, %scaleParam%, %rowHeight%
+    MoveMuMuWindow(Title, x, y, scaleParam, rowHeight)
     WinSet, Style, +0xC00000, %Title%
     WinSet, Redraw, , %Title%
 
