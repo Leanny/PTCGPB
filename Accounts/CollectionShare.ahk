@@ -1556,9 +1556,13 @@ CollectionShare_VerifyPreviewCard(cardId) {
     shotFile := A_Temp . "\shareverify_" . session.get("scriptName") . ".png"
     cmd := """" . session.get("adbPath") . """ -s " . AdbAddress() . " exec-out screencap -p > """ . shotFile . """"
     RunWait, %ComSpec% /c "%cmd%", , Hide
-    ; Crop to the card header (x=100..440, y=175..275): ~2.6x faster than full-frame
-    ; and keeps clean padding around both Pokemon and Trainer/Supporter/Item names.
-    words := RapidOcr_Run(shotFile, locale.ocr, 100, 175, 340, 100)
+    ; Crop tightly to the card name band based on card type (PK_* vs TR_*):
+    ; excludes the left STAGE/BASIC badge, Evolves-from line, HP, and Trainer
+    ; header so RapidOCR never merges adjacent badges into the card name.
+    if (SubStr(cardId, 1, 3) = "TR_")
+        words := RapidOcr_Run(shotFile, locale.ocr, 122, 218, 278, 30)
+    else
+        words := RapidOcr_Run(shotFile, locale.ocr, 164, 195, 178, 30)
     FileDelete, % shotFile
     if (!IsObject(words)) {
         LogWarn("CollectionShare: OCR unavailable, skipping preview check")
