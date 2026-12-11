@@ -3,7 +3,8 @@
     , "Common_Error_NoResponse"
     , "Common_Error_NoResponseDark"
     , "Common_Error_NoBackground_1Button"
-    , "Common_Error_3ButtonError_Nodata"]
+    , "Common_Error_3ButtonError_Nodata"
+    , "Common_PopupXButtonInMain"] ; keep last: real errors win, the X only gates the News OCR
 global errorFuncList := {}
 global interceptProc := false
 
@@ -13,6 +14,7 @@ errorFuncList["Common_Error_NoResponse"] := Func("procError_NoResponse")
 errorFuncList["Common_Error_NoResponseDark"] := Func("procError_NoResponseDark")
 errorFuncList["Common_Error_NoBackground_1Button"] := Func("procError_Common")
 errorFuncList["Common_Error_3ButtonError_Nodata"] := Func("procError_NoSaveData")
+errorFuncList["Common_PopupXButtonInMain"] := Func("procError_NewsPopup")
 
 ErrorCheckInScreen(pBitmap, searchVariation := 20){
     global needlesDict, errorImageList, errorFuncList, interceptProc
@@ -36,7 +38,8 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
         vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
             , needleObj.coords.endX, needleObj.coords.endY, searchVariation, vPosXY, yBias)
         if (vRet = 1) {
-            LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
+            if (value != "Common_PopupXButtonInMain")
+                LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
             errorFuncList[value].Call()
             break
         }
@@ -67,6 +70,65 @@ procError_Cache(){
 
     Pause, On
     return
+}
+
+; News popup (can appear on top of any screen). The bottom X needle is shared with
+; other popups, so it only gates an OCR of the popup title; the X is tapped only
+; when the title reads News in one of the game languages.
+procError_NewsPopup(){
+    static lastOcrTick := 0
+
+    if (lastOcrTick && (A_TickCount - lastOcrTick) < 3000)
+        return
+    lastOcrTick := A_TickCount
+
+    if (!IsNewsPopupTitle())
+        return
+
+    LogInfo("News popup detected, closing it")
+    Loop, 5 {
+        CreateStatusMessage("News popup detected. Closing it...",,,, false)
+        adbClick_wbb(137, 480)
+        Sleep, 1000
+        if (!IsPopupXButtonVisible() || !IsNewsPopupTitle())
+            break
+    }
+    lastOcrTick := A_TickCount
+}
+
+IsPopupXButtonVisible(){
+    global needlesDict
+    needleObj := needlesDict.Get("Common_PopupXButtonInMain")
+    if (!IsObject(needleObj))
+        return false
+    pNeedle := GetNeedle(A_ScriptDir . "\Needles\" . needleObj.imageName . ".png")
+    return ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
+        , needleObj.coords.endX, needleObj.coords.endY, 20, vPosXY, MuMuBias()) = 1
+}
+
+; OCR the popup title band (device coords 540x960) and match it against the News
+; title in every game language.
+IsNewsPopupTitle(){
+    global session
+    ocrFn := Func("RapidOcr_Run"), tagFn := Func("RapidOcr_TagFromClientLang"), shotFn := Func("adbTakeScreenshot")
+    if (!ocrFn || !tagFn || !shotFn)
+        return false
+
+    shotFile := A_Temp . "\newspopup_" . session.get("scriptName") . ".png"
+    shotFn.Call(shotFile)
+    if (!FileExist(shotFile))
+        return false
+    words := ocrFn.Call(shotFile, tagFn.Call(), 120, 45, 300, 55)
+    FileDelete, %shotFile%
+    if (!IsObject(words))
+        return false
+
+    for _, w in words {
+        txt := RegExReplace(w.text, "[\s\.\-:]", "")
+        if (RegExMatch(txt, "i)^(news|novit[aà]|actualit[eé]s|neuigkeiten|noticias|novidades|お知らせ|알림|通知)$"))
+            return true
+    }
+    return false
 }
 
 procError_NoResponse(){

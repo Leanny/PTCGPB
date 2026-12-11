@@ -789,6 +789,8 @@ interceptErrorCheck(actionType){
     imagePath := A_ScriptDir . "\Needles\"
     yBias := MuMuBias()
     For index, needleName in errorImageList {
+        if (needleName = "Common_PopupXButtonInMain") ; News gate, not an error; friend flows close X popups themselves
+            continue
         needleObj := needlesDict.Get(needleName)
         if (!IsObject(needleObj))
             continue

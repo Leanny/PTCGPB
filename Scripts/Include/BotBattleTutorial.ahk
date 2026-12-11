@@ -146,7 +146,7 @@ BTT_ErrorCheck(pBitmap) {
         return
     imagePath := A_ScriptDir . "\Needles\"
     For key, value in errorImageList {
-        if (value = "Common_Error_NoBackground_1Button")
+        if (value = "Common_Error_NoBackground_1Button" || value = "Common_PopupXButtonInMain")
             continue
         needleObj := needlesDict.Get(value)
         pNeedle := GetNeedle(imagePath . needleObj.imageName . ".png")
