@@ -64,12 +64,40 @@ SignalStopAfterRun() {
     }
 }
 
-CleanupBeforeExit(){
+; Runs on every exit path: explicitly before ExitApp/Reload and again as the OnExit
+; callback. It must never block, because a process stuck in OnExit stays alive in
+; Task Manager after its windows are gone. So it runs only once per process and does
+; not touch the persistent adb shell, whose reads can wait forever and whose
+; reconnect loop never gives up when MuMu or adb is already down.
+CleanupBeforeExit(exitReason := "", exitCode := ""){
     global session
+    static done := false
 
-    TerminateHelper()
+    if (done)
+        return 0
+    done := true
+
+    TerminateHelperOnExit()
     CloseCardDatabase(session.get("deviceAccount"))
     AccountMetadata_CloseTempForInstance(session.get("scriptName"))
     allSpecialEventDispose()
     GetGPUMemoryByPDH(-1, true)
+}
+
+; Kills the on-device ptcgpb helper through a separate one-shot adb process that is
+; given at most 3 seconds, so a dead emulator or adb server cannot hold up exit.
+TerminateHelperOnExit() {
+    global session
+
+    adbPath := session.get("adbPath")
+    if (adbPath = "" || !FileExist(adbPath) || session.get("adbPort") = "")
+        return
+
+    Run, % """" . adbPath . """ -s " . AdbAddress() . " shell ""pkill -f '[p]tcgpb' 2>/dev/null""",, Hide UseErrorLevel, adbPid
+    if (ErrorLevel || !adbPid)
+        return
+
+    Process, WaitClose, %adbPid%, 3
+    if (ErrorLevel)
+        Process, Close, %adbPid%
 }
