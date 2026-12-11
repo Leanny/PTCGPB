@@ -126,8 +126,7 @@ IsNewsPopupTitle(){
     for _, w in words {
         txt := RegExReplace(w.text, "[\s\.\-:]", "")
         ; Titles from Common/Locale/*/UI.json key common_web_view_ttl_txt (APK dump).
-        ; Keep お知らせ as OCR fallback for the canonical hiragana おしらせ.
-        if (RegExMatch(txt, "i)^(news|novit[aà]|actualit[eé]s|neuigkeiten|noticias|novidades|おしらせ|お知らせ|알림|通知)$"))
+        if (RegExMatch(txt, "i)^(news|novit[aà]|actualit[eé]s|neuigkeiten|noticias|novidades|おしらせ|알림|通知)$"))
             return true
     }
     return false
