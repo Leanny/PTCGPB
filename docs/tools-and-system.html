@@ -136,8 +136,8 @@
                                     local history day and card occurrence, so it
                                     also handles older entries that stored
                                     several pack names together. It takes longer
-                                    than the normal import and runs independently
-                                    of the H flag until disabled.
+                                    than the normal import and runs
+                                    independently of the H flag until disabled.
                                 </td>
                             </tr>
                             <tr>
@@ -147,7 +147,8 @@
                                     history removes recorded pulls and resets
                                     the H flag; Only clear history flag keeps
                                     existing pulls and allows another import.
-                                    Traded and shared card records are preserved.
+                                    Traded and shared card records are
+                                    preserved.
                                 </td>
                             </tr>
                             <tr>
@@ -253,6 +254,15 @@
                                 <td><code>105</code></td>
                             </tr>
                             <tr>
+                                <td>Start Offset</td>
+                                <td>
+                                    Horizontal pixel distance between the left
+                                    edge of the monitor and the first arranged
+                                    MuMu window.
+                                </td>
+                                <td><code>5</code></td>
+                            </tr>
+                            <tr>
                                 <td>MuMu Folder Path</td>
                                 <td>
                                     MuMuPlayer installation folder detected from
@@ -280,11 +290,23 @@
                                     continuously while Main runs, so no restart
                                     is needed. If you chose
                                     <strong>Run GP Test then Stop</strong> with
-                                    <strong>Remember my choice</strong> in Main's
-                                    stop dialog, a GP test runs before Main
-                                    stops.
+                                    <strong>Remember my choice</strong> in
+                                    Main's stop dialog, a GP test runs before
+                                    Main stops.
                                 </td>
                                 <td><code>0</code> (disabled)</td>
+                            </tr>
+                            <tr>
+                                <td>Use fast screen capture</td>
+                                <td>
+                                    Image recognition reads only the part of the
+                                    screen it needs instead of the full window,
+                                    which speeds up the bot. When enabled, each
+                                    instance tests the capture method on start.
+                                    Turn it off again if image recognition
+                                    becomes unreliable.
+                                </td>
+                                <td>Off</td>
                             </tr>
                         </tbody>
                     </table>
@@ -292,15 +314,13 @@
 
                 <h2>Language settings</h2>
                 <p>
-                    <strong>OCR</strong> is the language Windows uses to
-                    recognize text from the game. <strong>Client</strong> is the
-                    language selected inside Pokémon TCG Pocket. Select matching
-                    languages whenever possible.
-                </p>
-                <p>
-                    <strong>OCR choices:</strong> en, zh, es, de, fr, ja, ru,
-                    pt, ko, it, tr, pl, nl, sv, ar, uk, id, vi, th, he, cs, no,
-                    da, fi, hu, el, zh-TW.
+                    <strong>Client</strong> is the language selected inside
+                    Pokémon TCG Pocket. Text recognition uses the RapidOCR
+                    engine (downloaded on first start), which does not depend on
+                    Windows language packs. The Client setting also selects the
+                    RapidOCR model used to read Japanese, Korean and Chinese
+                    account and friend names. The separate OCR language setting
+                    has been removed.
                 </p>
                 <p>
                     <strong>Client choices:</strong> en, es, fr, de, it, pt, jp,
@@ -358,8 +378,8 @@
                                 <td>Backup settings...</td>
                                 <td>
                                     Sets the shared interval (minimum five
-                                    minutes), disk destination and included data.
-                                    Backup Now immediately performs a disk
+                                    minutes), disk destination and included
+                                    data. Backup Now immediately performs a disk
                                     backup and also a Git backup when enabled.
                                 </td>
                             </tr>
@@ -376,8 +396,8 @@
                 </div>
                 <div class="callout warning">
                     <strong>Disk backups mirror the selected data.</strong>
-                    Keep separate dated copies if you need to retain files
-                    after they are removed from the bot folder.
+                    Keep separate dated copies if you need to retain files after
+                    they are removed from the bot folder.
                 </div>
                 <p>
                     During recovery, Monitor stops only the affected MuMu VM,
@@ -390,10 +410,9 @@
                 </p>
                 <p>
                     Backup categories include account XML and JSON data,
-                    <code>Settings.ini</code>, showcase and manual VIP IDs,
-                    God Pack test lists, and active or past
-                    <code>.sevt</code> event definitions. At least one category
-                    must remain selected.
+                    <code>Settings.ini</code>, showcase and manual VIP IDs, God
+                    Pack test lists, and active or past <code>.sevt</code> event
+                    definitions. At least one category must remain selected.
                 </p>
                 <p>
                     In Cockpit's <strong>Injection Queue</strong>, the

@@ -87,6 +87,19 @@
                                     Accounts remain available for other modes
                                 </td>
                             </tr>
+                            <tr>
+                                <td>Battle Tutorial</td>
+                                <td>
+                                    Saved accounts without a completed tutorial
+                                </td>
+                                <td>
+                                    Play through the in-game battle tutorial and
+                                    win the first battle
+                                </td>
+                                <td>
+                                    Accounts remain available for other modes
+                                </td>
+                            </tr>
                         </tbody>
                     </table>
                 </div>
@@ -326,6 +339,46 @@
                         Like Rename Account, the mode scans all saved XMLs,
                         including accounts already marked as used. Details of
                         each run are logged to <code>ShopClaim.txt</code>.
+                    </li>
+                </ul>
+
+                <h2>Battle Tutorial</h2>
+                <div class="card accent-green">
+                    <p>
+                        Loads saved accounts, opens the Battle tab and plays
+                        through the in-game battle tutorial: the guided tutorial
+                        missions, the follow-up steps and the first lobby
+                        battle, which is played with auto mode until it is won.
+                        Accounts remain available for pack-opening and reward
+                        modes.
+                    </p>
+                    <p>
+                        <span class="tag">Saved XML accounts</span
+                        ><span class="tag">Needs RapidOCR</span
+                        ><span class="tag">Accounts remain available</span>
+                    </p>
+                </div>
+                <h3>Relevant settings and behavior</h3>
+                <ul>
+                    <li>
+                        <strong>Sort By:</strong> controls the order in which
+                        eligible saved accounts are processed.
+                    </li>
+                    <li>
+                        An account is eligible until the tutorial has been
+                        completed. On success PTCGPB records a
+                        <code>BT</code> metadata flag, so the account is not
+                        queued again by this mode.
+                    </li>
+                    <li>
+                        If a run fails, the account stays in the queue and is
+                        retried on a later pass.
+                    </li>
+                    <li>
+                        Like Rename Account, the mode scans all saved XMLs,
+                        including accounts already marked as used. Details of
+                        each run are logged to
+                        <code>Logs\BattleTutorial.txt</code>.
                     </li>
                 </ul>
 

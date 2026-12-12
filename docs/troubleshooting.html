@@ -136,6 +136,20 @@
                         complete successful run.
                     </div>
                 </details>
+                <details>
+                    <summary>
+                        Start shows "RapidOCR Required" or a bot window says
+                        RapidOCR is not installed
+                    </summary>
+                    <div>
+                        PTCGPB needs the RapidOCR engine in its
+                        <code>rapidocr</code> folder and will not start without
+                        it. Click <strong>Start</strong> again and confirm the
+                        download prompt. If the download keeps failing, check
+                        that your firewall or antivirus allows AutoHotkey to
+                        reach the internet and that the bot folder is writable.
+                    </div>
+                </details>
 
                 <h2>Clicks, swipes and navigation</h2>
                 <details>
@@ -191,10 +205,12 @@
                 <details>
                     <summary>Text or card recognition is unreliable</summary>
                     <div>
-                        Set Client to the language used inside the game. Set OCR
-                        to the corresponding Windows OCR language; using the
-                        same Windows display language gives the best result.
-                        Reduce the run to one instance while testing.
+                        Set Client to the language used inside the game; it also
+                        selects the RapidOCR model for Japanese, Korean and
+                        Chinese names. If you enabled
+                        <strong>Use fast screen capture</strong> under Tools
+                        &amp; System, turn it off and test again. Reduce the run
+                        to one instance while testing.
                     </div>
                 </details>
 
@@ -206,6 +222,9 @@
                         spaces or dashes. Verify the Main MuMu instance is named
                         <code>Main</code>. Increase Wait Time if acceptance
                         cannot complete before numbered instances continue.
+                        PTCGPB sends at most 10 friend requests per minute per
+                        instance to avoid the game's rate limit, so long ID
+                        lists take a little longer to process.
                     </div>
                 </details>
                 <details>
@@ -281,7 +300,8 @@
                         dismiss the pre-claim screen during reward claiming and
                         recognize both supported Welcome title-screen variants.
                         If the flow still stops, save a screenshot and check
-                        that the game, mod/APK and PTCGPB release are compatible.
+                        that the game, mod/APK and PTCGPB release are
+                        compatible.
                     </div>
                 </details>
                 <details>
