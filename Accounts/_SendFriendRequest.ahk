@@ -1,4 +1,5 @@
-﻿; _SendFriendRequest.ahk
+﻿#Requires AutoHotkey v1.1
+; _SendFriendRequest.ahk
 ; Sends friend request(s) after account inject.
 ; Prefers InjectAccount.ini [UserSettings] injectFriendRequestIds= (pre-built list for this run).
 ; Otherwise uses injectSelectedFriendIDs (or legacy injectExtraFriendIDs). At most 10 codes total.
