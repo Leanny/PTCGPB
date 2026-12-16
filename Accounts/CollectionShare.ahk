@@ -109,6 +109,18 @@ ShareAccountOwnsCard(deviceAccount, cardId) {
     return (result != "" && RegExMatch(result, """owned""\s*:\s*true"))
 }
 
+ShareAccountOwnsCardLive(deviceAccount, cardId) {
+    fn := Func("GetPtcgpbCardCount")
+    if (IsObject(fn)) {
+        ram := fn.Call(cardId)
+        if (IsObject(ram) && ram.ok) {
+            LogDebug("CollectionShare: RAM card-count " . cardId . " -> " . ram.count, "ADB.txt")
+            return (ram.count > 0)
+        }
+    }
+    return ShareAccountOwnsCard(deviceAccount, cardId)
+}
+
 ShareMarkCardShared(deviceAccount, cardId) {
     helperPath := AccountMetadata_HelperPath()
     if (!FileExist(helperPath))
@@ -1761,7 +1773,7 @@ CollectionShare_CheckAndRun() {
         task := ShareTaskRead(taskPath)
         if (task.cardId = "" || task.friendCode = "")
             continue
-        if (!ShareAccountOwnsCard(deviceAccount, task.cardId))
+        if (!ShareAccountOwnsCardLive(deviceAccount, task.cardId))
             continue
 
         ; Claim before friending so only one account adds and favourites the Main
