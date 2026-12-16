@@ -92,9 +92,8 @@ needlesDict.Add(new Needle("FriendLimit", "FriendLimit", new Coordinate(221, 267
 ;==============================================================================================================================
 
 ; Wonderpick
-needlesDict.Add(new Needle("WonderPick_NoEnergy", "noWPenergy", new Coordinate(40, 422, 50, 433)))
 needlesDict.Add(new Needle("WonderPick_WonderPickButtonInHome", "WonderPick", new Coordinate(244, 79, 259, 92)))
-needlesDict.Add(new Needle("WonderPick_EnergyStatusAfterSelect", "WonderPickRaminItems", new Coordinate(22, 439, 38, 474)))
+needlesDict.Add(new Needle("WonderPick_EnergyStatusAfterSelect", "WonderPickRemainItems", new Coordinate(22, 439, 38, 474)))
 needlesDict.Add(new Needle("WonderPick_SelectCards", "Card", new Coordinate(166, 331, 194, 359)))
 
 ;==============================================================================================================================
@@ -107,9 +106,10 @@ needlesDict.Add(new Needle("ShinedustFlair", "ShinedustFlair", new Coordinate(14
 
 ; Receive Gift
 needlesDict.Add(new Needle("Gift_ClaimAllButton", "ClaimAll", new Coordinate(170, 434, 216, 447)))
+needlesDict.Add(new Needle("Gift_ClaimTopButton", "ClaimTop", new Coordinate(175, 150, 205, 175)))
 needlesDict.Add(new Needle("Gift_ReceivedWindowRightBorder", "GiftReceiveWindowBorder", new Coordinate(260, 200, 265, 205)))
 needlesDict.Add(new Needle("Gift_ResultAfterOpenPack", "OpeningMultiple", new Coordinate(167, 494, 178, 505)))
-needlesDict.Add(new Needle("Gift_Claimable", "Claimable", new Coordinate(22, 105, 27, 112)))
+needlesDict.Add(new Needle("Gift_Claimable", "ClaimTop", new Coordinate(175, 150, 205, 175)))
 needlesDict.Add(new Needle("Gift_ClaimedAll", "ClaimedAll", new Coordinate(257, 410, 267, 435)))
 
 ;==============================================================================================================================
@@ -182,15 +182,17 @@ needlesDict.Add(new Needle("Pack_OpenButton", "PackOpenButton", new Coordinate(7
 needlesDict.Add(new Needle("Pack_ScrollInSelectExpansion", "SelectExpansion", new Coordinate(119, 138, 157, 146)))
 needlesDict.Add(new Needle("Pack_ASeries", "ExpansionSeries", new Coordinate(248, 447, 264, 467)))
 needlesDict.Add(new Needle("Pack_SkipButtonAfterOpenPack", "Skip", new Coordinate(245, 495, 256, 507)))
-needlesDict.Add(new Needle("Pack_SpecialPackNotification", "Confirm", new Coordinate(118, 360, 135, 397)))
+needlesDict.Add(new Needle("Mission_SkipEventReveal", "SkipEvent", new Coordinate(243, 498, 263, 509)))
+needlesDict.Add(new Needle("Pack_SkipButtonAfterOpenPack2", "SkipClaim", new Coordinate(247, 497, 261, 515)))
 needlesDict.Add(new Needle("Pack_ResultAfterOpenPack", "Opening", new Coordinate(54, 96, 73, 115)))
 needlesDict.Add(new Needle("Pack_ReadyForOpenPack", "Pack", new Coordinate(198, 271, 202, 282)))
+needlesDict.Add(new Needle("Pack_ReadyForOpenPack2", "Trace", new Coordinate(127, 276, 140, 284)))
 needlesDict.Add(new Needle("Pack_NextButtonAfterOpenPack", "Next", new Coordinate(131, 74, 140, 84)))
 needlesDict.Add(new Needle("Next2", "Next2", new Coordinate(131, 74, 140, 84)))  ; ------------------------------ Finding
 needlesDict.Add(new Needle("Pack_BackButtonInSelectPackScreen", "ConfirmPack", new Coordinate(127, 462, 137, 475)))
 needlesDict.Add(new Needle("Pack_AnimationToReadyOpenPack", "Skip2", new Coordinate(235, 492, 250, 510)))
 needlesDict.Add(new Needle("Pack_NotEnoughItemsForOpenPack", "notenoughitems", new Coordinate(92, 294, 115, 312)))
-needlesDict.Add(new Needle("Pack_PokeGoldImageAfterOpenPackClick", "PokeGoldPack", new Coordinate(75, 448, 83, 456)))
+needlesDict.Add(new Needle("Pack_PokeGoldImageAfterOpenPackClick", "PokeGoldPack", new Coordinate(64, 445, 95, 467)))
 needlesDict.Add(new Needle("Pack_PokeGoldNoHourglassesImageAfterOpenPackClick", "PokeGoldPackNoHourglasses", new Coordinate(66, 447, 84, 465)))
 needlesDict.Add(new Needle("Pack_HourglassImageAfterOpenPackClick", "HourglassPack", new Coordinate(70, 446, 83, 465)))
 needlesDict.Add(new Needle("Pack_Hourglass10ImageAfterOpenPackClick", "HourglassPack10", new Coordinate(67, 446, 83, 468)))
@@ -257,6 +259,7 @@ needlesDict.Add(new Needle("Create_TutorialPremiumPass", "Hourglass1", new Coord
 needlesDict.Add(new Needle("Create_InfoIconInStandByOpenPack", "Hourglass2", new Coordinate(240, 197, 262, 218)))
 needlesDict.Add(new Needle("Create_TitleBottomBorderInWPSelectCard", "Pick", new Coordinate(65, 128, 198, 133)))
 needlesDict.Add(new Needle("Create_SoloBattleMissionIconInDetail", "1solobattlemission", new Coordinate(108, 135, 177, 163)))
+needlesDict.Add(new Needle("Battle_Activated", "BattleActivated", new Coordinate(180, 503, 198, 520)))
 needlesDict.Add(new Needle("Create_FullFreepackInMainCenter", "Main", new Coordinate(123, 314, 135, 323)))
 needlesDict.Add(new Needle("Create_SignupNotification", "SignupNotification", new Coordinate(218, 117, 253, 153)))
 needlesDict.Add(new Needle("Create_SignupsDataSharing", "SignupsDataSharing", new Coordinate(8, 488, 34, 512)))
@@ -276,6 +279,18 @@ needlesDict.Add(new Needle("Privacy_Box", "Privacy1", new Coordinate(11, 140, 28
 needlesDict.Add(new Needle("Privacy_Box2", "Privacy2", new Coordinate(30, 355, 44, 376)))
 needlesDict.Add(new Needle("Privacy_Cross", "Privacy", new Coordinate(130, 473, 145, 488)))
 needlesDict.Add(new Needle("Privacy_Green", "Privacy3", new Coordinate(31, 353, 44, 377)))
+
+; Shop
+needlesDict.Add(new Needle("Shop_TicketIcon", "ShopTicketIcon", new Coordinate(150, 60, 180, 90)))
+needlesDict.Add(new Needle("Shop_DailyGiftDot", "ShopDailyGiftDot", new Coordinate(250, 178, 274, 202)))
+needlesDict.Add(new Needle("Shop_PurchaseOKButton", "ShopPurchaseOK", new Coordinate(83, 349, 193, 380)))
+needlesDict.Add(new Needle("Shop_ExchangeDoneButton", "ShopExchangeDone", new Coordinate(83, 349, 193, 380)))
+needlesDict.Add(new Needle("Shop_PackDialogOK", "ShopPackDialogOK", new Coordinate(150, 372, 250, 404)))
+needlesDict.Add(new Needle("Shop_NoTickets", "ShopNoTickets", new Coordinate(182, 68, 206, 81)))
+needlesDict.Add(new Needle("Shop_SpecialTicket", "SpecialTicket", new Coordinate(153, 68, 167, 81)))
+needlesDict.Add(new Needle("Shop_ShopTicketLoaded", "ShopTicketLoaded", new Coordinate(72, 166, 86, 182)))
+needlesDict.Add(new Needle("Shop_TileBadge", "ShopTileBadge", new Coordinate(60, 98, 96, 420)))
+
 
 ; Do not use
 ;needlesDict.Add(new Needle("CountrySelect", )
@@ -324,12 +339,79 @@ GetSpeedModClickY(speed) {
 
 ; Opens the SpeedMod menu and selects the given speed (1, 2 or 3).
 SetGameSpeed(speed) {
-    FindImageAndClick("Common_SpeedModMenuButton", 18, 109, , 2000)
-    FindImageAndClick(GetSpeedModNeedle(speed), GetSpeedModClickX(speed), GetSpeedModClickY(speed))
-    Delay(1)
-    adbClick_wbb(51, 297)
-    Delay(1)
-    session.set("currentGameSpeed", speed)
+    global session
+    if(session.get("setSpeed") > 1) {
+        if (!session.get("speedMenuUsed")) {
+            SetGameSpeedByMenu(1)
+            session.set("speedMenuUsed", 1)
+            if (speed = 1)
+                return
+        }
+        if (SetGameSpeedByShortcut(speed)) {
+            session.set("currentGameSpeed", speed)
+            return
+        }
+        SetGameSpeedByMenu(speed)
+    }
+}
+
+; Ctrl+1/2/3 reaches the SpeedMod only through MuMu's Qt input window
+; (Qt5156QWindowIcon1). Sending it to the top-level window or to the render
+; control (nemuwin1) does nothing, and adb key events are ignored.
+; Post WM_KEYDOWN/WM_KEYUP directly to the control HWND instead of ControlSend,
+; because ControlSend's {Ctrl down}/{Ctrl up} mutates keyboard modifier state
+; and interferes with other apps (e.g. fullscreen video players / games) and
+; non-QWERTY layouts (AZERTY).
+SetGameSpeedByShortcut(speed) {
+    global session
+    if (speed < 1 || speed > 3)
+        return false
+
+    win := session.get("winTitle") . " ahk_class Qt5156QWindowIcon"
+    hwndMain := WinExist(win)
+    if (!hwndMain)
+        return false
+
+    ControlGet, hwndCtrl, Hwnd,, Qt5156QWindowIcon1, ahk_id %hwndMain%
+    if (!hwndCtrl) {
+        LogWarn("SetGameSpeed: Qt5156QWindowIcon1 not found, using SpeedMod menu", "ADB.txt")
+        return false
+    }
+
+    vk := 0x30 + speed
+    sc := speed + 1
+    lParamDown := (sc << 16) | 1
+    lParamUp := 0xC0000001 | (sc << 16)
+
+    ; Scan codes: Ctrl = 0x1D, '1'..'3' = 0x02..0x04
+    PostMessage, 0x100, 0x11, 0x001D0001,, ahk_id %hwndCtrl% ; WM_KEYDOWN VK_CONTROL
+    sent := !ErrorLevel
+    Sleep, 25
+    PostMessage, 0x100, %vk%, %lParamDown%,, ahk_id %hwndCtrl% ; WM_KEYDOWN '1'..'3'
+    sent := sent && !ErrorLevel
+    Sleep, 25
+    PostMessage, 0x101, %vk%, %lParamUp%,, ahk_id %hwndCtrl% ; WM_KEYUP '1'..'3'
+    sent := sent && !ErrorLevel
+    Sleep, 25
+    PostMessage, 0x101, 0x11, 0xC01D0001,, ahk_id %hwndCtrl% ; WM_KEYUP VK_CONTROL
+    sent := sent && !ErrorLevel
+
+    if (!sent)
+        LogWarn("SetGameSpeed: shortcut Ctrl+" . speed . " could not be sent, using SpeedMod menu", "ADB.txt")
+    return sent
+}
+
+; Opens the SpeedMod menu and selects the given speed (1, 2 or 3).
+SetGameSpeedByMenu(speed) {
+    global session
+    if(session.get("setSpeed") > 1) {
+        FindImageAndClick("Common_SpeedModMenuButton", 18, 109, , 2000)
+        FindImageAndClick(GetSpeedModNeedle(speed), GetSpeedModClickX(speed), GetSpeedModClickY(speed))
+        Delay(1)
+        adbClick_wbb(51, 297)
+        Delay(1)
+        session.set("currentGameSpeed", speed)
+    }
 }
 
 ; Opens the SpeedMod menu and selects the configured speed (3x, otherwise 2x).

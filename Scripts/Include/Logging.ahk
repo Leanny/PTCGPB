@@ -190,13 +190,42 @@ LogToFile(message, logFile := "") {
 
     ; Keep the existing short retries for transient sharing violations, but do
     ; not hang the bot indefinitely when the destination is not writable.
+    ; When a caller is inside a try block, a failed FileAppend throws (Message "1") instead of setting
+    ; ErrorLevel. Several instances appending to the same file (e.g. ADB.txt at trace level) fail now and then,
+    ; and adbWriteRaw/initializeAdbShell treated that exception as a dead ADB shell and rebuilt it.
+    ; Catch it here so logging can never change what the caller does.
     Loop, 100 {
-        FileAppend, % "[" readableTime "] " message "`n", %logFile%
-        if !ErrorLevel
-            return true
+        try {
+            FileAppend, % "[" readableTime "] " message "`n", %logFile%
+            if !ErrorLevel {
+                LogRotateIfOversized(logFile)
+                return true
+            }
+        } catch {
+        }
         Sleep, 10
     }
     return false
+}
+
+LogRotateIfOversized(logFile) {
+    static writeCounts := ""
+    if (!IsObject(writeCounts))
+        writeCounts := {}
+    cnt := (writeCounts.HasKey(logFile) ? writeCounts[logFile] : 0) + 1
+    if (cnt < 200) {
+        writeCounts[logFile] := cnt
+        return
+    }
+    writeCounts[logFile] := 0
+    try {
+        FileGetSize, fSize, %logFile%
+        if (!ErrorLevel && fSize >= 5242880) {
+            oldFile := logFile . ".old"
+            FileMove, %logFile%, %oldFile%, 1
+        }
+    } catch {
+    }
 }
 
 ; Locale-independent and sortable, so log retention can parse it back and
@@ -374,7 +403,13 @@ LogConfiguredLevel() {
 }
 
 ShouldLog(level := "info") {
-    return LogLevelValue(level) <= LogLevelValue(LogConfiguredLevel())
+    static cachedLevelVal := -1, cachedAt := 0
+    nowTick := A_TickCount
+    if (cachedLevelVal < 0 || (nowTick - cachedAt) >= 5000) {
+        cachedLevelVal := LogLevelValue(LogConfiguredLevel())
+        cachedAt := nowTick
+    }
+    return LogLevelValue(level) <= cachedLevelVal
 }
 
 LogMessage(level, message, logFile := "") {

@@ -1,4 +1,5 @@
-﻿#NoEnv
+﻿#Requires AutoHotkey v1.1
+#NoEnv
 #MaxHotkeysPerInterval 99000000
 #HotkeyInterval 99000000
 #KeyHistory 0
@@ -15,10 +16,6 @@ SetDefaultMouseSpeed, 0
 SetWinDelay, -1
 SetControlDelay, -1
 SendMode Input
-DllCall("ntdll\ZwSetTimerResolution","Int",5000,"Int",1,"Int*",MyCurrentTimerResolution)
-
-DllCall("Sleep","UInt",1)
-DllCall("ntdll\ZwDelayExecution","Int",0,"Int64*",-5000)
 
 #Include %A_ScriptDir%\Scripts\Include\
 #Include Config.ahk
@@ -30,7 +27,6 @@ DllCall("ntdll\ZwDelayExecution","Int",0,"Int64*",-5000)
 #Include Gdip_Imagesearch.ahk
 #Include ADB.ahk
 #Include Logging.ahk
-#Include FontListHelper.ahk
 #Include ChooseColors.ahk
 #Include DropDownColor.ahk
 #Include SpecialEvent.ahk
@@ -38,6 +34,7 @@ DllCall("ntdll\ZwDelayExecution","Int",0,"Int64*",-5000)
 #Include Utils.ahk
 #Include AccountMetadata.ahk
 #Include GitManager.ahk
+#Include RapidOcrSetup.ahk
 
 version = Arturos PTCGP Bot
 
@@ -45,7 +42,7 @@ OnError("ErrorHandler")
 
 repoUser := "Leanny"
     ,repoName := "PTCGPB"
-    ,localVersion := "v10.3.0-beta.7"
+    ,localVersion := "v10.4.0"
     ,scriptFolder := A_ScriptDir
     ,g_UpdateReleases := []
 
@@ -247,7 +244,7 @@ UpdateHourglassPackCountVisibility(deleteMethod := "") {
     }
 
     GuiControlGet, spendHourGlassChecked, , ui_spendHourGlass
-    packCountVisible := (spendHourGlassChecked && deleteMethod != "Create Bots (13P)" && deleteMethod != "Inject Rewards" && deleteMethod != "Rename Account") ? "Show" : "Hide"
+    packCountVisible := (spendHourGlassChecked && deleteMethod != "Create Bots (13P)" && deleteMethod != "Inject Rewards" && deleteMethod != "Rename Account" && deleteMethod != "Claim Shop Packs" && deleteMethod != "Battle Tutorial") ? "Show" : "Hide"
     tenPackVisible := (spendHourGlassChecked && deleteMethod = "Inject 13P+") ? "Show" : "Hide"
     GuiControl, %tenPackVisible%, ui_hourglassTenPackOpening
     GuiControl, %packCountVisible%, ui_spendHourglassPackCountText
@@ -315,6 +312,7 @@ NextStep:
     if (botConfig.get("automaticUpdateChecks"))
         CheckForUpdate(false)
     PTCGPB_CheckHelperPrograms()
+    RapidOcr_EnsureInstalled()
 
     scriptName := StrReplace(A_ScriptName, ".ahk")
     winTitle := scriptName
@@ -393,7 +391,7 @@ NextStep:
     } else if (botMethod = "Inject Rewards") {
         botY_chkTenPack := -100
         botY_hourglassCountRow := -100
-    } else if (botMethod = "Rename Account") {
+    } else if (botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial") {
         botY_chkTenPack := -100
         botY_hourglassCountRow := -100
     } else {
@@ -413,16 +411,20 @@ NextStep:
         defaultDelete := 4
     else if (botMethod = "Rename Account")
         defaultDelete := 5
+    else if (botMethod = "Claim Shop Packs")
+        defaultDelete := 6
+    else if (botMethod = "Battle Tutorial")
+        defaultDelete := 7
     Gui, Add, Text, x20 y%botY207% %sectionColor%, Bot Mode
-    Gui, Add, DropDownList, vui_deleteMethod gdeleteSettings choose%defaultDelete% x20 y%botY227% w210 Background2A2A2A cWhite, Create Bots (13P)|Inject 13P+|Inject Wonderpick 96P+|Inject Rewards|Rename Account
+    Gui, Add, DropDownList, vui_deleteMethod gdeleteSettings choose%defaultDelete% x20 y%botY227% w210 Background2A2A2A cWhite, Create Bots (13P)|Inject 13P+|Inject Wonderpick 96P+|Inject Rewards|Rename Account|Battle Tutorial
 
     Gui, Add, Text, % "vui_injectWonderpickMinPacksText x20 y" . botY257 . " " . sectionColor . ((botMethod = "Inject Wonderpick 96P+") ? "" : " Hidden"), Min Packs:
     Gui, Add, Edit, % "vui_injectWonderpickMinPacks w40 x190 y" . botY257 . " h20 -E0x200 Background2A2A2A cWhite Center" . ((botMethod = "Inject Wonderpick 96P+") ? "" : " Hidden"), % botConfig.get("injectWonderpickMinPacks")
     Gui, Add, Checkbox, % (botConfig.get("packMethod") ? "Checked" : "") " vui_packMethod x20 y" . botY_chkPack . " w190 h20 " . sectionColor . ((botMethod = "Inject Wonderpick 96P+") ? "" : " Hidden"), % dict["Txt_packMethod"]
     Gui, Add, Checkbox, % (botConfig.get("openExtraPack") ? "Checked" : "") " vui_openExtraPack gopenExtraPackSettings x20 y" . botY_chkOpen . " w190 h20 " . sectionColor . ((botMethod = "Inject Wonderpick 96P+" || botMethod = "Inject 13P+") ? "" : " Hidden"), % dict["Txt_openExtraPack"]
-    Gui, Add, Checkbox, % (botConfig.get("spendHourGlass") ? "Checked" : "") " vui_spendHourGlass gspendHourGlassSettings x20 y" . botY_chkSpend . " w190 h20 " . sectionColor . ((botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account")? " Hidden":""), % dict["Txt_spendHourGlass"]
-    hourglassSpendUiHidden := (botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account") ? " Hidden" : ""
-    hourglassPackCountUiHidden := (botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || !botConfig.get("spendHourGlass")) ? " Hidden" : ""
+    Gui, Add, Checkbox, % (botConfig.get("spendHourGlass") ? "Checked" : "") " vui_spendHourGlass gspendHourGlassSettings x20 y" . botY_chkSpend . " w190 h20 " . sectionColor . ((botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial")? " Hidden":""), % dict["Txt_spendHourGlass"]
+    hourglassSpendUiHidden := (botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial") ? " Hidden" : ""
+    hourglassPackCountUiHidden := (botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial" || !botConfig.get("spendHourGlass")) ? " Hidden" : ""
     hourglassTenPackUiHidden := (botMethod != "Inject 13P+" || !botConfig.get("spendHourGlass")) ? " Hidden" : ""
     Gui, Add, Checkbox, % (botConfig.get("hourglassTenPackOpening") ? "Checked" : "") " vui_hourglassTenPackOpening x20 y" . botY_chkTenPack . " w190 h20 " . sectionColor . hourglassTenPackUiHidden, % dict["Txt_hourglassTenPackOpening"]
     Gui, Add, Text, % "vui_spendHourglassPackCountText x38 y" . botY_hourglassCountRow . " w147 h20 " . sectionColor . hourglassPackCountUiHidden, % dict["Txt_spendHourglassPackCount"]
@@ -439,6 +441,11 @@ NextStep:
     else if (botConfig.get("injectSortMethod") = "LastLoginAsc")
         sortOption := 5
     Gui, Add, DropDownList, % "vui_SortByDropdown gSortByDropdownHandler choose" . sortOption . " x90 y" . botY_sortRow . " w140 Background2A2A2A cWhite", Oldest First|Newest First|Fewest Packs First|Most Packs First|Oldest Last Login
+
+    shopPackUiHidden := (botMethod = "Claim Shop Packs") ? "" : " Hidden"
+    Gui, Add, Text, % "vui_ShopPackText x20 y" . (botY257 + 3) . " " . sectionColor . shopPackUiHidden, Select Pack
+    Gui, Add, Button, % "vui_ShopPackButton gShowShopPackSelection x100 y" . (botY257 - 3) . " w130 h25 BackgroundTrans" . shopPackUiHidden, Loading...
+    UpdateShopPackButtonText()
 
     Gui, Add, Text, % "x20 y" . botY_accountRow . " " . sectionColor . " vui_AccountNameText", % GuiLabel(dict["Txt_AccountName"])
     Gui, Add, Edit, % "vui_AccountName w100 x130 y" . botY_accountRow . " h20 -E0x200 Background2A2A2A cWhite Center", % botConfig.get("AccountName")
@@ -682,7 +689,41 @@ deleteSettings:
         GuiControl, Show, ui_AccountNameText
         GuiControl, Show, ui_AccountName
         GuiControl, Hide, ui_WaitTime
+    } else if (curDeleteMethod = "Claim Shop Packs") {
+        GuiControl, Hide, ui_FriendID
+        GuiControl, Hide, ui_spendHourGlass
+        GuiControl, Hide, ui_hourglassTenPackOpening
+        GuiControl, Hide, ui_spendHourglassPackCountText
+        GuiControl, Hide, ui_spendHourglassPackCount
+        GuiControl, Hide, ui_packMethod
+        GuiControl, Hide, ui_injectWonderpickMinPacksText
+        GuiControl, Hide, ui_injectWonderpickMinPacks
+        GuiControl, Hide, ui_openExtraPack
+        GuiControl, Show, ui_SortByText
+        GuiControl, Show, ui_SortByDropdown
+        GuiControl, Hide, ui_AccountNameText
+        GuiControl, Hide, ui_AccountName
+        GuiControl, Hide, ui_WaitTime
+    } else if (curDeleteMethod = "Battle Tutorial") {
+        GuiControl, Hide, ui_FriendID
+        GuiControl, Hide, ui_spendHourGlass
+        GuiControl, Hide, ui_hourglassTenPackOpening
+        GuiControl, Hide, ui_spendHourglassPackCountText
+        GuiControl, Hide, ui_spendHourglassPackCount
+        GuiControl, Hide, ui_packMethod
+        GuiControl, Hide, ui_injectWonderpickMinPacksText
+        GuiControl, Hide, ui_injectWonderpickMinPacks
+        GuiControl, Hide, ui_openExtraPack
+        GuiControl, Show, ui_SortByText
+        GuiControl, Show, ui_SortByDropdown
+        GuiControl, Hide, ui_AccountNameText
+        GuiControl, Hide, ui_AccountName
+        GuiControl, Hide, ui_WaitTime
     }
+
+    shopPackVisible := (curDeleteMethod = "Claim Shop Packs") ? "Show" : "Hide"
+    GuiControl, %shopPackVisible%, ui_ShopPackText
+    GuiControl, %shopPackVisible%, ui_ShopPackButton
 
     if (curDeleteMethod != "Inject Wonderpick 96P+") {
         GuiControl,, ui_runMain, 0
@@ -922,43 +963,6 @@ GetActiveHeartbeatWebhookURL() {
     return botConfig.get("heartBeatWebhookURL")
 }
 
-ValidateDiscordSettingsBeforeStart() {
-    global botConfig
-
-    missing := ""
-
-    if (botConfig.get("groupRerollEnabled")) {
-        if (botConfig.get("groupRerollDiscordWebhookURL") = "")
-            missing .= "- Group Reroll webhook is empty. If your old webhook was used for Group Reroll, copy it into the Group Reroll profile.`n"
-    } else {
-        if (botConfig.get("discordWebhookURL") = "")
-            missing .= "- Solo webhook is empty.`n"
-    }
-
-    if (botConfig.get("s4tEnabled") && !botConfig.get("s4tSilent") && botConfig.get("s4tDiscordWebhookURL") = "")
-        missing .= "- Save for Trade webhook is empty.`n"
-
-    heartbeatNeedsUserWebhook := botConfig.get("heartBeat") && (botConfig.get("groupRerollEnabled") || botConfig.get("heartBeatOwnerWebHookURL") = "")
-    if (heartbeatNeedsUserWebhook && GetActiveHeartbeatWebhookURL() = "") {
-        activeHeartbeatProfile := botConfig.get("groupRerollEnabled") ? "Group Reroll" : "Solo"
-        missing .= "- " . activeHeartbeatProfile . " heartbeat webhook is empty.`n"
-    }
-
-    if (missing = "")
-        return true
-
-    msg := "Some Discord webhook settings are missing:`n`n" . missing
-    msg .= "`nOpen Discord Settings now? Select No to continue without those Discord messages."
-    MsgBox, 52, Missing Discord Webhooks, %msg%
-    IfMsgBox, Yes
-    {
-        ShowDiscordSettingsPopup()
-        return false
-    }
-
-    return true
-}
-
 ; Opens a popup to the right of a main-window control at the same baseline (top-aligned).
 ; If anchorCtl is empty, center horizontally from popupWidth in the active or main window client area.
 PTCGPB_PopupRightOfCtl(anchorCtl, popupWidth, gapPx, ByRef outX, ByRef outY) {
@@ -1147,6 +1151,111 @@ return
 
 CancelPackSelection:
     Gui, PackSelect:Destroy
+return
+
+; =================== UI - Shop Pack Selection(Claim Shop Packs, New Window) ===================
+
+UpdateShopPackButtonText() {
+    global botConfig, dict, session
+
+    selectedPacks := []
+    selectedMap := GetSelectedShopPackIDs()
+    For orderIdx, packID in session.get("shopPackOrder") {
+        if (selectedMap.HasKey(packID))
+            selectedPacks.Push(dict["Txt_ShopPack_" . packID] ? dict["Txt_ShopPack_" . packID] : packID)
+    }
+
+    packCount := selectedPacks.MaxIndex() ? selectedPacks.MaxIndex() : 0
+    if (packCount = 0)
+        buttonText := "Select..."
+    else if (packCount = 1)
+        buttonText := selectedPacks[1]
+    else
+        buttonText := selectedPacks[1] . " +" . (packCount - 1) . " more"
+
+    Gui, Font, s7 cWhite, Segoe UI
+    GuiControl,, ui_ShopPackButton, %buttonText%
+    GuiControl, Font, ui_ShopPackButton
+    Gui, Font, s10 cWhite, Segoe UI
+}
+
+ShowShopPackSelection:
+    HelpTT_DismissForClick()
+    Gui, Submit, NoHide
+
+    Gui, ShopPackSelect:Destroy
+    Gui, ShopPackSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Claim Shop Packs
+    Gui, ShopPackSelect:Color, 1E1E1E, 333333
+    Gui, ShopPackSelect:Font, s10 cWhite, Segoe UI
+
+    shopColumnSize := 300
+    shopYInit := 35
+    shopMaxHeight := shopYInit
+    shopSelectedMap := GetSelectedShopPackIDs()
+    shopPackOrder := session.get("shopPackOrder")
+    shopPackObj := session.get("shopPackObj")
+
+    shopSeriesList := []
+    shopSeriesSeen := {}
+    For orderIdx, packID in shopPackOrder {
+        seriesValue := shopPackObj[packID]["Series"]
+        if (!shopSeriesSeen.HasKey(seriesValue)) {
+            shopSeriesSeen[seriesValue] := true
+            shopSeriesList.Push(seriesValue)
+        }
+    }
+
+    shopSeriesIdx := 0
+    For seriesIdx, seriesValue in shopSeriesList {
+        shopSeriesX := 10 + (shopSeriesIdx * shopColumnSize)
+        shopPackY := shopYInit
+        Gui, ShopPackSelect:Add, Text, % "x" . shopSeriesX . " y10 cWhite", %seriesValue%-Series
+
+        For orderIdx, packID in shopPackOrder {
+            if (shopPackObj[packID]["Series"] != seriesValue)
+                continue
+
+            viewPackName := dict["Txt_ShopPack_" . packID] ? dict["Txt_ShopPack_" . packID] : packID
+            isChecked := shopSelectedMap.HasKey(packID) ? "Checked" : ""
+            Gui, ShopPackSelect:Add, Checkbox, vui_ShopSelect_%packID% %isChecked% x%shopSeriesX% y%shopPackY% w280 cWhite, %viewPackName%
+            shopPackY += 25
+        }
+
+        if (shopMaxHeight < shopPackY)
+            shopMaxHeight := shopPackY
+        shopSeriesIdx += 1
+    }
+    shopWindowWidth := shopSeriesIdx * shopColumnSize + 10
+
+    shopBtnY := shopMaxHeight + 10
+    shopBtnX := (shopWindowWidth - 170) / 2
+    Gui, ShopPackSelect:Add, Button, x%shopBtnX% y%shopBtnY% w80 h30 gApplyShopPackSelection, Apply
+    shopBtnX += 90
+    Gui, ShopPackSelect:Add, Button, x%shopBtnX% y%shopBtnY% w80 h30 gCancelShopPackSelection, Cancel
+    shopBtnY += 40
+
+    PTCGPB_PopupRightOfCtl("ui_ShopPackButton", shopWindowWidth, 12, popupX, popupY)
+    Gui, ShopPackSelect:Show, x%popupX% y%popupY% w%shopWindowWidth% h%shopBtnY%
+return
+
+ApplyShopPackSelection:
+    Gui, ShopPackSelect:Submit, NoHide
+
+    shopSelectedIDs := ""
+    For orderIdx, packID in session.get("shopPackOrder") {
+        GuiControlGet, shopState, ShopPackSelect:, ui_ShopSelect_%packID%
+        if (shopState = 1)
+            shopSelectedIDs .= (shopSelectedIDs = "" ? "" : ",") . packID
+    }
+    botConfig.set("shopClaimPacks", shopSelectedIDs, "General")
+    Gui, ShopPackSelect:Destroy
+
+    Gui, 1:Default
+    UpdateShopPackButtonText()
+return
+
+CancelShopPackSelection:
+    Gui, ShopPackSelect:Destroy
 return
 
 ; =================== UI - Inject WP Card Detection(New Window, Details) ===================
@@ -1673,25 +1782,8 @@ ShowToolsAndSystemSettings:
     Gui, ToolsAndSystemSelect:Add, Edit, vui_folderPath_Popup w170 x%col2X% y%yPos2% h20 -E0x200 Background2A2A2A cWhite, % mumuFolderPath
     yPos2 += 30
 
-    ocrTextY := yPos2 + 2
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%ocrTextY% %sectionColor%, OCR:
-    ocrLanguageList := "en|zh|es|de|fr|ja|ru|pt|ko|it|tr|pl|nl|sv|ar|uk|id|vi|th|he|cs|no|da|fi|hu|el|zh-TW"
-    defaultOcrLang := 1
-    if (botConfig.get("ocrLanguage") != "") {
-        index := 0
-        Loop, Parse, ocrLanguageList, |
-        {
-            index++
-            if (A_LoopField = botConfig.get("ocrLanguage")) {
-                defaultOcrLang := index
-                break
-            }
-        }
-    }
-    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_ocrLanguage_Popup choose%defaultOcrLang% x255 y%yPos2% w40 Background2A2A2A cWhite, %ocrLanguageList%
-
     clientTextY := yPos2 + 2
-    Gui, ToolsAndSystemSelect:Add, Text, x305 y%clientTextY% %sectionColor%, Client:
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%clientTextY% %sectionColor%, Client:
     clientLanguageList := "en|es|fr|de|it|pt|jp|ko|cn"
     defaultClientLang := 1
     if (botConfig.get("clientLanguage") != "") {
@@ -1705,14 +1797,20 @@ ShowToolsAndSystemSettings:
             }
         }
     }
-    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_clientLanguage_Popup choose%defaultClientLang% x345 y%yPos2% w40 Background2A2A2A cWhite, %clientLanguageList%
+    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_clientLanguage_Popup choose%defaultClientLang% x265 y%yPos2% w40 Background2A2A2A cWhite, %clientLanguageList%
     yPos2 += 30
 
     Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, % dict["Txt_InstanceLaunchDelay"]
     Gui, ToolsAndSystemSelect:Add, Edit, vui_instanceLaunchDelay_Popup w30 x355 y%yPos2% h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("instanceLaunchDelay")
     yPos2 += 30
 
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, Stop Main before reset
+    Gui, ToolsAndSystemSelect:Add, Edit, vui_stopBeforeDailyResetMin_Popup w30 x365 y%yPos2% h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("stopBeforeDailyResetMin")
+    yPos2 += 30
+
     Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("autoLaunchMonitor") ? "Checked" : "") " vui_autoLaunchMonitor_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, % dict["Txt_autoLaunchMonitor"]
+    yPos2 += 26
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("useFastScreenCapture") ? "Checked" : "") " vui_useFastScreenCapture_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, % dict["Txt_useFastScreenCapture"]
     yPos2 += 26
     if (currentDeleteMethod != "Create Bots (13P)") {
         Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("startCockpitWithBot") ? "Checked" : "") " vui_startCockpitWithBot_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, Auto-open Cockpit
@@ -1816,10 +1914,11 @@ saveToolsAndSystemSettings:
     botConfig.set("RowGap", ui_RowGap_Popup, "ToolsAndSystem")
     botConfig.set("StartOffset", ui_StartOffset_Popup, "ToolsAndSystem")
     botConfig.set("folderPath", ui_folderPath_Popup, "ToolsAndSystem")
-    botConfig.set("ocrLanguage", ui_ocrLanguage_Popup, "ToolsAndSystem")
     botConfig.set("clientLanguage", ui_clientLanguage_Popup, "ToolsAndSystem")
     botConfig.set("instanceLaunchDelay", ui_instanceLaunchDelay_Popup, "ToolsAndSystem")
+    botConfig.set("stopBeforeDailyResetMin", ui_stopBeforeDailyResetMin_Popup, "ToolsAndSystem")
     botConfig.set("autoLaunchMonitor", ui_autoLaunchMonitor_Popup, "ToolsAndSystem")
+    botConfig.set("useFastScreenCapture", ui_useFastScreenCapture_Popup, "ToolsAndSystem")
     botConfig.set("logLevel", ui_logLevel_Popup, "ToolsAndSystem")
     currentDeleteMethod := botConfig.get("deleteMethod")
     GuiControlGet, selectedDeleteMethod, 1:, ui_deleteMethod
@@ -1843,7 +1942,7 @@ OpenSpecialEventExtractor:
     LogUserAction("Open special event extractor")
     extractorPath := A_ScriptDir . "\SpecialEvents\SpecialEventExtractor.ahk"
     if (FileExist(extractorPath)) {
-        Run, %extractorPath%
+        Run, "%A_AhkPath%" "%extractorPath%"
     } else {
         MsgBox, 48, Special Event Extractor, % "SpecialEventExtractor.ahk not found at:`n" extractorPath
     }
@@ -2125,7 +2224,15 @@ Save:
         return
     }
 
-    confirmMsg := dict["Confirm_SelectedMethod"] . botConfig.get("deleteMethod") . "`n"
+    ; Pack stats, shinedust, friend-name OCR, GP Test, Battle Tutorial, and
+    ; Collection Share need RapidOCR. Prompt to download if missing.
+    if (!RapidOcr_EnsureInstalled()) {
+        LogWarn("Start blocked: RapidOCR is not installed")
+        MsgBox, 0x40010, RapidOCR Required, The RapidOCR engine is not installed.`n`nClick Start again to download it.
+        return
+    }
+
+    confirmMsg :=dict["Confirm_SelectedMethod"] . botConfig.get("deleteMethod") . "`n"
 
     confirmMsg .= "Instances: " . botConfig.get("Instances")
     if (botConfig.get("runMain")) {
@@ -2602,7 +2709,7 @@ LaunchAllMumu:
 
     launchAllFile := A_ScriptDir . "\Scripts\Include\LaunchAllMumu.ahk"
     if(FileExist(launchAllFile)) {
-        Run, %launchAllFile%
+        Run, "%A_AhkPath%" "%launchAllFile%"
 
         totalInstances := botConfig.get("Instances") + (botConfig.get("runMain") ? botConfig.get("Mains") : 0)
         estimatedLaunchTime := (botConfig.get("instanceLaunchDelay") * totalInstances * 1000) + 500
@@ -2646,7 +2753,7 @@ ArrangeWindows:
                 y := MonitorTop + (currentRow * rowHeight) + (currentRow * botConfig.get("rowGap"))
                 x := MonitorLeft + botConfig.get("StartOffset") + (Mod((instanceIndex - 1), botConfig.get("Columns")) * (scaleParam - borderWidth * 2))
 
-                WinMove, %mainInstanceName%,, %x%, %y%, %scaleParam%, %rowHeight%
+                MoveMuMuWindow(mainInstanceName, x, y, scaleParam, rowHeight)
                 WinSet, Redraw, , %mainInstanceName%
 
                 windowsPositioned++
@@ -2679,7 +2786,7 @@ ArrangeWindows:
                 if(x < 0)
                     x := 0
 
-                WinMove, %windowTitle%,, %x%, %y%, %scaleParam%, %rowHeight%
+                MoveMuMuWindow(windowTitle, x, y, scaleParam, rowHeight)
                 WinSet, Redraw, , %windowTitle%
 
                 windowsPositioned++
@@ -2738,7 +2845,7 @@ OpenCockpit:
     }
     cockpitFile := A_ScriptDir . "\Scripts\Include\Cockpit\Cockpit.ahk"
     if (FileExist(cockpitFile)) {
-        Run, %cockpitFile%
+        Run, "%A_AhkPath%" "%cockpitFile%"
     } else {
         MsgBox, 48,, Cockpit.ahk not found at:`n%cockpitFile%
     }
@@ -2761,13 +2868,13 @@ return
 RunXMLDuplicateTool:
     LogUserAction("Open XML duplicate finder")
     Tool := A_ScriptDir . "\Accounts\xml_duplicate_finder.ahk"
-    RunWait, %Tool%
+    RunWait, "%A_AhkPath%" "%Tool%"
 Return
 
 RunXMLManagerTool:
     LogUserAction("Open XML manager")
     Tool := A_ScriptDir . "\Accounts\xmlManager.ahk"
-    RunWait, %Tool%
+    RunWait, "%A_AhkPath%" "%Tool%"
 Return
 
 InjectReqDlgOK:
@@ -2815,7 +2922,7 @@ RunInstanceManager:
     LogUserAction("Open instance manager")
     instanceManagerFile := A_ScriptDir . "\Scripts\Include\UpdateInstance.ahk"
     if (FileExist(instanceManagerFile))
-        Run, "%instanceManagerFile%"
+        Run, "%A_AhkPath%" "%instanceManagerFile%"
     else
         MsgBox, 48, Instance Manager, Could not find %instanceManagerFile%
 return
@@ -2881,7 +2988,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_Mains", "Mains", "Number of Main instances to run.`nName their MuMu instances exactly 'Main', 'Main2', 'Main3', ...")
 
     ; --- Main window: Bot Settings
-    HelpTT_Add("ui_deleteMethod", "deleteMethod", "Bot mode:`n• Create Bots (13P): creates brand-new accounts, opens their packs and saves them as XML.`n• Inject 13P+: loads saved accounts, opens their available packs, then marks them as used.`n• Inject Wonderpick 96P+: loads accounts with at least 'Min Packs' packs, friends your Main(s) and opens packs for God Pack testing; unfriends at the end.`n• Inject Rewards: loads saved accounts only to claim rewards (event missions, gifts) without opening packs; accounts stay available for the other modes.`n• Rename Account: loads saved accounts, opens the profile and renames them using AccountName / usernames list; accounts stay available for the other modes.")
+    HelpTT_Add("ui_deleteMethod", "deleteMethod", "Bot mode:`n• Create Bots (13P): creates brand-new accounts, opens their packs and saves them as XML.`n• Inject 13P+: loads saved accounts, opens their available packs, then marks them as used.`n• Inject Wonderpick 96P+: loads accounts with at least 'Min Packs' packs, friends your Main(s) and opens packs for God Pack testing; unfriends at the end.`n• Inject Rewards: loads saved accounts only to claim rewards (event missions, gifts) without opening packs; accounts stay available for the other modes.`n• Rename Account: loads saved accounts, opens the profile and renames them using AccountName / usernames list; accounts stay available for the other modes.`n• Claim Shop Packs: loads saved accounts to claim the packs chosen under 'Select Pack' from the shop.")
     HelpTT_Add("ui_forceInjectAccounts", "forceInjectAccounts", "Overrides all normal injection conditions for each account once.`nAfter an account is injected, its FI metadata flag prevents another forced injection until you clear the force inject flags.")
     HelpTT_Add("ui_injectWonderpickMinPacks", "injectWonderpickMinPacks", "Minimum number of packs a saved account must have to be injected in Wonderpick mode (70-999, default 96).")
     HelpTT_Add("ui_packMethod", "packMethod", "When enabled, the bot opens packs one at a time, removing and re-adding friends between each pack.")
@@ -2975,10 +3082,11 @@ HelpTT_Init() {
     HelpTT_Add("ui_RowGap_Popup", "RowGap", "Vertical gap in pixels between rows of instance windows.")
     HelpTT_Add("ui_StartOffset_Popup", "StartOffset", "Horizontal offset in pixels applied to the start of every instance window (default 5).")
     HelpTT_Add("ui_folderPath_Popup", "folderPath", "MuMuPlayer installation folder. It is normally detected automatically from the current MuMuPlayer configuration.`nCommon location: C:\Program Files\Netease")
-    HelpTT_Add("ui_ocrLanguage_Popup", "ocrLanguage", "Language used by OCR to read text in the game (set it as your Windows display language for best results).")
-    HelpTT_Add("ui_clientLanguage_Popup", "clientLanguage", "Language your game client is set to.")
+    HelpTT_Add("ui_clientLanguage_Popup", "clientLanguage", "Language your game client is set to. Also selects the RapidOCR model used when reading CJK account/friend names.")
     HelpTT_Add("ui_instanceLaunchDelay_Popup", "instanceLaunchDelay", "Seconds to wait between launching one MuMu instance and the next.")
+    HelpTT_Add("ui_stopBeforeDailyResetMin_Popup", "stopBeforeDailyResetMin", "Minutes before the daily reset (06:00 UTC) at which Main.ahk stops itself.`n0 or empty = disabled. Applies when Main is running; it checks continuously, no restart needed.")
     HelpTT_Add("ui_autoLaunchMonitor_Popup", "autoLaunchMonitor", "When enabled, opens the Monitor when the bot starts.`nThe Monitor watches all instances and restarts any that get stuck.")
+    HelpTT_Add("ui_useFastScreenCapture_Popup", "useFastScreenCapture", "When enabled, image recognition reads only the needed part of the screen for optimized speed.")
     HelpTT_Add("ui_startCockpitWithBot_Popup", "startCockpitWithBot", "When enabled, opens the Cockpit when the bot starts.`nThe Cockpit is a live dashboard with the status and metrics of all running instances.")
     HelpTT_Add("ui_saveToGit_Popup", "saveToGit", "When enabled, commits the selected backup categories to git on the shared backup interval (configured in Backup settings).")
     HelpTT_Add("ui_saveToDisk_Popup", "saveToDisk", "When enabled, copies the selected backup categories to the disk backup folder on the shared backup interval (configured in Backup settings).")
@@ -3011,106 +3119,7 @@ HelpTT_Add(ctrlId, helpKey, fallbackText) {
         g_HelpTT[ctrlId] := helpText
 }
 
-HelpTT_OnMouseMove(wParam, lParam, msg, hwnd) {
-    global g_HelpTT, g_HelpTT_Last, g_HelpTT_Visible
-    ctrl := A_GuiControl
-    if (ctrl = g_HelpTT_Last)
-        return
-    g_HelpTT_Last := ctrl
-    if (g_HelpTT_Visible)
-        HelpTT_HideWindow()
-    SetTimer, HelpTT_Hide, Off
-    if (ctrl != "" && g_HelpTT.HasKey(ctrl))
-        SetTimer, HelpTT_Show, -500
-    else
-        SetTimer, HelpTT_Show, Off
-}
-
-HelpTT_OnLButtonDown(wParam, lParam, msg, hwnd) {
-    HelpTT_DismissForClick()
-}
-
-HelpTT_Dismiss() {
-    global g_HelpTT_Last
-    SetTimer, HelpTT_Show, Off
-    SetTimer, HelpTT_Hide, Off
-    HelpTT_HideWindow()
-    g_HelpTT_Last := ""
-}
-
-HelpTT_DismissForClick() {
-    global g_HelpTT_Last
-    clickedCtrl := A_GuiControl
-    HelpTT_Dismiss()
-    g_HelpTT_Last := clickedCtrl
-}
-
-HelpTT_Show:
-    if (g_HelpTT_Last != "" && g_HelpTT.HasKey(g_HelpTT_Last)) {
-        HelpTT_ShowWindow(g_HelpTT[g_HelpTT_Last])
-        SetTimer, HelpTT_Hide, -15000
-    }
-return
-
-HelpTT_Hide:
-    HelpTT_HideWindow()
-return
-
-; Dark-themed tooltip window matching the app style: no focus stealing
-; (WS_EX_NOACTIVATE) and click-through (WS_EX_TRANSPARENT).
-HelpTT_ShowWindow(text) {
-    global g_HelpTT_Visible
-
-    hHelpTTWin := 0
-    widthOpt := ""
-    Loop, 2 {
-        Gui, HelpTTWin:Destroy
-        Gui, HelpTTWin:New, +AlwaysOnTop -Caption +ToolWindow +Border +HwndhHelpTTWin +E0x08000020
-        Gui, HelpTTWin:Margin, 12, 9
-        Gui, HelpTTWin:Color, 23272E
-        Gui, HelpTTWin:Font, s9 cD8DEE9, Segoe UI
-        Gui, HelpTTWin:Add, Text, BackgroundTrans %widthOpt%, %text%
-        Gui, HelpTTWin:Show, Hide
-        WinGetPos,,, ttW, ttH, ahk_id %hHelpTTWin%
-        if (ttW <= 540 || widthOpt != "")
-            break
-        widthOpt := "w520" ; wrap overly wide tooltips on a second pass
-    }
-
-    ; Clamp to the work area of the monitor the mouse is on
-    MouseGetPos, mx, my
-    SysGet, monCount, MonitorCount
-    waLeft := 0, waTop := 0, waRight := A_ScreenWidth, waBottom := A_ScreenHeight
-    Loop, %monCount% {
-        SysGet, wa, MonitorWorkArea, %A_Index%
-        if (mx >= waLeft && mx <= waRight && my >= waTop && my <= waBottom)
-            break
-    }
-    x := mx + 14
-    y := my + 20
-    if (x + ttW > waRight)
-        x := waRight - ttW - 6
-    if (y + ttH > waBottom)
-        y := my - ttH - 12
-    if (x < waLeft)
-        x := waLeft + 6
-    if (y < waTop)
-        y := waTop + 6
-
-    ; Rounded corners on Windows 11 (silently ignored on older systems)
-    cornerPref := 3
-    DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hHelpTTWin, "UInt", 33, "Int*", cornerPref, "UInt", 4)
-
-    Gui, HelpTTWin:Show, x%x% y%y% NA
-    WinSet, Transparent, 245, ahk_id %hHelpTTWin%
-    g_HelpTT_Visible := 1
-}
-
-HelpTT_HideWindow() {
-    global g_HelpTT_Visible
-    Gui, HelpTTWin:Destroy
-    g_HelpTT_Visible := 0
-}
+#Include %A_ScriptDir%\Scripts\Include\HelpTooltip.ahk
 
 ; =================== Logic - Save all settings - LEGACY ===================
 SaveAllSettings() {
@@ -3183,7 +3192,7 @@ ResetAccountLists() {
     resetListsPath := A_ScriptDir . "\Scripts\Include\ResetLists.ahk"
 
     if (FileExist(resetListsPath)) {
-        Run, %resetListsPath%,, Hide UseErrorLevel
+        Run, "%A_AhkPath%" "%resetListsPath%",, Hide UseErrorLevel
         Sleep, 50
         LogInfo("Account lists reset via ResetLists.ahk. New lists will be generated on next injection.")
         CreateStatusMessage("Account lists reset. New lists will use current method settings.",,,, false)
@@ -3262,6 +3271,7 @@ StartBot() {
         Loop, % botConfig.get("Mains")
         {
             if (A_Index != 1) {
+                ; Main.ahk is a stub that includes Include\BotMainBase.ahk, so copies never go stale.
                 SourceFile := "Scripts\Main.ahk"
                 TargetFolder := "Scripts\"
                 TargetFile := TargetFolder . "Main" . A_Index . ".ahk"
@@ -3281,7 +3291,7 @@ StartBot() {
                 Sleep, instanceStartDelayMS
             }
 
-            Run, %Command%
+            Run, "%A_AhkPath%" "%A_ScriptDir%\%Command%"
         }
     }
 
@@ -3303,6 +3313,7 @@ StartBot() {
     Loop, % botConfig.get("Instances")
     {
         if (A_Index != 1) {
+            ; 1.ahk is a stub that includes Include\BotBase.ahk, so copies never go stale.
             SourceFile := "Scripts\1.ahk"
             TargetFolder := "Scripts\"
             TargetFile := TargetFolder . A_Index . ".ahk"
@@ -3330,13 +3341,13 @@ StartBot() {
         now := A_TickCount
         IniWrite, %now%, %metricFile%, Metrics, rerollStartTime
 
-        Run, %Command%
+        Run, "%A_AhkPath%" "%A_ScriptDir%\%Command%"
     }
 
     if(botConfig.get("autoLaunchMonitor")) {
         monitorFile := A_ScriptDir . "\Scripts\Include\Monitor.ahk"
         if(FileExist(monitorFile)) {
-            Run, %monitorFile%
+            Run, "%A_AhkPath%" "%monitorFile%"
         }
     }
 
@@ -3344,7 +3355,7 @@ StartBot() {
     if (botConfig.get("startCockpitWithBot") && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         cockpitFile := A_ScriptDir . "\Scripts\Include\Cockpit\Cockpit.ahk"
         if(FileExist(cockpitFile)) {
-            Run, %cockpitFile%
+            Run, "%A_AhkPath%" "%cockpitFile%"
         }
     }
 

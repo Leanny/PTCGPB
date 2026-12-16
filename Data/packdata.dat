@@ -1,5 +1,5 @@
 # Pack list in Home screen
-Home:Left|TeamRocketsAmbition,Middle|MegaMewtwoX,Right|DualFusionPikachu
+Home:Left|TeamRocketsAmbition,Middle|LegendOfTheSilverOcean,Right|MegaMewtwoX
 
 # Pack data(Structure)
 # PackID, Series Type, Number of packs in the set, Location of extension window, y Pos, Scroll Type, Expansion ID
@@ -40,11 +40,11 @@ Pack:TeamRocketsAmbition|B|1|Col-Second|298|0|B4a
 Pack:DeluxePackB|B|1|Col-First|298|0|B4b
 
 # C Series
-Pack:MegaMewtwoX|C|2|Col-First-Left|298|0|C1
-Pack:DualFusionPikachu|C|2|Col-First-Right|298|0|C1
+Pack:MegaMewtwoX|C|2|Col-Second-Left|298|0|C1
+Pack:DualFusionPikachu|C|2|Col-Second-Right|298|0|C1
+Pack:LegendOfTheSilverOcean|C|1|Col-First|298|0|C2
 
 # SP Series
 Pack:SpecialPackFirstPartners|SP|1|Col-First|298|0|SP1
-
 # DO NOT Delete End
 ---END---

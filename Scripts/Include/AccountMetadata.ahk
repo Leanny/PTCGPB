@@ -43,21 +43,6 @@ AccountMetadata_AccountHasPulls(deviceAccount) {
     return pullsJson != "" && pullsJson != "[]"
 }
 
-AccountMetadata_FormatAccount(deviceAccount) {
-    if (deviceAccount = "")
-        return false
-    helperPath := AccountMetadata_HelperPath()
-    if (!FileExist(helperPath))
-        return false
-    root := getScriptBaseFolder()
-    RunWait, % """" . helperPath . """ --root """ . root . """ format-account --device-account """ . deviceAccount . """",, Hide
-    return !ErrorLevel
-}
-
-AccountMetadata_TempDir() {
-    return AccountMetadata_AccountDir()
-}
-
 AccountMetadata_HelperPath() {
     return getScriptBaseFolder() . "\Helper\carddb.exe"
 }
@@ -180,10 +165,6 @@ AccountMetadata_Unescape(value) {
     value := StrReplace(value, slash . quote, quote)
     value := StrReplace(value, slash . slash, slash)
     return value
-}
-
-AccountMetadata_Bool(value) {
-    return value ? "true" : "false"
 }
 
 AccountMetadata_AcquireLock(timeoutMs := 10000) {
@@ -503,54 +484,6 @@ AccountMetadata_ApplySpecialMissionXFlag(instance, fileName, accountMeta := "") 
     return AccountMetadata_SaveAccount(instance, fileName, accountMeta)
 }
 
-AccountMetadata_ClearSpecialEventsEverywhere() {
-    changed := 0
-    accountDir := AccountMetadata_AccountDir()
-    if (FileExist(accountDir)) {
-        Loop, Files, %accountDir%\*.json, F
-        {
-            SplitPath, A_LoopFileName,,,, deviceAccount
-            if (deviceAccount = "")
-                continue
-            account := AccountMetadata_ReadAccountUnlocked(deviceAccount)
-            if (!IsObject(account["specialEvents"]))
-                continue
-            hasAny := false
-            for k, v in account["specialEvents"] {
-                hasAny := true
-                break
-            }
-            if (!hasAny)
-                continue
-            account["specialEvents"] := {}
-            AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
-            changed++
-        }
-    }
-
-    hMutex := AccountMetadata_AcquireLock()
-    if (hMutex) {
-        store := AccountMetadata_ReadStoreUnlocked()
-        for key, account in store["accounts"] {
-            if (!IsObject(account["specialEvents"]))
-                continue
-            hasAny := false
-            for k, v in account["specialEvents"] {
-                hasAny := true
-                break
-            }
-            if (!hasAny)
-                continue
-            account["specialEvents"] := {}
-            store["accounts"][key] := account
-            changed++
-        }
-        AccountMetadata_WriteStoreUnlocked(store)
-        AccountMetadata_ReleaseLock(hMutex)
-    }
-    return changed
-}
-
 AccountMetadata_NewShinedust(value := -1, lastUpdatedAt := "0") {
     if (value = "")
         value := -1
@@ -589,6 +522,8 @@ AccountMetadata_NewAccount(instance, fileName) {
     account["packCount"] := 0
     account["createdAt"] := "0"
     account["lastRenamedAt"] := "0"
+    account["claimedShopPacks"] := []
+    account["lastShopClaimAttempt"] := "0"
     account["lastPackPulled"] := 0
     account["lastSpecialPackPulled"] := "0"
     account["lastLoggedIn"] := "0"
@@ -596,7 +531,7 @@ AccountMetadata_NewAccount(instance, fileName) {
     account["flags"] := {}
     account["specialEvents"] := {}
 
-    flags := ["B", "X", "T", "R", "W", "H", "SH", "FI"]
+    flags := ["B", "X", "T", "R", "W", "H", "SH", "FI", "BT"]
     Loop, % flags.MaxIndex()
         account["flags"][flags[A_Index]] := AccountMetadata_NewFlag(0)
 
@@ -709,10 +644,8 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
 
     if FileExist(tempPath)
         FileDelete, %tempPath%
-    FileAppend, %jsonText%, %tempPath%, UTF-8
+    FileAppend, %jsonText%, %tempPath%, UTF-8-RAW
     FileMove, %tempPath%, %path%, 1
-    if (!ErrorLevel)
-        AccountMetadata_FormatAccount(deviceAccount)
     return !ErrorLevel
 }
 
@@ -855,6 +788,17 @@ AccountMetadata_ExtractArrayValue(ByRef jsonText, key) {
     return "[" . AccountMetadata_ExtractArrayBody(jsonText, arrStart) . "]"
 }
 
+AccountMetadata_ParseStringArray(json, key) {
+    result := []
+    arrayJson := AccountMetadata_ExtractArrayValue(json, key)
+    pos := 1
+    while (pos := RegExMatch(arrayJson, "s)""((?:[^""\\]|\\.)*)""", match, pos)) {
+        result.Push(AccountMetadata_Unescape(match1))
+        pos += StrLen(match)
+    }
+    return result
+}
+
 AccountMetadata_ParseString(json, key, defaultValue := "") {
     pattern := "s)""" . key . """\s*:\s*""((?:[^""\\]|\\.)*)"""
     if (RegExMatch(json, pattern, match))
@@ -887,6 +831,8 @@ AccountMetadata_ParseAccount(accountJson) {
     account["packCount"] := AccountMetadata_ParseNumber(accountJson, "packCount", account["packCount"])
     account["createdAt"] := AccountMetadata_NormalizeCreatedAt(AccountMetadata_ParseString(accountJson, "createdAt", AccountMetadata_ParseNumber(accountJson, "createdAt", account["createdAt"])))
     account["lastRenamedAt"] := AccountMetadata_NormalizeCreatedAt(AccountMetadata_ParseString(accountJson, "lastRenamedAt", AccountMetadata_ParseNumber(accountJson, "lastRenamedAt", account["lastRenamedAt"])))
+    account["claimedShopPacks"] := AccountMetadata_ParseStringArray(accountJson, "claimedShopPacks")
+    account["lastShopClaimAttempt"] := AccountMetadata_ParseString(accountJson, "lastShopClaimAttempt", AccountMetadata_ParseNumber(accountJson, "lastShopClaimAttempt", 0))
     account["lastPackPulled"] := AccountMetadata_ParseString(accountJson, "lastPackPulled", AccountMetadata_ParseNumber(accountJson, "lastPackPulled", 0))
     if (account["lastPackPulled"] = "" || account["lastPackPulled"] = "0")
         account["lastPackPulled"] := AccountMetadata_ParseString(accountJson, "lastModified", account["lastPackPulled"])
@@ -907,7 +853,7 @@ AccountMetadata_ParseAccount(accountJson) {
     flagsBrace := flagsPos ? InStr(accountJson, "{", false, flagsPos) : 0
     flagsBody := AccountMetadata_ExtractObjectBody(accountJson, flagsBrace)
     if (flagsBody != "") {
-        flags := ["B", "X", "T", "R", "W", "H", "SH", "FI"]
+        flags := ["B", "X", "T", "R", "W", "H", "SH", "FI", "BT"]
         Loop, % flags.MaxIndex() {
             flag := flags[A_Index]
             flagPos := InStr(flagsBody, """" . flag . """")
@@ -971,7 +917,7 @@ AccountMetadata_SerializeStore(store) {
 }
 
 AccountMetadata_SerializeAccount(account, indent := "") {
-    flags := ["B", "X", "T", "R", "W", "H", "SH", "FI"]
+    flags := ["B", "X", "T", "R", "W", "H", "SH", "FI", "BT"]
     json := "{`r`n"
     firstField := true
 
@@ -996,6 +942,20 @@ AccountMetadata_SerializeAccount(account, indent := "") {
     lastRenamedAt := AccountMetadata_NormalizeCreatedAt(account["lastRenamedAt"])
     if (lastRenamedAt != "" && lastRenamedAt != "0")
         AccountMetadata_AppendJsonString(json, firstField, "lastRenamedAt", lastRenamedAt, "      ")
+
+    claimedShopPacks := account["claimedShopPacks"]
+    if (IsObject(claimedShopPacks) && claimedShopPacks.MaxIndex() != "") {
+        AccountMetadata_AppendComma(json, firstField)
+        json .= "      ""claimedShopPacks"": ["
+        Loop, % claimedShopPacks.MaxIndex() {
+            if (A_Index > 1)
+                json .= ", "
+            json .= """" . AccountMetadata_Escape(claimedShopPacks[A_Index]) . """"
+        }
+        json .= "]"
+    }
+    if (account["lastShopClaimAttempt"] != "" && account["lastShopClaimAttempt"] != "0")
+        AccountMetadata_AppendJsonString(json, firstField, "lastShopClaimAttempt", account["lastShopClaimAttempt"], "      ")
 
     if (account["lastPackPulled"] != "" && account["lastPackPulled"] != "0")
         AccountMetadata_AppendJsonString(json, firstField, "lastPackPulled", account["lastPackPulled"], "      ")
@@ -1178,6 +1138,10 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount) {
         baseAccount["createdAt"] := patchAccount["createdAt"]
     if (patchAccount["lastRenamedAt"] != "" && patchAccount["lastRenamedAt"] != "0")
         baseAccount["lastRenamedAt"] := patchAccount["lastRenamedAt"]
+    if (IsObject(patchAccount["claimedShopPacks"]) && patchAccount["claimedShopPacks"].MaxIndex() != "")
+        baseAccount["claimedShopPacks"] := patchAccount["claimedShopPacks"]
+    if (patchAccount["lastShopClaimAttempt"] != "" && patchAccount["lastShopClaimAttempt"] != "0")
+        baseAccount["lastShopClaimAttempt"] := patchAccount["lastShopClaimAttempt"]
     if (patchAccount["lastPackPulled"] != "" && patchAccount["lastPackPulled"] != "0")
         baseAccount["lastPackPulled"] := patchAccount["lastPackPulled"]
     if (patchAccount["lastSpecialPackPulled"] != "" && patchAccount["lastSpecialPackPulled"] != "0")
@@ -1191,7 +1155,7 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount) {
 
     if (!IsObject(baseAccount["flags"]))
         baseAccount["flags"] := {}
-    flags := ["B", "X", "T", "R", "W", "H", "SH", "FI"]
+    flags := ["B", "X", "T", "R", "W", "H", "SH", "FI", "BT"]
     Loop, % flags.MaxIndex() {
         flag := flags[A_Index]
         patchFlag := patchAccount["flags"][flag]
@@ -1211,16 +1175,6 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount) {
     }
 
     return baseAccount
-}
-
-AccountMetadata_ApplyPatchToStore(ByRef store, patchAccount) {
-    key := AccountMetadata_FindKey(store, patchAccount["instance"], patchAccount["fileName"], "", patchAccount["deviceAccount"])
-    baseAccount := store["accounts"].HasKey(key) ? store["accounts"][key] : AccountMetadata_NewAccount(patchAccount["instance"], patchAccount["fileName"])
-    mergedAccount := AccountMetadata_MergeAccount(baseAccount, patchAccount)
-    newKey := mergedAccount["deviceAccount"] != "" ? AccountMetadata_DeviceKey(mergedAccount["deviceAccount"]) : AccountMetadata_Key(mergedAccount["instance"], mergedAccount["fileName"])
-    if (key != newKey && store["accounts"].HasKey(key))
-        store["accounts"].Delete(key)
-    store["accounts"][newKey] := mergedAccount
 }
 
 AccountMetadata_SaveTempAccount(instance, fileName, account) {
@@ -1247,18 +1201,6 @@ AccountMetadata_SaveTempAccount(instance, fileName, account) {
 }
 
 AccountMetadata_CloseTempForInstance(instance := "", deviceAccount := "") {
-    return true
-}
-
-AccountMetadata_CloseTempPath(tempPath) {
-    return true
-}
-
-AccountMetadata_MergeTempForInstance(instance := "") {
-    return true
-}
-
-AccountMetadata_MergeTempForInstance_AhkFallback(instance := "") {
     return true
 }
 
@@ -1384,23 +1326,41 @@ AccountMetadata_Get(instance, fileName, filePath := "") {
 }
 
 AccountMetadata_GetPackCountMap() {
+    static fileCache := ""
+    if (!IsObject(fileCache))
+        fileCache := {}
+
     result := {}
     accountDir := AccountMetadata_AccountDir()
 
     if (FileExist(accountDir)) {
+        seen := {}
         Loop, Files, %accountDir%\*.json, F
         {
-            jsonText := AccountMetadata_ReadUtf8(A_LoopFileFullPath)
-            metadataJson := AccountMetadata_ExtractObjectValue(jsonText, "metadata")
-            if (metadataJson = "")
-                continue
+            fname := A_LoopFileName
+            seen[fname] := true
+            sig := A_LoopFileTimeModified . "|" . A_LoopFileSize
+            entry := fileCache.HasKey(fname) ? fileCache[fname] : ""
+            if (!IsObject(entry) || entry.sig != sig) {
+                jsonText := AccountMetadata_ReadUtf8(A_LoopFileFullPath)
+                metadataJson := AccountMetadata_ExtractObjectValue(jsonText, "metadata")
+                fileName := metadataJson != "" ? AccountMetadata_ParseString(metadataJson, "fileName") : ""
+                packCount := metadataJson != "" ? (AccountMetadata_ParseNumber(metadataJson, "packCount", 0) + 0) : 0
+                entry := {sig: sig, fileName: fileName, packCount: packCount}
+                fileCache[fname] := entry
+            }
+            if (entry.fileName != "")
+                result[entry.fileName] := entry.packCount
+        }
 
-            fileName := AccountMetadata_ParseString(metadataJson, "fileName")
-            if (fileName = "")
-                continue
-
-            packCount := AccountMetadata_ParseNumber(metadataJson, "packCount", 0)
-            result[fileName] := packCount + 0
+        if (fileCache.Count() > seen.Count()) {
+            stale := []
+            for fname in fileCache {
+                if (!seen.HasKey(fname))
+                    stale.Push(fname)
+            }
+            for idx, fname in stale
+                fileCache.Delete(fname)
         }
 
         if (result.Count() > 0)
@@ -1422,46 +1382,6 @@ AccountMetadata_GetPackCountMap() {
             packCount := AccountMetadata_ExtractPackCount(fileName)
 
         result[fileName] := packCount + 0
-    }
-
-    AccountMetadata_ReleaseLock(hMutex)
-    return result
-}
-
-AccountMetadata_GetAccountMap() {
-    result := {}
-    accountDir := AccountMetadata_AccountDir()
-
-    if (FileExist(accountDir)) {
-        Loop, Files, %accountDir%\*.json, F
-        {
-            SplitPath, A_LoopFileName,,,, deviceAccount
-            if (deviceAccount = "")
-                continue
-
-            account := AccountMetadata_ReadAccountUnlocked(deviceAccount)
-            fileName := account["fileName"]
-            if (fileName = "")
-                continue
-
-            result[fileName] := account
-        }
-
-        if (result.Count() > 0)
-            return result
-    }
-
-    hMutex := AccountMetadata_AcquireLock()
-    if (!hMutex)
-        return result
-
-    store := AccountMetadata_ReadStoreUnlocked()
-    for key, account in store["accounts"] {
-        fileName := account["fileName"]
-        if (fileName = "")
-            continue
-
-        result[fileName] := account
     }
 
     AccountMetadata_ReleaseLock(hMutex)
@@ -1519,58 +1439,6 @@ AccountMetadata_SaveAccount(instance, fileName, account) {
     AccountMetadata_WriteStoreUnlocked(store)
     AccountMetadata_ReleaseLock(hMutex)
     return true
-}
-
-AccountMetadata_MoveToInstance(fileName, newInstance, filePath := "") {
-    hMutex := AccountMetadata_AcquireLock()
-    if (!hMutex)
-        return false
-
-    store := AccountMetadata_ReadStoreUnlocked()
-    AccountMetadata_MoveToInstanceInStore(store, fileName, newInstance, filePath)
-    AccountMetadata_WriteStoreUnlocked(store)
-    AccountMetadata_ReleaseLock(hMutex)
-    return true
-}
-
-AccountMetadata_MoveToInstanceInStore(ByRef store, fileName, newInstance, filePath := "") {
-    foundKey := ""
-    account := ""
-    deviceAccount := AccountMetadata_GetDeviceAccountFromFile(filePath)
-
-    if (deviceAccount != "") {
-        foundKey := AccountMetadata_FindKey(store, "", "", "", deviceAccount)
-        if (store["accounts"].HasKey(foundKey))
-            account := store["accounts"][foundKey]
-    }
-
-    if (!IsObject(account)) {
-        suffix := "/" . fileName
-        for key, candidate in store["accounts"] {
-            if (candidate["fileName"] = fileName || (StrLen(key) >= StrLen(suffix) && SubStr(key, StrLen(key) - StrLen(suffix) + 1) = suffix)) {
-                foundKey := key
-                account := candidate
-                break
-            }
-        }
-    }
-
-    if (foundKey != "")
-        store["accounts"].Delete(foundKey)
-    if (!IsObject(account))
-        account := AccountMetadata_NewAccount(newInstance, fileName)
-
-    if (deviceAccount != "")
-        account["deviceAccount"] := deviceAccount
-    account["instance"] := newInstance
-    account["fileName"] := fileName
-    if (account["packCount"] = "")
-        account["packCount"] := AccountMetadata_ExtractPackCount(fileName)
-    if (account["createdAt"] = "" || account["createdAt"] = "0")
-        account["createdAt"] := AccountMetadata_ExtractCreatedAt(fileName)
-
-    newKey := account["deviceAccount"] != "" ? AccountMetadata_DeviceKey(account["deviceAccount"]) : AccountMetadata_Key(newInstance, fileName)
-    store["accounts"][newKey] := account
 }
 
 AccountMetadata_BulkMoveToInstances(moves) {
@@ -1798,49 +1666,11 @@ AccountMetadata_SetLastLoggedInNow(deviceAccount, instance := "", fileName := ""
     return AccountMetadata_SetDeviceFields(deviceAccount, {"lastLoggedIn": AccountMetadata_Now()}, instance, fileName)
 }
 
-AccountMetadata_SetLanguageIfUnset(deviceAccount, language, instance := "", fileName := "") {
-    language := Trim(language)
-    if (deviceAccount = "" || language = "")
-        return false
-    return AccountMetadata_SetDeviceFields(deviceAccount, {"language": language}, instance, fileName, "createdAt", "language")
-}
-
 AccountMetadata_SetLanguage(deviceAccount, language, instance := "", fileName := "") {
     language := Trim(language)
     if (deviceAccount = "" || language = "")
         return false
     return AccountMetadata_SetDeviceFields(deviceAccount, {"language": language}, instance, fileName)
-}
-
-AccountMetadata_HasLanguage(deviceAccount, instance := "", fileName := "") {
-    if (deviceAccount = "")
-        return false
-
-    account := AccountMetadata_ReadAccountUnlocked(deviceAccount, instance, fileName)
-    return account["language"] != ""
-}
-
-AccountMetadata_HasFlag(instance, fileName, flag) {
-    account := AccountMetadata_Get(instance, fileName)
-    if (IsObject(account["flags"]) && account["flags"].HasKey(flag))
-        return account["flags"][flag]["value"] ? true : false
-    return false
-}
-
-AccountMetadata_GetFlag(instance, fileName, flag, ByRef found) {
-    found := false
-
-    filePath := A_ScriptDir . "\..\Accounts\Saved\" . instance . "\" . fileName
-    if (!FileExist(filePath))
-        filePath := ""
-
-    account := AccountMetadata_Get(instance, fileName, filePath)
-    if (IsObject(account["flags"]) && account["flags"].HasKey(flag)) {
-        found := true
-        return account["flags"][flag]["value"] ? true : false
-    }
-
-    return false
 }
 
 AccountMetadata_ClearFlagEverywhere(flag) {

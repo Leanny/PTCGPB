@@ -24,22 +24,15 @@ DetectSixCardPack() {
 
     imagePath := A_ScriptDir . "\Needles\"
 
-    pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
-
     ; Look for 6cardpackindicator.png (background element visible only in 5-card packs)
     Path = %imagePath%6cardpackindicator.png
     if (FileExist(Path)) {
         pNeedle := GetNeedle(Path)
-        vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, 228, 324, 248, 351, searchVariation)
-        if (vRet = 1) {
-            ; Found the check image, so this is a 5-card pack
-            Gdip_DisposeImage(pBitmap)
+        vRet := ImageSearchClient(pNeedle, 228, 324, 248, 351, searchVariation, vPosXY)
+        if (vRet = 1)
             return false  ; Return false = 5-card pack
-        }
     }
 
-    ; Did not find check image, so this must be a 6-card pack
-    Gdip_DisposeImage(pBitmap)
     return true  ; Return true = 6-card pack
 }
 
@@ -56,52 +49,17 @@ DetectFourCardPack() {
 }
 
 CheckCardLoading(totalCardsInPack){
+    ; Returns true once the cards of ANY known layout (1-6 cards) have settled.
+    ; totalCardsInPack is only used for logging: the real count can differ
+    ; (e.g. bonus cards handed out after the opening).
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    count := 0
-    if (totalCardsInPack = 1) {
-        ; Single card (e.g. special pack): centered, bottom edge at y~338
-        borderCoords := [[128, 337, 148, 339]] ; Card 1
-    } else if (totalCardsInPack = 4) {
-        borderCoords := [[96, 279, 116, 281]  ; Card 1
-            ,[181, 279, 201, 281] ; Card 2
-            ,[96, 394, 116, 396] ; Card 3
-            ,[181, 394, 201, 396]] ; Card 4
-    } else if (totalCardsInPack = 6) {
-        borderCoords := [[56, 279, 76, 281]   ; Top row card 1
-            ,[139, 279, 159, 281] ; Top row card 2
-            ,[222, 279, 242, 281] ; Top row card 3
-            ,[56, 394, 76, 396]   ; Bottom row card 1
-            ,[139, 394, 159, 396] ; Bottom row card 2
-            ,[222, 394, 242, 396]] ; Bottom row card 3
-    } else {
-        ; 5-card pack
-        borderCoords := [[56, 279, 76, 281] ; Card 1
-            ,[139, 279, 159, 281] ; Card 2
-            ,[222, 279, 242, 281] ; Card 3
-            ,[96, 394, 116, 396] ; Card 4
-            ,[181, 394, 201, 396]] ; Card 5
-    }
+    loadedCount := CardLoading_FindLoadedLayout(0)
 
-    pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
-    bias := MuMuBias()
-    for index, value in borderCoords {
-        coords := borderCoords[A_Index]
-        imageName := "lag" . A_Index
-
-        Path := A_ScriptDir . "\Needles\" . imageName . ".png"
-        if (FileExist(Path)) {
-            pNeedle := GetNeedle(Path)
-            vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, coords[1], coords[2] + bias, coords[3], coords[4]+ bias, 40)
-            if (vRet = 1) {
-                count += 1
-            }
-        }
-    }
-
-    Gdip_DisposeImage(pBitmap)
-    return count
+    if (loadedCount && loadedCount != totalCardsInPack)
+        LogDebug("CheckCardLoading: expected " . totalCardsInPack . " cards, screen shows " . loadedCount, "debug_cards.txt")
+    return loadedCount > 0
 }
 
 ;-------------------------------------------------------------------------------
@@ -115,18 +73,14 @@ AnalysisBorder(totalCardsInPack) {
     loadingBorderCoords := [[121, 269, 154, 272], [121, 297, 154, 300]]
     pBitmap := 0
     Loop, {
-        pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
         Path := A_ScriptDir . "\Needles\LoadingBox.png"
         if (FileExist(Path)) {
             pNeedle := GetNeedle(Path)
-            vRet1 := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, loadingBorderCoords[1][1], loadingBorderCoords[1][2], loadingBorderCoords[1][3], loadingBorderCoords[1][4], 20)
-            vRet2 := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, loadingBorderCoords[2][1], loadingBorderCoords[2][2], loadingBorderCoords[2][3], loadingBorderCoords[2][4], 20)
+            vRet1 := ImageSearchClient(pNeedle, loadingBorderCoords[1][1], loadingBorderCoords[1][2], loadingBorderCoords[1][3], loadingBorderCoords[1][4], 20, vPosXY)
+            vRet2 := ImageSearchClient(pNeedle, loadingBorderCoords[2][1], loadingBorderCoords[2][2], loadingBorderCoords[2][3], loadingBorderCoords[2][4], 20, vPosXY)
             isExistLoadingBox := vRet1 | vRet2
 
             if(isExistLoadingBox = 0){
-                if(isDevelopment){
-                    ;getDevelopmentScreenShot(totalCardsInPack, pBitmap)
-                }
                 break
             }
             Sleep, 100
@@ -160,7 +114,6 @@ AnalysisBorder(totalCardsInPack) {
             currentPackInfo["TypeCount"][rarityName] := 0
     }
 
-    Gdip_DisposeImage(pBitmap)
     currentPackInfo["isVerified"] := true
     currentPackInfo["totalCardsInPack"] := totalCardsInPack
     return currentPackInfo
@@ -180,19 +133,17 @@ FindCard(prefix) {
         ,[189, 191, 242, 193]
         ,[63, 306, 116, 308]
         ,[146, 306, 199, 308]]
-    pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
     for index, value in borderCoords {
         coords := borderCoords[A_Index]
         Path = %A_ScriptDir%\Needles\%prefix%%A_Index%.png
         if (FileExist(Path)) {
             pNeedle := GetNeedle(Path)
-            vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, coords[1], coords[2], coords[3], coords[4], searchVariation)
+            vRet := ImageSearchClient(pNeedle, coords[1], coords[2], coords[3], coords[4], searchVariation, vPosXY)
             if (vRet = 1) {
                 count += 1
             }
         }
     }
-    Gdip_DisposeImage(pBitmap)
     return count
 }
 
@@ -727,19 +678,19 @@ CheckCardsSimple(result) {
     pack := result.pack
     rarity := result.rarity
 
-    found1Dmnd       := CountOccurances(cards, rarity, 1)
-    found2Dmnd       := CountOccurances(cards, rarity, 2)
-    found3Dmnd       := CountOccurances(cards, rarity, 3)
-    found4Dmnd       := CountOccurances(cards, rarity, 4)
-    found1Star       := CountOccurances(cards, rarity, 7)
-    foundTrainer     := CountOccurances(cards, rarity, 5, "TR_")
-    foundFullArt     := CountOccurances(cards, rarity, 5, "PK_")
-    foundRainbow     := CountOccurances(cards, rarity, 8)
-    foundImmersive   := CountOccurances(cards, rarity, 9)
-    foundCrown       := CountOccurances(cards, rarity, 10)
-    foundShiny1Star  := CountOccurances(cards, rarity, 11)
-    foundShiny2Star  := CountOccurances(cards, rarity, 12)
-    foundRGB         := CountOccurances(cards, rarity, 1000)
+    found1Dmnd       := CountOccurrences(cards, rarity, 1)
+    found2Dmnd       := CountOccurrences(cards, rarity, 2)
+    found3Dmnd       := CountOccurrences(cards, rarity, 3)
+    found4Dmnd       := CountOccurrences(cards, rarity, 4)
+    found1Star       := CountOccurrences(cards, rarity, 7)
+    foundTrainer     := CountOccurrences(cards, rarity, 5, "TR_")
+    foundFullArt     := CountOccurrences(cards, rarity, 5, "PK_")
+    foundRainbow     := CountOccurrences(cards, rarity, 8)
+    foundImmersive   := CountOccurrences(cards, rarity, 9)
+    foundCrown       := CountOccurrences(cards, rarity, 10)
+    foundShiny1Star  := CountOccurrences(cards, rarity, 11)
+    foundShiny2Star  := CountOccurrences(cards, rarity, 12)
+    foundRGB         := CountOccurrences(cards, rarity, 13)
 
     Wishlist_EnsureFresh()
     wishlistMap      := session.get("wishlistMap")
@@ -978,7 +929,7 @@ FilterCardsByS4T(cards, rarity) {
             continue
         }
 
-        if (r = 1000) {
+        if (r = 13) {
             if (botConfig.get("s4tRGB") = 1)
                 filteredCards.Push(c)
             continue
@@ -1025,7 +976,7 @@ ProcessPendingTradeables() {
     session.set("s4tPendingTradeables", [])
 }
 
-CountOccurances(cards, rarity, value, prefix := "") {
+CountOccurrences(cards, rarity, value, prefix := "") {
     count := 0
     total := cards.MaxIndex()
 

@@ -13,7 +13,7 @@
 ;
 ; Dependencies: MumuHelper.ahk (getMuMuFolder); do not call LogToFile here - use AppendGPlog for GPlog.txt
 ;   (Utils is #included by LaunchAllMumu.ahk without Logging.ahk).
-; Used by: Multiple modules throughout 1.ahk
+; Used by: Multiple modules throughout BotBase.ahk
 ;===============================================================================
 
 #Include *i MumuHelper.ahk
@@ -24,19 +24,16 @@
 ; Delay - Configurable delay based on global Delay setting
 ;-------------------------------------------------------------------------------
 Delay(n) {
-    prof := Prof_Scope(A_ThisFunc)
+    prof := Prof_ScopeWithCaller(A_ThisFunc)
     global botConfig
     msTime := botConfig.get("Delay") * n
     Sleep, msTime
 }
 
 DelayH(ms) {
-    prof := Prof_Scope(A_ThisFunc)
-    StartTime := A_TickCount
-
-    while (A_TickCount - StartTime < ms) {
-        Sleep, 10
-    }
+    prof := Prof_ScopeWithCaller(A_ThisFunc)
+    if (ms > 0)
+        Sleep, %ms%
 }
 ;-------------------------------------------------------------------------------
 ; MonthToDays - Convert month number to days elapsed in year
@@ -678,10 +675,34 @@ CmdRet(sCmd, callBackFuncObj := "", encoding := "") {
         throw "CreateProcess is failed"
     }
     DllCall("CloseHandle", "Ptr", hPipeWrite)
-    VarSetCapacity(sTemp, 4096), nSize := 0
-    while DllCall("ReadFile", "Ptr", hPipeRead, "Ptr", &sTemp, "UInt", 4096, "UIntP", nSize, "UInt", 0) {
-        sOutput .= stdOut := StrGet(&sTemp, nSize, encoding)
-        ( callBackFuncObj && callBackFuncObj.Call(stdOut) )
+
+    ; Watch the child process instead of waiting for the pipe to close: a background process
+    ; it spawned (e.g. the adb server) can inherit the write end and keep it open forever.
+    ; Exit state is sampled before draining, so all output written before exit is read.
+    hProcess := NumGet(PROCESS_INFORMATION)
+    VarSetCapacity(sTemp, 4096)
+    Loop {
+        exited := (DllCall("WaitForSingleObject", "Ptr", hProcess, "UInt", 0, "UInt") = 0)
+        pipeOpen := true
+        Loop {
+            avail := 0
+            if !DllCall("PeekNamedPipe", "Ptr", hPipeRead, "Ptr", 0, "UInt", 0, "Ptr", 0, "UIntP", avail, "Ptr", 0) {
+                pipeOpen := false   ; every writer closed the pipe
+                break
+            }
+            if (avail = 0)
+                break
+            nSize := 0
+            if !DllCall("ReadFile", "Ptr", hPipeRead, "Ptr", &sTemp, "UInt", (avail < 4096 ? avail : 4096), "UIntP", nSize, "Ptr", 0) {
+                pipeOpen := false
+                break
+            }
+            sOutput .= stdOut := StrGet(&sTemp, nSize, encoding)
+            ( callBackFuncObj && callBackFuncObj.Call(stdOut) )
+        }
+        if (exited || !pipeOpen)
+            break
+        DllCall("WaitForSingleObject", "Ptr", hProcess, "UInt", 15, "UInt")
     }
     DllCall("CloseHandle", "Ptr", NumGet(PROCESS_INFORMATION))
     DllCall("CloseHandle", "Ptr", NumGet(PROCESS_INFORMATION, A_PtrSize))
@@ -700,10 +721,6 @@ writeMetricEpoch(scriptName, metricName) {
     iniPath := GetScriptIniPathByName(scriptName)
     IniWrite, %now%, %iniPath%, Metrics, %metricName%
     return now
-}
-
-writeLastEndEpoch(scriptName) {
-    return writeMetricEpoch(scriptName, "LastEndEpoch")
 }
 
 writeLastStartEpoch(scriptName) {
@@ -754,14 +771,6 @@ clearLastActivityEpoch(scriptName) {
     return 0
 }
 
-SerializeArray(arr) {
-    str := ""
-    for index, value in arr {
-        str .= index . ":" . value . ", "
-    }
-    return RTrim(str, ",")
-}
-
 restartInstance(){
     prof := Prof_Scope(A_ThisFunc)
     global session
@@ -774,26 +783,62 @@ restartInstance(){
     Sleep, 5000
 }
 
-GetVRAMByScriptName(scriptName) {
-    prof := Prof_Scope(A_ThisFunc)
-    mumuFolder := getMuMuFolder()
+; PID of the instance's MuMuVMMHeadless.exe. The WMI process scan behind it takes ~400ms,
+; so the PID is cached until that process exits (for example after an instance restart).
+GetMuMuVMProcessId(scriptName) {
+    static cache := {}, missCache := {}
 
+    if (cache.HasKey(scriptName)) {
+        cachedPID := cache[scriptName]
+        Process, Exist, %cachedPID%
+        if (ErrorLevel = cachedPID)
+            return cachedPID
+        cache.Delete(scriptName)
+    }
+
+    ; Don't repeat the slow WMI scan on every call when the VM wasn't found.
+    if (missCache.HasKey(scriptName) && A_TickCount - missCache[scriptName] < 60000)
+        return 0
+
+    mumuFolder := getMuMuFolder()
     mumuInstanceNo := getMumuInstanceNum(scriptName, mumuFolder)
-    TargetProcessName := "MuMuVMMHeadless.exe"
-    TargetFolder := "MuMuPlayerGlobal-12.0-" . mumuInstanceNo . " -"
+
+    ; The VM name is MuMuPlayerGlobal-<android>-<n> (12.0 = Android 12, 15.0 = Android 15).
+    ; Android 12 VMs run in MuMuVMMHeadless.exe ("--comment <vm> --startvm"), which
+    ; holds the GPU memory. Android 15 VMs have no headless process: the GPU memory
+    ; sits in MuMuNxDevice.exe ("--vm <vm>"). Android 12 VMs also have a
+    ; MuMuNxDevice.exe, so the headless process wins when both exist.
+    vmPattern := "i)MuMuPlayer(Global)?-\d+\.\d+-" . mumuInstanceNo . "(\s|""|$)"
 
     objWMIService := ComObjGet("winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2")
-    TargetPID := 0
-    processQuery := "SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name = '" TargetProcessName "'"
+    headlessPID := 0, devicePID := 0
+    processQuery := "SELECT ProcessId, Name, CommandLine FROM Win32_Process WHERE Name = 'MuMuVMMHeadless.exe' OR Name = 'MuMuNxDevice.exe'"
     colProcesses := objWMIService.ExecQuery(processQuery)
 
     for objProcess in colProcesses {
-        if InStr(objProcess.CommandLine, TargetFolder) {
-            TargetPID := objProcess.ProcessId
-            break
-        }
+        if (mumuInstanceNo = "" || !RegExMatch(objProcess.CommandLine, vmPattern))
+            continue
+        if (objProcess.Name = "MuMuVMMHeadless.exe")
+            headlessPID := objProcess.ProcessId
+        else if (!devicePID)
+            devicePID := objProcess.ProcessId
     }
 
+    TargetPID := headlessPID ? headlessPID : devicePID
+    if (TargetPID) {
+        cache[scriptName] := TargetPID
+        missCache.Delete(scriptName)
+    } else {
+        missCache[scriptName] := A_TickCount
+    }
+    return TargetPID
+}
+
+GetVRAMByScriptName(scriptName) {
+    prof := Prof_Scope(A_ThisFunc)
+    TargetPID := GetMuMuVMProcessId(scriptName)
+    if (!TargetPID)
+        return 0
     VRAM_Result := GetGPUProcessMemory(TargetPID)
 
     if (VRAM_Result != "")
@@ -946,15 +991,10 @@ GetGPUProcessMemory(pid) {
         return {"Usage":Round(gpuMemValue / 1024 / 1024 / 1024, 2), "Mode":mode}
 }
 
-getScreenHandle(ParentTitle){
-    WinGet, ControlList, ControlList, %ParentTitle%
-    Loop, Parse, ControlList, `n
-    {
-        ControlGet, hCtrl, Hwnd,, %A_LoopField%, %ParentTitle%
-        if (A_LoopField = "nemuwin1") {
-            return hCtrl
-        }
-    }
+MoveMuMuWindow(winSpec, x, y, w, h) {
+    WinMove, %winSpec%, , % x - 2, % y - 2, % w + 4, % h + 4
+    Sleep, 100
+    WinMove, %winSpec%, , %x%, %y%, %w%, %h%
 }
 
 FixInstanceScreen(instanceNo){
@@ -1105,6 +1145,342 @@ HasVal(haystack, needle) {
     return 0
 }
 
+; Fast screen capture (RegionCap.dll) is off until RegionCap_SelfTest() has found a capture method that
+; returns real pixels on this machine. BotBase.ahk runs the test only when the Tools & System setting
+; useFastScreenCapture is on (default off); scripts that never run it always use the full-window capture.
+; g_regionCapMode: 0 = off, 1 = WGC, 2 = DwmGetDxSharedSurface, 3 = DLL default order (DLL without HC_SetMode).
+FastScreenCaptureEnabled() {
+    global g_regionCapMode
+    return (g_regionCapMode > 0)
+}
+
+; GraphicsCaptureItem CreateForWindow (WGC on a window) needs Windows 10 1903, build 18362.
+RegionCap_WgcSupportedOS() {
+    ver := StrSplit(A_OSVersion, ".")
+    if (ver[1] > 10)
+        return true
+    return (ver[1] = 10 && ver[3] >= 18362)
+}
+
+; Loads RegionCap.dll once. "" when it is missing or can't be loaded.
+RegionCap_LoadDll() {
+    static path := "", tried := false
+    if (tried)
+        return path
+    tried := true
+    candidate := A_ScriptDir . "\Include\RegionCap.dll"
+    if (!FileExist(candidate))
+        candidate := A_ScriptDir . "\Scripts\Include\RegionCap.dll"
+    if (FileExist(candidate) && DllCall("LoadLibrary", "Str", candidate, "Ptr"))
+        path := candidate
+    return path
+}
+
+; RegionCap.dll copies one client rectangle from MuMu's own surface.
+; Returns "" while fast capture is off or the DLL can't be loaded; callers then use the full-window fallback.
+RegionCap_DllPath() {
+    if (!FastScreenCaptureEnabled())
+        return ""
+    return RegionCap_LoadDll()
+}
+
+; Finds out which RegionCap.dll method gives a real picture of the MuMu window on this machine and turns
+; fast capture on with it (WGC preferred). On some setups a method reports success but returns MuMu's blank
+; placeholder (plain white, see regioncap.png) or black, so each method copies random rectangles of the
+; client area and the result is compared with a PrintWindow capture of the same rectangle.
+; Returns the chosen g_regionCapMode (0 = none works, full-window capture is used).
+RegionCap_SelfTest(hwnd) {
+    global g_regionCapMode
+    g_regionCapMode := 0
+    infoFn := IsFunc("LogInfo") ? "LogInfo" : ""
+    warnFn := IsFunc("LogWarn") ? "LogWarn" : ""
+    dll := RegionCap_LoadDll()
+    if (!dll) {
+        if (warnFn)
+            %warnFn%("Fast screen capture test: RegionCap.dll missing or not loadable; using full window capture")
+        return 0
+    }
+    if (!hwnd) {
+        if (warnFn)
+            %warnFn%("Fast screen capture test: MuMu window not found; using full window capture")
+        return 0
+    }
+
+    ; Old DLL builds have no HC_SetMode: the two methods can't be told apart, so test the DLL's own order.
+    hasSetMode := false
+    try hasSetMode := (DllCall(dll . "\HC_SetMode", "int", 0, "int") = 1 && !ErrorLevel)
+    if (!hasSetMode) {
+        if (warnFn)
+            %warnFn%("Fast screen capture test: RegionCap.dll has no HC_SetMode; testing the default method order only")
+        methods := [{mode: 3, name: "default order"}]
+    } else {
+        methods := []
+        if (RegionCap_WgcSupportedOS())
+            methods.Push({mode: 1, name: "WGC"})
+        else if (infoFn)
+            %infoFn%("Fast screen capture test: WGC skipped, needs Windows build 18362+ (OS=" . A_OSVersion . ")")
+        methods.Push({mode: 2, name: "DwmGetDxSharedSurface"})
+    }
+
+    for idx, m in methods {
+        if (hasSetMode)
+            DllCall(dll . "\HC_SetMode", "int", m.mode, "int")
+        result := RegionCap_TestMethod(dll, hwnd)
+        if (infoFn)
+            %infoFn%("Fast screen capture test: " . m.name . " -> " . result.text)
+        if (result.ok) {
+            g_regionCapMode := m.mode
+            if (infoFn)
+                %infoFn%("Fast screen capture enabled with " . m.name . " (OS=" . A_OSVersion . ")")
+            return g_regionCapMode
+        }
+    }
+    if (hasSetMode)
+        DllCall(dll . "\HC_SetMode", "int", 2, "int") ; stop a WGC session the test may have left running
+    if (warnFn)
+        %warnFn%("Fast screen capture: no method returned a real picture (OS=" . A_OSVersion . "); using full window capture")
+    return 0
+}
+
+; Up to 5 random rectangles; for each, a PrintWindow reference first (skipped when the reference itself is
+; plain, e.g. a black loading screen), then the method's copy, which passes when it is not plain and at least
+; half of its sampled pixels match the reference. A method passes when 2 rectangles in a row pass and fails
+; on the first rectangle it gets wrong.
+RegionCap_TestMethod(dll, hwnd) {
+    VarSetCapacity(rc, 16, 0)
+    DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)
+    clientW := NumGet(rc, 8, "int"), clientH := NumGet(rc, 12, "int")
+    if (clientW < 40 || clientH < 40)
+        return {ok: false, text: "client area too small (" . clientW . "x" . clientH . ")"}
+
+    passes := 0, tested := 0, text := ""
+    Loop, 5 {
+        w := clientW // 2, h := clientH // 3
+        Random, x, 0, clientW - w
+        Random, y, 0, clientH - h
+        rect := x . "," . y . " " . w . "x" . h
+
+        if (!RegionCap_PrintWindowRect(hwnd, x, y, w, h, ref)) {
+            text := "PrintWindow reference failed"
+            continue
+        }
+        if (RegionCap_IsPlain(ref, w, h)) {
+            text := "reference at " . rect . " is plain, trying another rectangle"
+            Sleep, 300
+            continue
+        }
+
+        VarSetCapacity(buf, w * h * 4, 0)
+        copied := false
+        Loop, 3 { ; WGC needs a moment for the first frame after its session starts
+            if (DllCall(dll . "\HC_Copy", "ptr", hwnd, "int", x, "int", y, "int", w, "int", h, "ptr", &buf, "int", w * 4, "int")) {
+                copied := true
+                break
+            }
+            Sleep, 200
+        }
+        tested++
+        if (!copied)
+            return {ok: false, text: "HC_Copy failed at " . rect . " (HC_Last=" . DllCall(dll . "\HC_Last", "int") . ")"}
+        if (RegionCap_IsPlain(buf, w, h))
+            return {ok: false, text: "blank picture at " . rect . " (color 0x" . Format("{:06X}", NumGet(buf, 0, "uint") & 0xFFFFFF) . ")"}
+        match := RegionCap_MatchRatio(buf, ref, w, h)
+        if (match < 0.5)
+            return {ok: false, text: "picture at " . rect . " differs from PrintWindow (" . Round(match * 100) . "% match)"}
+        passes++
+        text := "ok, " . passes . " rectangle(s), last " . rect . " " . Round(match * 100) . "% match"
+        if (passes >= 2)
+            return {ok: true, text: text}
+    }
+    if (passes > 0)
+        return {ok: true, text: text}
+    return {ok: false, text: tested ? text : "inconclusive: " . text}
+}
+
+; PrintWindow of the client area, rectangle [x,y,w,h] copied into ByRef out as 32bpp top-down rows.
+RegionCap_PrintWindowRect(hwnd, x, y, w, h, ByRef out) {
+    VarSetCapacity(rc, 16, 0)
+    DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)
+    cw := NumGet(rc, 8, "int"), ch := NumGet(rc, 12, "int")
+    if (x + w > cw || y + h > ch)
+        return false
+    hdc := DllCall("CreateCompatibleDC", "ptr", 0, "ptr")
+    VarSetCapacity(bi, 40, 0)
+    NumPut(40, bi, 0, "uint"), NumPut(cw, bi, 4, "uint"), NumPut(-ch, bi, 8, "int")
+    NumPut(1, bi, 12, "ushort"), NumPut(32, bi, 14, "ushort")
+    hbm := DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr")
+    obm := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
+    ok := DllCall("PrintWindow", "ptr", hwnd, "ptr", hdc, "uint", 0x3) ; PW_CLIENTONLY | PW_RENDERFULLCONTENT
+    if (ok) {
+        VarSetCapacity(out, w * h * 4, 0)
+        Loop, % h
+            DllCall("RtlMoveMemory", "ptr", &out + (A_Index - 1) * w * 4, "ptr", bits + ((y + A_Index - 1) * cw + x) * 4, "uptr", w * 4)
+    }
+    DllCall("SelectObject", "ptr", hdc, "ptr", obm)
+    DllCall("DeleteObject", "ptr", hbm)
+    DllCall("DeleteDC", "ptr", hdc)
+    return ok
+}
+
+; True when (almost) every sampled pixel has the same color: MuMu's blank placeholder, a black frame,
+; or a reference rectangle without anything to compare.
+RegionCap_IsPlain(ByRef buf, w, h) {
+    first := NumGet(buf, 0, "uint") & 0xFFFFFF
+    total := 0, diff := 0
+    stepX := w // 24 ? w // 24 : 1, stepY := h // 24 ? h // 24 : 1
+    y := 0
+    while (y < h) {
+        x := 0
+        while (x < w) {
+            total++
+            if (RegionCap_ColorDist(NumGet(buf, (y * w + x) * 4, "uint"), first) > 30)
+                diff++
+            x += stepX
+        }
+        y += stepY
+    }
+    return (diff < total * 0.02)
+}
+
+; Share of sampled pixels whose color is close in both captures (alpha ignored).
+RegionCap_MatchRatio(ByRef a, ByRef b, w, h) {
+    total := 0, same := 0
+    stepX := w // 24 ? w // 24 : 1, stepY := h // 24 ? h // 24 : 1
+    y := 0
+    while (y < h) {
+        x := 0
+        while (x < w) {
+            off := (y * w + x) * 4
+            total++
+            if (RegionCap_ColorDist(NumGet(a, off, "uint"), NumGet(b, off, "uint")) <= 40)
+                same++
+            x += stepX
+        }
+        y += stepY
+    }
+    return total ? same / total : 0
+}
+
+RegionCap_ColorDist(c1, c2) {
+    return Abs((c1 & 0xFF) - (c2 & 0xFF)) + Abs(((c1 >> 8) & 0xFF) - ((c2 >> 8) & 0xFF)) + Abs(((c1 >> 16) & 0xFF) - ((c2 >> 16) & 0xFF))
+}
+
+; Owned GDI+ bitmap of client pixels [x1,y1]..[x2,y2] inclusive. 0 on failure.
+CaptureClientBitmap(hwnd, x1, y1, x2, y2) {
+    static hdc := 0, hbm := 0, obm := 0, bits := 0, cw := 0, ch := 0
+    dll := RegionCap_DllPath()
+    if (!dll || !hwnd)
+        return 0
+    VarSetCapacity(rc, 16, 0)
+    DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)
+    clientW := NumGet(rc, 8, "int"), clientH := NumGet(rc, 12, "int")
+    if (x1 < 0)
+        x1 := 0
+    if (y1 < 0)
+        y1 := 0
+    if (x2 > clientW - 1)
+        x2 := clientW - 1
+    if (y2 > clientH - 1)
+        y2 := clientH - 1
+    w := x2 - x1 + 1, h := y2 - y1 + 1
+    if (w < 2 || h < 2)
+        return 0
+    if (w != cw || h != ch) {
+        if (hdc) {
+            DllCall("SelectObject", "ptr", hdc, "ptr", obm)
+            DllCall("DeleteObject", "ptr", hbm)
+            DllCall("DeleteDC", "ptr", hdc)
+        }
+        hdc := DllCall("CreateCompatibleDC", "ptr", 0, "ptr")
+        VarSetCapacity(bi, 40, 0)
+        NumPut(40, bi, 0, "uint"), NumPut(w, bi, 4, "uint"), NumPut(-h, bi, 8, "int")
+        NumPut(1, bi, 12, "ushort"), NumPut(32, bi, 14, "ushort"), NumPut(0, bi, 16, "uint")
+        hbm := DllCall("CreateDIBSection", "ptr", hdc, "ptr", &bi, "uint", 0, "ptr*", bits:=0, "ptr", 0, "uint", 0, "ptr")
+        obm := DllCall("SelectObject", "ptr", hdc, "ptr", hbm, "ptr")
+        cw := w, ch := h
+    }
+    if (!DllCall(dll . "\HC_Copy", "ptr", hwnd, "int", x1, "int", y1, "int", w, "int", h, "ptr", bits, "int", w * 4, "int"))
+        return 0
+    DllCall("gdiplus\GdipCreateBitmapFromHBITMAP", "ptr", hbm, "ptr", 0, "ptr*", pBitmap:=0)
+    return pBitmap
+}
+
+; Same result as Gdip_ImageSearch on a full-window capture, reading only the rect.
+; pNeedle is a GetNeedle() object or a raw bitmap pointer. yBias defaults to MuMuBias().
+; instances 0 finds every match. Returned points are in full-window coordinates.
+ImageSearchClient(pNeedle, x1, y1, x2, y2, variation, ByRef outPos, yBias := "", instances := 1, hwnd := "") {
+    global session
+    if (yBias = "")
+        yBias := MuMuBias()
+    y1 += yBias
+    y2 += yBias
+    needleBmp := IsObject(pNeedle) ? pNeedle.needle : pNeedle
+    if (hwnd = "")
+        hwnd := getMuMuHwnd(session.get("winTitle"))
+    VarSetCapacity(rc, 16, 0)
+    DllCall("GetClientRect", "ptr", hwnd, "ptr", &rc)
+    clientW := NumGet(rc, 8, "int"), clientH := NumGet(rc, 12, "int")
+    if (x1 < 0)
+        x1 := 0
+    if (y1 < 0)
+        y1 := 0
+    if (x2 > clientW - 1)
+        x2 := clientW - 1
+    if (y2 > clientH - 1)
+        y2 := clientH - 1
+    ; Shared full-client frame (owned by the cache, do not dispose here). Uses RegionCap.dll
+    ; fast capture via from_window() with a persistent full-client DIBSection (0 GDI reallocs),
+    ; falling back to PrintWindow if fast capture is off or unavailable. One capture serves the
+    ; needle, error popups and secondary checks of a pass instead of one capture per search.
+    pBitmap := ImageFrameCache_Get(hwnd)
+    if (!pBitmap)
+        return 0
+    searchFn := "Gdip_ImageSearch"
+    vRet := %searchFn%(pBitmap, needleBmp, outPos, x1, y1, x2, y2, variation, "", 1, instances)
+    return vRet
+}
+
+; Full-window frame cache for ImageSearchClient (uses RegionCap.dll fast capture when enabled,
+; or PrintWindow fallback). A frame is reused for up to maxAgeMs and dropped on every input
+; (ImageFrameCache_Invalidate is called by adbClick, adbInputEvent, adbSwipe, adbInput and
+; adbGesture), so a search after a click never sees the screen from before it. Polling loops
+; (100+ ms apart) still get a fresh frame each pass.
+ImageFrameCache_Get(hwnd) {
+    return ImageFrameCache_Op("get", hwnd)
+}
+
+ImageFrameCache_Invalidate() {
+    ImageFrameCache_Op("invalidate")
+}
+
+ImageFrameCache_Op(op, hwnd := 0) {
+    static frame := 0, frameHwnd := 0, frameTick := 0, maxAgeMs := 50
+    disposeFn := "Gdip_DisposeImage"
+
+    if (op = "invalidate") {
+        if (frame)
+            %disposeFn%(frame)
+        frame := 0
+        return 0
+    }
+
+    if (frame && frameHwnd = hwnd && (A_TickCount - frameTick) < maxAgeMs)
+        return frame
+
+    if (frame)
+        %disposeFn%(frame)
+    frame := from_window(hwnd)
+    frameHwnd := hwnd
+    frameTick := A_TickCount
+    return frame
+}
+
+CaptureClientArea(hwnd, x, y, w, h) {
+    if (w < 2 || h < 2)
+        return 0
+    return CaptureClientBitmap(hwnd, x, y, x + w - 1, y + h - 1)
+}
+
 from_window(ByRef image) {
     prof := Prof_Scope(A_ThisFunc)
     ; Thanks tic - https://www.autohotkey.com/boards/viewtopic.php?t=6517
@@ -1121,6 +1497,19 @@ from_window(ByRef image) {
     DllCall("GetClientRect", "ptr", image, "ptr", &Rect)
         , width  := NumGet(Rect, 8, "int")
         , height := NumGet(Rect, 12, "int")
+
+    pFast := CaptureClientBitmap(image, 0, 0, width - 1, height - 1)
+    if (pFast)
+        return pFast
+
+    static warnedRegionCap := false
+    if (!warnedRegionCap && FastScreenCaptureEnabled()) {
+        warnedRegionCap := true
+        if (IsFunc("LogWarn")) {
+            logFn := "LogWarn"
+            %logFn%("Region capture unavailable; falling back to a full window capture")
+        }
+    }
 
     ; struct BITMAPINFOHEADER - https://docs.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader
     hdc := DllCall("CreateCompatibleDC", "ptr", 0, "ptr")
@@ -1196,19 +1585,6 @@ getKeyList(obj, type := "LIST"){
     }
 
     return keyList
-}
-
-IsNumeric(var) {
-    if var is number
-        return true
-    return false
-}
-
-HttpGet(url) {
-    http := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-    http.Open("GET", url, false)
-    http.Send()
-    return http.ResponseText
 }
 
 ExtractJSONValue(json, key1, key2:="", ext:="") {
@@ -1310,14 +1686,6 @@ VersionCompare(v1, v2) {
     }
 
     return 0
-}
-
-ShowCustomToolTip(text, x, y) {
-    ToolTip, % text, % x, % y
-}
-
-HideCustomToolTip() {
-    ToolTip
 }
 
 generateStatusText(){

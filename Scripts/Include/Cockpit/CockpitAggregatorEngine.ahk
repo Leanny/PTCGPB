@@ -803,8 +803,14 @@ Agg_ReadSessionMarker() {
     return out
 }
 
-Agg_SaveRuntimeState() {
+Agg_SaveRuntimeState(force := false) {
     global g_aggState, g_aggSessionStartEpoch, g_aggSessionId, g_aggLastShiftEpoch, g_aggLastMode
+    static lastSaveTick := 0
+
+    nowTick := A_TickCount
+    if (!force && lastSaveTick && (nowTick - lastSaveTick) < 5000)
+        return
+    lastSaveTick := nowTick
 
     ; Single atomic rewrite: this runs every tick, and one IniWrite per key
     ; means one full file rewrite + flush per key (130+ with 8 instances).

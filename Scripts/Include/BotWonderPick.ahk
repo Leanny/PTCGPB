@@ -15,6 +15,41 @@ TryWonderPickDexSwipeRegister() {
     return true
 }
 
+; Inspect the upper interior band (above button text in all languages) of the
+; right confirm button on the Wonder Pick modal.
+;   - Cyan fill (pulses between B-R 106..187): "ok" (enough stamina)
+;   - White fill (B-R 13..15): "recover" (no stamina left)
+; Returns "" if the screen is mid-transition or unrecognizable.
+WonderPick_ConfirmButtonState() {
+    global session
+
+    hwnd := getMuMuHwnd(session.get("winTitle"))
+    if (!hwnd)
+        return ""
+    pBitmap := ImageFrameCache_Get(hwnd)
+    if (!pBitmap)
+        return ""
+
+    y := 452 + MuMuBias()
+    cyanCount := 0
+    whiteCount := 0
+    for _, x in [159, 203, 246] {
+        argb := Gdip_GetPixel(pBitmap, x, y)
+        r := (argb >> 16) & 0xFF
+        g := (argb >> 8) & 0xFF
+        b := argb & 0xFF
+        if (b >= 200 && g >= 170 && (b - r) >= 60)
+            cyanCount++
+        else if (r >= 205 && g >= 215 && b >= 220 && (b - r) <= 40)
+            whiteCount++
+    }
+    if (cyanCount >= 2)
+        return "ok"
+    if (whiteCount >= 2)
+        return "recover"
+    return ""
+}
+
 DoWonderPickOnly() {
     global session
 
@@ -26,9 +61,8 @@ DoWonderPickOnly() {
         InitPackOpening()
     }
 
-    if(session.get("setSpeed") > 1) {
-        SetGameSpeed(1)
-    }
+    SetGameSpeed(1)
+
     Loop {
         if (TryWonderPickDexSwipeRegister()) {
             pickAlreadyRevealed := true
@@ -36,26 +70,25 @@ DoWonderPickOnly() {
         }
         adbClick_wbb(30, 390) ; first wonderpick slot
         adbClick_wbb(250, 460) ; backup, second wonderpick slot
-        if(FindOrLoseImage("WonderPick_NoEnergy", 0, failSafeTime)) {
-            ; todo: this needs to be fixed for other languages
-            Sleep, 2000
-            CreateStatusMessage("No WonderPick Energy left!",,,, false)
-            Sleep, 2000
-            adbClick_wbb(137, 505)
-            Sleep, 2000
-            adbClick_wbb(35, 515)
-            Sleep, 4000
-            SetWonderPickMetadataFlag()
-            return
-        }
         if(FindOrLoseImage("WonderPick_WonderPickButtonInHome", 1, failSafeTime)) {
-            if(FindOrLoseImage("WonderPick_EnergyStatusAfterSelect", 0, failSafeTime)){
-                adbClick_wbb(198, 456)
-                Delay(3)
-                if(session.get("setSpeed") = 3) {
+            if(FindOrLoseImage("WonderPick_EnergyStatusAfterSelect", 0, failSafeTime)) {
+                btnState := WonderPick_ConfirmButtonState()
+                if (btnState = "recover") {
+                    Sleep, 2000
+                    CreateStatusMessage("No WonderPick Energy left!",,,, false)
+                    Sleep, 2000
+                    adbClick_wbb(137, 505)
+                    Sleep, 2000
+                    adbClick_wbb(35, 515)
+                    Sleep, 4000
+                    SetWonderPickMetadataFlag()
+                    return
+                }
+                if (btnState = "ok") {
+                    adbClick_wbb(198, 456)
+                    Delay(3)
                     SetGameSpeed(3)
                 }
-
             }
             if(FindOrLoseImage("WonderPick_SelectCards", 0, failSafeTime))
                 break
@@ -64,9 +97,8 @@ DoWonderPickOnly() {
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Waiting for WonderPick`n(" . failSafeTime . "/45 seconds)")
     }
-    if(session.get("setSpeed") = 3) {
-        SetGameSpeed(3)
-    }
+    SetGameSpeed(3)
+
     if (!pickAlreadyRevealed) {
         Sleep, 300
         if(botConfig.get("slowMotion"))
@@ -88,52 +120,9 @@ DoWonderPickOnly() {
         }
     }
     session.set("failSafe", A_TickCount)
-    failSafeTime := 0
     ;TODO thanks and wonder pick 5 times for missions
-    Loop {
-        if (TryWonderPickDexSwipeRegister()) {
-            failSafeTime := 0
-            continue
-        }
-        adbClick(142, 122)
-        Delay(1)
-        adbClick_wbb(146, 494)
-        Delay(1)
-        if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, failSafeTime) || FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, failSafeTime))
-            break
-        if(FindOrLoseImage("WonderPick_SelectCards", 0, failSafeTime)) {
-            adbClick_wbb(183, 350) ; click card
-        }
-        Delay(1)
-        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-        CreateStatusMessage("Waiting for Shop`n(" . failSafeTime . "/45 seconds)")
-    }
-
-    session.set("failSafe", A_TickCount)
-    failSafeTime := 0
-    Loop {
-        Delay(1)
-        if (TryWonderPickDexSwipeRegister()) {
-            failSafeTime := 0
-            continue
-        }
-        if(FindOrLoseImage("Common_ShopButtonInMain", 0, failSafeTime))
-            break
-        else if(FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, failSafeTime))
-            adbClick_wbb(239, 497)
-        else if(FindOrLoseImage("WonderPick_SelectCards", 0, failSafeTime)) {
-            adbClick_wbb(183, 350) ; click card
-        }
-        else if(FindOrLoseImage("Common_PopupXButtonInMain", 0, , , true)){
-            adbClick_wbb(137, 480)
-            Delay(1)
-        }
-        else
-            adbInputEvent("111") ;send ESC
-        Delay(4)
-        failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-        CreateStatusMessage("Waiting for Shop`n(" . failSafeTime . "/45 seconds)")
-    }
+    TryWonderPickDexSwipeRegister()
+    GoToMain()
     result := EvaluatePack()
     if (result) {
         LogToCardDatabase(result)
@@ -164,9 +153,13 @@ DoWonderPick() {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop {
-        ; todo: x check
-        adbClick(261, 478)
-        Sleep, 1000
+        if (FindOrLoseImage("Common_PopupXButtonInMain", 0, , , true)) {
+            adbClick_wbb(137, 480)
+            Delay(1)
+        } else {
+            adbClick(261, 478)
+            Sleep, 1000
+        }
         if FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, failSafeTime)
             break
         else if FindOrLoseImage("Mission_GoToDexButtonIcon", 0, failSafeTime)

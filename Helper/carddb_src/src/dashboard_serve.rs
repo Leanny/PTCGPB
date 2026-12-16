@@ -2,23 +2,23 @@ use anyhow::{Context, Result};
 use axum::{
     body::Body,
     extract::{Query, Request, State},
-    http::{header, StatusCode},
+    http::{header, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{any, get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::Mutex as AsyncMutex;
-use tower_http::cors::CorsLayer;
-use std::convert::Infallible;
+use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio_stream::wrappers::ReceiverStream;
-use tower_http::services::ServeDir;
+use tower_http::services::{ServeDir, ServeFile};
 
 use crate::dashboard_db::{
     checkpoint_dashboard_db, ensure_dashboard_db,
@@ -36,17 +36,18 @@ struct ShutdownControl {
 
 impl ShutdownControl {
     fn cancel(&self) {
-        *self.deadline.lock().unwrap() = None;
+        *self.deadline.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn schedule(&self) {
-        *self.deadline.lock().unwrap() = Some(Instant::now() + SHUTDOWN_DELAY);
+        *self.deadline.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Instant::now() + SHUTDOWN_DELAY);
     }
 
     fn is_due(&self) -> bool {
         self.deadline
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .is_some_and(|deadline| Instant::now() >= deadline)
     }
 }
@@ -54,13 +55,31 @@ impl ShutdownControl {
 #[derive(Clone)]
 pub struct ServeState {
     root: PathBuf,
+    port: u16,
     legacy_port: u16,
     client: reqwest::Client,
     shutdown: ShutdownControl,
+    shutdown_notify: Arc<Notify>,
     db_progress: ProgressHandle,
-    db_ensure_mutex: Arc<AsyncMutex<()>>,
-    sync_mutex: Arc<AsyncMutex<()>>,
+    db_write_mutex: Arc<AsyncMutex<()>>,
     active_row_streams: Arc<AtomicUsize>,
+}
+
+struct RowStreamGuard {
+    counter: Arc<AtomicUsize>,
+}
+
+impl RowStreamGuard {
+    fn new(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Self { counter }
+    }
+}
+
+impl Drop for RowStreamGuard {
+    fn drop(&mut self) {
+        self.counter.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,6 +92,163 @@ struct RowsPageQuery {
 
 fn default_rows_page_limit() -> usize {
     25000
+}
+
+fn is_allowed_host(host: &str, port: u16) -> bool {
+    let lower = host.trim().to_ascii_lowercase();
+    lower == format!("127.0.0.1:{port}") || lower == format!("localhost:{port}")
+}
+
+fn is_same_port_local_origin(origin: &str, port: u16) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    lower == format!("http://127.0.0.1:{port}") || lower == format!("http://localhost:{port}")
+}
+
+fn is_any_local_http_origin(origin: &str) -> bool {
+    let lower = origin.trim().to_ascii_lowercase();
+    let rest = if let Some(r) = lower.strip_prefix("http://127.0.0.1:") {
+        r
+    } else if let Some(r) = lower.strip_prefix("http://localhost:") {
+        r
+    } else {
+        return false;
+    };
+    !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_mutating_method(method: &Method) -> bool {
+    matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    )
+}
+
+async fn local_origin_guard(
+    State(state): State<ServeState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    // 1. DNS rebinding defense: require Host header to match our bound loopback host:port.
+    let host_ok = request
+        .headers()
+        .get(header::HOST)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|h| is_allowed_host(h, state.port));
+    if !host_ok {
+        return json_error_response(StatusCode::FORBIDDEN, "Invalid Host header.");
+    }
+
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+    let sec_fetch_site = request
+        .headers()
+        .get("sec-fetch-site")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_ascii_lowercase());
+    let referer = request
+        .headers()
+        .get(header::REFERER)
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string());
+
+    // 2. CSRF defense on all mutating endpoints: block cross-site / cross-origin requests.
+    if is_mutating_method(&method) {
+        if let Some(site) = sec_fetch_site.as_deref() {
+            if site != "same-origin" && site != "none" {
+                return json_error_response(
+                    StatusCode::FORBIDDEN,
+                    "Cross-site mutating requests are not allowed.",
+                );
+            }
+        }
+        if let Some(orig) = origin.as_deref() {
+            if !is_same_port_local_origin(orig, state.port) {
+                return json_error_response(
+                    StatusCode::FORBIDDEN,
+                    "Cross-origin mutating requests are not allowed.",
+                );
+            }
+        } else if let Some(ref_val) = referer.as_deref() {
+            let lower_ref = ref_val.trim().to_ascii_lowercase();
+            let ok_ref = lower_ref.starts_with(&format!("http://127.0.0.1:{}/", state.port))
+                || lower_ref.starts_with(&format!("http://localhost:{}/", state.port));
+            if !ok_ref {
+                return json_error_response(
+                    StatusCode::FORBIDDEN,
+                    "Cross-origin referer is not allowed.",
+                );
+            }
+        }
+    }
+
+    let mut response = next.run(request).await;
+
+    // 3. Only allow cross-port loopback CORS on read-only /__dashboard/ping
+    //    so the local splash screen can probe server readiness without exposing any data.
+    if method == Method::GET && path == "/__dashboard/ping" {
+        if let Some(orig) = origin.as_deref() {
+            if is_any_local_http_origin(orig) {
+                if let Ok(val) = HeaderValue::from_str(orig) {
+                    response
+                        .headers_mut()
+                        .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
+                    response
+                        .headers_mut()
+                        .insert(header::VARY, HeaderValue::from_static("Origin"));
+                }
+            }
+        }
+    }
+
+    response
+}
+
+fn build_router(state: ServeState) -> Router {
+    let dashboard_html = state
+        .root
+        .join("Accounts")
+        .join("Cards")
+        .join("card_database.html");
+    let card_image_cache_dir = state.root.join("Helper").join("CardImageCache");
+
+    let dashboard_routes = Router::new()
+        .route("/ping", get(ping))
+        .route("/shutdown", post(post_dashboard_shutdown))
+        .route("/ui-prefs", get(get_ui_prefs).post(post_ui_prefs))
+        .route("/database-index/status", get(get_database_index_status))
+        .route("/database-index/ensure", post(post_database_index_ensure))
+        .route("/accounts-summary", get(get_accounts_summary_compat))
+        .route("/dashboard-rows", get(get_dashboard_rows_compat))
+        .route("/dashboard-rows-page", get(get_dashboard_rows_page_compat))
+        .route(
+            "/account-card-marks",
+            get(get_account_card_marks_compat).post(post_account_card_marks_compat),
+        )
+        .route(
+            "/account-trade-marks",
+            get(get_account_card_marks_compat).post(post_account_card_marks_compat),
+        )
+        .fallback(any(proxy_legacy));
+
+    Router::new()
+        .nest("/__dashboard", dashboard_routes)
+        .route("/Helper/cardmap.json", get(get_cardmap))
+        .route_service("/", ServeFile::new(dashboard_html.clone()))
+        .route_service(
+            "/Accounts/Cards/card_database.html",
+            ServeFile::new(dashboard_html),
+        )
+        .nest_service("/Helper/CardImageCache", ServeDir::new(card_image_cache_dir))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            local_origin_guard,
+        ))
+        .with_state(state)
 }
 
 pub async fn run_serve(
@@ -88,60 +264,45 @@ pub async fn run_serve(
         .build()
         .context("Could not create HTTP client")?;
 
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let listener = tokio::net::TcpListener::bind(addr)
+        .await
+        .with_context(|| format!("Could not bind to port {port}"))?;
+    let bound_port = listener.local_addr()?.port();
+
     let state = ServeState {
         root: root.to_path_buf(),
+        port: bound_port,
         legacy_port,
         client,
         shutdown: ShutdownControl::default(),
+        shutdown_notify: Arc::new(Notify::new()),
         db_progress,
-        db_ensure_mutex: Arc::new(AsyncMutex::new(())),
-        sync_mutex: Arc::new(AsyncMutex::new(())),
+        db_write_mutex: Arc::new(AsyncMutex::new(())),
         active_row_streams: Arc::new(AtomicUsize::new(0)),
     };
-
-    let static_files = ServeDir::new(state.root.clone());
-
-    let dashboard_routes = Router::new()
-        .route("/ping", get(ping))
-        .route("/shutdown", post(post_dashboard_shutdown))
-        .route("/ui-prefs", get(get_ui_prefs).post(post_ui_prefs))
-        .route(
-            "/database-index/status",
-            get(get_database_index_status),
-        )
-        .route(
-            "/database-index/ensure",
-            post(post_database_index_ensure),
-        )
-        .route("/accounts-summary", get(get_accounts_summary_compat))
-        .route("/dashboard-rows", get(get_dashboard_rows_compat))
-        .route("/dashboard-rows-page", get(get_dashboard_rows_page_compat))
-        .route("/account-card-marks", get(get_account_card_marks_compat).post(post_account_card_marks_compat))
-        .route("/account-trade-marks", get(get_account_card_marks_compat).post(post_account_card_marks_compat))
-        .fallback(any(proxy_legacy));
 
     spawn_background_sync(state.clone(), background_sync_interval_secs);
     spawn_shutdown_monitor(state.clone());
 
-    let app = Router::new()
-        .nest("/__dashboard", dashboard_routes)
-        .route("/Helper/cardmap.json", get(get_cardmap))
-        .fallback_service(static_files)
-        .layer(CorsLayer::permissive())
-        .with_state(state);
+    let app = build_router(state.clone());
+    let shutdown_notify = state.shutdown_notify.clone();
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    eprintln!("carddb serve listening on http://{addr}");
+    eprintln!("carddb serve listening on http://127.0.0.1:{bound_port}");
     eprintln!("  root: {}", root.display());
     eprintln!("  legacy proxy: http://127.0.0.1:{legacy_port}/__dashboard/*");
 
-    let listener = tokio::net::TcpListener::bind(addr)
-        .await
-        .with_context(|| format!("Could not bind to port {port}"))?;
-
     axum::serve(listener, app)
+        .with_graceful_shutdown(async move {
+            shutdown_notify.notified().await;
+        })
         .await
         .context("HTTP server stopped with error")?;
+
+    // Wait for any in-flight DB write/sync to finish, then checkpoint cleanly before exiting.
+    let _guard = state.db_write_mutex.lock().await;
+    let checkpoint_root = state.root.clone();
+    let _ = tokio::task::spawn_blocking(move || checkpoint_dashboard_db(&checkpoint_root)).await;
     Ok(())
 }
 
@@ -178,7 +339,7 @@ fn spawn_background_sync(state: ServeState, interval_secs: u64) {
             if state.active_row_streams.load(Ordering::SeqCst) > 0 {
                 continue;
             }
-            let _guard = match state.sync_mutex.try_lock() {
+            let _guard = match state.db_write_mutex.try_lock() {
                 Ok(guard) => guard,
                 Err(_) => continue,
             };
@@ -210,7 +371,8 @@ fn spawn_shutdown_monitor(state: ServeState) {
             interval.tick().await;
             if state.shutdown.is_due() {
                 eprintln!("carddb serve shutting down (dashboard closed)");
-                std::process::exit(0);
+                state.shutdown_notify.notify_waiters();
+                break;
             }
         }
     });
@@ -416,7 +578,11 @@ fn active_build_phase(phase: &str) -> bool {
 async fn get_database_index_status(
     State(state): State<ServeState>,
 ) -> Result<Response, AppError> {
-    let live = state.db_progress.lock().unwrap().clone();
+    let live = state
+        .db_progress
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     if active_build_phase(&live.phase) {
         return Ok(json_response(serde_json::to_value(live)?));
     }
@@ -431,11 +597,11 @@ async fn get_database_index_status(
 async fn post_database_index_ensure(
     State(state): State<ServeState>,
 ) -> Result<Response, AppError> {
-    let _guard = state.db_ensure_mutex.lock().await;
+    let _guard = state.db_write_mutex.lock().await;
     let root = state.root.clone();
     let progress = state.db_progress.clone();
     {
-        let mut live = progress.lock().unwrap();
+        let mut live = progress.lock().unwrap_or_else(|e| e.into_inner());
         *live = DashboardDbBuildProgress {
             phase: "starting".into(),
             mode: String::new(),
@@ -452,7 +618,7 @@ async fn post_database_index_ensure(
 }
 
 async fn sync_if_dirty_blocking(state: &ServeState) -> Result<(), AppError> {
-    let _guard = state.sync_mutex.lock().await;
+    let _guard = state.db_write_mutex.lock().await;
     let root = state.root.clone();
     tokio::task::spawn_blocking(move || sync_dashboard_db_if_dirty(&root))
         .await
@@ -489,12 +655,11 @@ async fn get_dashboard_rows_page_compat(
 async fn get_dashboard_rows_compat(State(state): State<ServeState>) -> Result<Response, AppError> {
     sync_if_dirty_blocking(&state).await?;
     let root = state.root.clone();
-    state.active_row_streams.fetch_add(1, Ordering::SeqCst);
-    let active_row_streams = state.active_row_streams.clone();
+    let stream_guard = RowStreamGuard::new(state.active_row_streams.clone());
     let (tx, rx) = tokio::sync::mpsc::channel::<Result<bytes::Bytes, Infallible>>(32);
     tokio::task::spawn_blocking(move || {
+        let _guard = stream_guard;
         let stream_result = stream_dashboard_rows_ndjson(root.clone(), tx);
-        active_row_streams.fetch_sub(1, Ordering::SeqCst);
         if let Err(err) = stream_result {
             eprintln!("dashboard rows stream failed: {err}");
         }
@@ -527,6 +692,18 @@ async fn post_account_card_marks_compat(
     State(state): State<ServeState>,
     request: Request<Body>,
 ) -> Result<Response, AppError> {
+    let is_json = request
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.to_ascii_lowercase().starts_with("application/json"));
+    if !is_json {
+        return Ok(json_error_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type must be application/json.",
+        ));
+    }
+
     let body = axum::body::to_bytes(request.into_body(), 8 * 1024 * 1024)
         .await
         .context("Could not read card marks body")?;
@@ -545,6 +722,7 @@ async fn post_account_card_marks_compat(
             ))
         }
     };
+    let _guard = state.db_write_mutex.lock().await;
     let root = state.root.clone();
     let outcome = tokio::task::spawn_blocking(move || {
         crate::set_account_card_marks_from_payload(&root, payload)
@@ -659,5 +837,195 @@ where
 {
     fn from(err: E) -> Self {
         Self(err.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn make_temp_root(label: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "ptcgpb_serve_test_{}_{}_{}",
+            label,
+            std::process::id(),
+            nanos
+        ));
+        fs::create_dir_all(dir.join("Accounts").join("Cards")).unwrap();
+        fs::create_dir_all(dir.join("Accounts").join("Saved").join("1")).unwrap();
+        fs::create_dir_all(dir.join("Helper").join("CardImageCache")).unwrap();
+        fs::write(dir.join("Settings.ini"), "webhook=https://discord.com/secret").unwrap();
+        fs::write(dir.join("HeartBeat.ini"), "owner=secret").unwrap();
+        fs::write(
+            dir.join("Accounts").join("Saved").join("1").join("acc.xml"),
+            "<deviceAccount>secret</deviceAccount>",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("Accounts").join("Cards").join("card_database.html"),
+            "<!doctype html><title>ok</title>",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("Helper").join("CardImageCache").join("sample.png"),
+            b"\x89PNG\r\n\x1a\n",
+        )
+        .unwrap();
+        dir
+    }
+
+    #[test]
+    fn security_boundaries_static_cors_csrf_and_host_validation() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let root = make_temp_root("security");
+
+        rt.block_on(async {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let shutdown_notify = Arc::new(Notify::new());
+            let state = ServeState {
+                root: root.clone(),
+                port,
+                legacy_port: 1,
+                client: reqwest::Client::new(),
+                shutdown: ShutdownControl::default(),
+                shutdown_notify: shutdown_notify.clone(),
+                db_progress: Arc::new(Mutex::new(DashboardDbBuildProgress::default())),
+                db_write_mutex: Arc::new(AsyncMutex::new(())),
+                active_row_streams: Arc::new(AtomicUsize::new(0)),
+            };
+            let app = build_router(state);
+            let server_notify = shutdown_notify.clone();
+            let server = tokio::spawn(async move {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(async move {
+                        server_notify.notified().await;
+                    })
+                    .await
+                    .unwrap();
+            });
+
+            let client = reqwest::Client::new();
+            let base = format!("http://127.0.0.1:{port}");
+
+            // 1. Sensitive root files must NOT be served
+            for blocked in [
+                "/Settings.ini",
+                "/HeartBeat.ini",
+                "/Accounts/Saved/1/acc.xml",
+                "/Accounts/Cards/.dashboard_ui_prefs.json",
+            ] {
+                let res = client.get(format!("{base}{blocked}")).send().await.unwrap();
+                assert_eq!(res.status(), StatusCode::NOT_FOUND, "path {blocked} should be 404");
+            }
+
+            // 2. Allowed dashboard assets MUST be served, with NO wildcard CORS
+            let html_res = client
+                .get(format!("{base}/Accounts/Cards/card_database.html"))
+                .header(header::ORIGIN, "https://evil.example")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(html_res.status(), StatusCode::OK);
+            assert!(html_res.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+
+            let img_res = client
+                .get(format!("{base}/Helper/CardImageCache/sample.png"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(img_res.status(), StatusCode::OK);
+
+            // 3. DNS rebinding: foreign Host header must be rejected with 403
+            let rebind_res = client
+                .get(format!("{base}/Accounts/Cards/card_database.html"))
+                .header(header::HOST, format!("evil.example:{port}"))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(rebind_res.status(), StatusCode::FORBIDDEN);
+
+            // 4. Cross-origin / cross-site mutating POST must be rejected with 403
+            let csrf_origin = client
+                .post(format!("{base}/__dashboard/shutdown"))
+                .header(header::ORIGIN, "https://evil.example")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(csrf_origin.status(), StatusCode::FORBIDDEN);
+
+            let csrf_fetch_site = client
+                .post(format!("{base}/__dashboard/ui-prefs"))
+                .header("sec-fetch-site", "cross-site")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(r#"{"theme":"light"}"#)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(csrf_fetch_site.status(), StatusCode::FORBIDDEN);
+
+            // 5. Same-origin POST must succeed
+            let ok_prefs = client
+                .post(format!("{base}/__dashboard/ui-prefs"))
+                .header(header::ORIGIN, format!("http://127.0.0.1:{port}"))
+                .header("sec-fetch-site", "same-origin")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(r#"{"theme":"light"}"#)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(ok_prefs.status(), StatusCode::OK);
+
+            // 6. Card-marks requires application/json Content-Type
+            let bad_ct = client
+                .post(format!("{base}/__dashboard/account-card-marks"))
+                .header(header::ORIGIN, format!("http://127.0.0.1:{port}"))
+                .header(header::CONTENT_TYPE, "text/plain")
+                .body("{}")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(bad_ct.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+
+            // 7. Splash screen ping allows loopback Origin only, not external Origin
+            let splash_ping = client
+                .get(format!("{base}/__dashboard/ping"))
+                .header(header::ORIGIN, "http://127.0.0.1:55555")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(splash_ping.status(), StatusCode::NO_CONTENT);
+            assert_eq!(
+                splash_ping
+                    .headers()
+                    .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                    .and_then(|v| v.to_str().ok()),
+                Some("http://127.0.0.1:55555")
+            );
+
+            let evil_ping = client
+                .get(format!("{base}/__dashboard/ping"))
+                .header(header::ORIGIN, "https://evil.example")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(evil_ping.status(), StatusCode::NO_CONTENT);
+            assert!(evil_ping.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN).is_none());
+
+            // 8. Graceful shutdown completes cleanly
+            shutdown_notify.notify_waiters();
+            server.await.unwrap();
+        });
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

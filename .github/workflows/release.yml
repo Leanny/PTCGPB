@@ -47,6 +47,7 @@ jobs:
         shell: pwsh
         run: |
           Push-Location Helper/carddb_src
+          cargo test --target x86_64-pc-windows-msvc
           cargo build --release --target x86_64-pc-windows-msvc
           Pop-Location
           Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/carddb.exe" -Destination Helper/carddb.exe -Force
@@ -55,9 +56,14 @@ jobs:
         shell: pwsh
         run: |
           Push-Location Helper/cardimage_src
+          cargo test --target x86_64-pc-windows-msvc
           cargo build --release --target x86_64-pc-windows-msvc
           Pop-Location
           Copy-Item -LiteralPath "$env:CARGO_TARGET_DIR/x86_64-pc-windows-msvc/release/cardimage.exe" -Destination Helper/cardimage.exe -Force
+
+      - name: Build native search DLLs
+        shell: pwsh
+        run: ./Build/Build-Native.ps1
 
       - name: Build release bundle and checksums
         shell: pwsh
@@ -97,3 +103,32 @@ jobs:
             $arguments += '--prerelease'
           }
           & gh @arguments
+
+  pages:
+    name: Publish docs to GitHub Pages
+    needs: release
+    # Only for normal releases (tag push without a pre-release suffix such as -beta.1)
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+
+    steps:
+      - name: Check out tagged source
+        uses: actions/checkout@v6
+
+      - name: Upload docs folder
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: docs
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,108 @@
+;-------------------------------------------------------------------------------
+; HelpTooltip.ahk - Shared dark-themed hover tooltip helpers for GUI scripts
+;-------------------------------------------------------------------------------
+
+HelpTT_OnMouseMove(wParam, lParam, msg, hwnd) {
+    global g_HelpTT, g_HelpTT_Last, g_HelpTT_Visible
+    if (IsFunc("WM_MOUSEMOVE")) {
+        wmMove := Func("WM_MOUSEMOVE")
+        wmMove.Call(wParam, lParam, msg, hwnd)
+    }
+    ctrl := A_GuiControl
+    if (ctrl = g_HelpTT_Last)
+        return
+    g_HelpTT_Last := ctrl
+    if (g_HelpTT_Visible)
+        HelpTT_HideWindow()
+    SetTimer, HelpTT_Hide, Off
+    if (ctrl != "" && g_HelpTT.HasKey(ctrl))
+        SetTimer, HelpTT_Show, -500
+    else
+        SetTimer, HelpTT_Show, Off
+}
+
+HelpTT_OnLButtonDown(wParam, lParam, msg, hwnd) {
+    HelpTT_DismissForClick()
+}
+
+HelpTT_Dismiss() {
+    global g_HelpTT_Last
+    SetTimer, HelpTT_Show, Off
+    SetTimer, HelpTT_Hide, Off
+    HelpTT_HideWindow()
+    g_HelpTT_Last := ""
+}
+
+HelpTT_DismissForClick() {
+    global g_HelpTT_Last
+    clickedCtrl := A_GuiControl
+    HelpTT_Dismiss()
+    g_HelpTT_Last := clickedCtrl
+}
+
+HelpTT_Show:
+    if (g_HelpTT_Last != "" && g_HelpTT.HasKey(g_HelpTT_Last)) {
+        HelpTT_ShowWindow(g_HelpTT[g_HelpTT_Last])
+        SetTimer, HelpTT_Hide, -15000
+    }
+return
+
+HelpTT_Hide:
+    HelpTT_HideWindow()
+return
+
+; Dark-themed tooltip window matching the app style: no focus stealing
+; (WS_EX_NOACTIVATE) and click-through (WS_EX_TRANSPARENT).
+HelpTT_ShowWindow(text) {
+    global g_HelpTT_Visible
+
+    hHelpTTWin := 0
+    widthOpt := ""
+    Loop, 2 {
+        Gui, HelpTTWin:Destroy
+        Gui, HelpTTWin:New, +AlwaysOnTop -Caption +ToolWindow +Border +HwndhHelpTTWin +E0x08000020
+        Gui, HelpTTWin:Margin, 12, 9
+        Gui, HelpTTWin:Color, 23272E
+        Gui, HelpTTWin:Font, s9 cD8DEE9, Segoe UI
+        Gui, HelpTTWin:Add, Text, BackgroundTrans %widthOpt%, %text%
+        Gui, HelpTTWin:Show, Hide
+        WinGetPos,,, ttW, ttH, ahk_id %hHelpTTWin%
+        if (ttW <= 540 || widthOpt != "")
+            break
+        widthOpt := "w520" ; wrap overly wide tooltips on a second pass
+    }
+
+    ; Clamp to the work area of the monitor the mouse is on
+    MouseGetPos, mx, my
+    SysGet, monCount, MonitorCount
+    waLeft := 0, waTop := 0, waRight := A_ScreenWidth, waBottom := A_ScreenHeight
+    Loop, %monCount% {
+        SysGet, wa, MonitorWorkArea, %A_Index%
+        if (mx >= waLeft && mx <= waRight && my >= waTop && my <= waBottom)
+            break
+    }
+    x := mx + 14
+    y := my + 20
+    if (x + ttW > waRight)
+        x := waRight - ttW - 6
+    if (y + ttH > waBottom)
+        y := my - ttH - 12
+    if (x < waLeft)
+        x := waLeft + 6
+    if (y < waTop)
+        y := waTop + 6
+
+    ; Rounded corners on Windows 11 (silently ignored on older systems)
+    cornerPref := 3
+    DllCall("dwmapi\DwmSetWindowAttribute", "Ptr", hHelpTTWin, "UInt", 33, "Int*", cornerPref, "UInt", 4)
+
+    Gui, HelpTTWin:Show, x%x% y%y% NA
+    WinSet, Transparent, 245, ahk_id %hHelpTTWin%
+    g_HelpTT_Visible := 1
+}
+
+HelpTT_HideWindow() {
+    global g_HelpTT_Visible
+    Gui, HelpTTWin:Destroy
+    g_HelpTT_Visible := 0
+}

@@ -44,6 +44,29 @@ IsFindingMainUiVisible() {
         || FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, , , true)
 }
 
+; Title Welcome (Tap to Start). Welcome Back is a later popup and is not this screen.
+; Variation 30 matches the boot gate, so a Welcome the boot saw is tapped here too.
+IsTitleWelcomeScreen() {
+    return FindOrLoseImage("Create_WelcomePopup", 0, 0, 30, true)
+        || FindOrLoseImage("Boot_Welcome", 0, 0, 30, true)
+        || FindOrLoseImage("Boot_Welcome2", 0, 0, 30, true)
+}
+
+TapToStartFromWelcome() {
+    adbClick_wbb(140, 450)
+    CreateStatusMessage("Entering game from Welcome...")
+}
+
+; Bottom nav is actually on screen: Home, Social, Battle, or My Cards.
+; Mode clicks (pack, Social tab, Battle tab, Home tab) wait for this.
+IsMainNavConfirmed() {
+    return IsFindingMainUiVisible()
+        || FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, 0, , true)
+        || FindOrLoseImage("Common_InactiveSocialInMainMenu", 0, 0, , true)
+        || FindOrLoseImage("Common_ActivatedMyCardsInMainMenu", 0, 0, , true)
+        || FindOrLoseImage("Battle_Activated", 0, 0, , true)
+}
+
 ; Pack-crash recovery dialog that appears after Welcome Back pages during Finding.
 TryDismissPackOpeningRecoveryFinding(failSafeTime := 0) {
     if (FindOrLoseImage("Common_AlertForAppCrachDuringOpenPack", 0, 0, , true)) {
@@ -101,21 +124,6 @@ TryAdvanceWelcomeBackWhileFinding(logContext, ByRef advancing, ByRef useSecondCl
 ; After first pack, game teleports to Missions: List appears first.
 IsWelcomeBackMissionsScreen() {
     return FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)
-}
-
-; Welcome Back layout shifts the missions sub-tab strip — use (213,463) instead of normal tab clicks.
-HasWelcomeBackMissionsLayout() {
-    return FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)
-        && (FindOrLoseImage("Mission_WelcomeBackMissions", 0, 0, , true) || FindOrLoseImage("Mission_WelcomebackScreen", 0, 0, , true))
-}
-
-ClickMissionSubTab(defaultX := 42, defaultY := 465) {
-    if (HasWelcomeBackMissionsLayout()) {
-        adbClick(213, 463)
-        return true
-    }
-    adbClick(defaultX, defaultY)
-    return false
 }
 
 ; List → wait WelcomeBackPreClaim → dismiss (137,389) → claim → confirm → ESC to 2nd pack.
@@ -200,12 +208,11 @@ waitForAppBootScreen() {
 
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         ; Boot only: Welcome / setup / already in main. Welcome Back is handled later while Finding.
-        if (FindOrLoseImage("Boot_Welcome", 0, 0, 30, true)) {
-            LogInfo("Boot gate: Welcome title screen ready", "ADB.txt")
-            return true
-        }
-        if (FindOrLoseImage("Boot_Welcome2", 0, 0, 30, true)) {
-            LogInfo("Boot gate: Welcome title screen ready", "ADB.txt")
+        ; Seeing Welcome is not enough to leave: Tap to Start is what dismisses the title screen.
+        if (IsTitleWelcomeScreen()) {
+            LogInfo("Boot gate: Welcome title screen ready — Tap to Start", "ADB.txt")
+            TapToStartFromWelcome()
+            Delay(2)
             return true
         }
         if (FindOrLoseImage("Create_CinematicBackground", 0, , , true)) {
@@ -308,7 +315,7 @@ startPreProcess(methodType){
     }
     else if(methodType = "Inject Rewards"){
         findImageName := "Home"
-        needleName := "Common_InactiveSocialInMainMenu"
+        needleName := "Friend_BottomDarkHomeIcon"
         clickX := 33
         clickY := 511
     }
@@ -317,6 +324,18 @@ startPreProcess(methodType){
         needleName := "Common_InactiveSocialInMainMenu"
         clickX := 33
         clickY := 511
+    }
+    else if(methodType = "Claim Shop Packs"){
+        findImageName := "Home"
+        needleName := "Friend_BottomDarkHomeIcon"
+        clickX := 33
+        clickY := 511
+    }
+    else if(methodType = "Battle Tutorial"){
+        findImageName := "Battle"
+        needleName := "Battle_Activated"
+        clickX := 186
+        clickY := 512
     }
 
     findImageName .= "`n(Selected pack: " . session.get("openPack") . ")"
@@ -364,14 +383,37 @@ startPreProcess(methodType){
             continue
 
         ; Update data download: wait for it to finish, then restart the failsafe timer.
-        if (DownloadUpdate(true)) {
+        ; Pass declineResumeBattle=false so a quit dialog over Welcome is left to the handler below.
+        if (DownloadUpdate(true, 3, false)) {
             session.set("failSafe", A_TickCount)
             failSafeTime := 0
             continue
         }
 
-        adbClick_wbb(clickX, clickY)
-        Delay(0.5)
+        ; Still on title Welcome: Tap to Start again. Home / Social / Battle stay withheld.
+        if (IsTitleWelcomeScreen()) {
+            TapToStartFromWelcome()
+            Delay(2)
+            continue
+        }
+
+        ; Quit dialog covering Welcome. ESC on that screen opens it; Cancel, then Tap to Start.
+        if (FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true) && !IsMainNavConfirmed()) {
+            adbClick_wbb(75, 365)
+            Sleep, 1200
+            TapToStartFromWelcome()
+            Delay(2)
+            continue
+        }
+
+        ; Country setup has no bottom nav. Every other mode click is a nav or
+        ; home-pack tap, and it waits until Home, Social, Battle, or My Cards is confirmed.
+        if (methodType = "Create Bots (13P)" || IsMainNavConfirmed()) {
+            adbClick_wbb(clickX, clickY)
+            Delay(0.5)
+        } else {
+            Delay(0.5)
+        }
 
         if(methodType = "Inject Wonderpick 96P+"){
             if(FindOrLoseImage(needleName, 0, , , true))
@@ -384,6 +426,7 @@ startPreProcess(methodType){
                 || FindOrLoseImage("Pack_PackPointButton", 0, , , true)
                 || FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, , , true)
                 || FindOrLoseImage("Pack_ReadyForOpenPack", 0, , , true)
+                || FindOrLoseImage("Pack_ReadyForOpenPack2", 0, , , true)
                 || FindOrLoseImage("Pack_HourglassImageAfterOpenPackClick", 0, , , true)
                 || FindOrLoseImage("Pack_HourglassAndPokeGoldImageAfterOpenPackClick", 0, , , true)
                 || FindOrLoseImage("Pack_PokeGoldImageAfterOpenPackClick", 0, , , true)){
@@ -391,11 +434,9 @@ startPreProcess(methodType){
             }
         }
 
-        pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
-
         Path = %imagePath%CrashWhilePackOpen.png
         pNeedle := GetNeedle(Path)
-        vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, 20, 180, 35, 182, searchVariation)
+        vRet := ImageSearchClient(pNeedle, 20, 180, 35, 182, searchVariation, vPosXY)
         if(vRet = 1){
             CreateStatusMessage("Clearing problem opening pack pop-up",,,, false)
             adbClick_wbb(145, 370)
@@ -425,12 +466,8 @@ startPreProcess(methodType){
         */
         Path = %imagePath%closeduringpack.png
         pNeedle := GetNeedle(Path)
-        vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY
-            , needlesDict.Get("Common_AlertForAppCrachDuringOpenPack").coords.startX
-            , needlesDict.Get("Common_AlertForAppCrachDuringOpenPack").coords.startY
-            , needlesDict.Get("Common_AlertForAppCrachDuringOpenPack").coords.endX
-            , needlesDict.Get("Common_AlertForAppCrachDuringOpenPack").coords.endY
-            , searchVariation)
+        alertCoords := needlesDict.Get("Common_AlertForAppCrachDuringOpenPack").coords
+        vRet := ImageSearchClient(pNeedle, alertCoords.startX, alertCoords.startY, alertCoords.endX, alertCoords.endY, searchVariation, vPosXY)
         if(vRet = 1){
             CreateStatusMessage("Found closing during pack pop-up",,,, false)
             Delay(1)
@@ -439,20 +476,16 @@ startPreProcess(methodType){
 
         Path = %imagePath%DataDownload.png
         pNeedle := GetNeedle(Path)
-        vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, 41, 378, 92, 393, searchVariation)
+        vRet := ImageSearchClient(pNeedle, 41, 378, 92, 393, searchVariation, vPosXY)
         if(vRet = 1){
             CreateStatusMessage("Downloading data",,,, false)
-            Sleep, 1000
-            adbClick_wbb(198, 375)
-            adbClick_wbb(198, 375)
-            Sleep, 10000
-
-            ;processPrivacyAgreement()
+            DownloadUpdate(true)
         }
+
         processPrivacyAgreement()
         Path = %imagePath%Privacy.png
         pNeedle := GetNeedle(Path)
-        vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, 130, 473, 145, 488, searchVariation)
+        vRet := ImageSearchClient(pNeedle, 130, 473, 145, 488, searchVariation, vPosXY)
         if(vRet = 1){
             adbClick_wbb(137, 480)
             Sleep, 1000
@@ -460,7 +493,7 @@ startPreProcess(methodType){
 
         Path = %imagePath%LevelUp.png
         pNeedle := GetNeedle(Path)
-        vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, 100, 86, 167, 116, searchVariation)
+        vRet := ImageSearchClient(pNeedle, 100, 86, 167, 116, searchVariation, vPosXY)
         if(vRet = 1){
             adbInputEvent("111") ;send ESC
             Sleep, 1000
@@ -468,7 +501,7 @@ startPreProcess(methodType){
 
         Path = %imagePath%TradeUnlocked.png
         pNeedle := GetNeedle(Path)
-        vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, 114, 146, 163, 197, searchVariation)
+        vRet := ImageSearchClient(pNeedle, 114, 146, 163, 197, searchVariation, vPosXY)
         if(vRet = 1){
             adbInputEvent("111") ;send ESC
             Sleep, 1000
@@ -476,7 +509,7 @@ startPreProcess(methodType){
 
         Path = %imagePath%LanguageBox.png
         pNeedle := GetNeedle(Path)
-        vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, 8, 374, 30, 398, searchVariation)
+        vRet := ImageSearchClient(pNeedle, 8, 374, 30, 398, searchVariation, vPosXY)
         if(vRet = 1){
             adbInputEvent("111") ;send ESC
             Sleep, 1000
@@ -485,7 +518,7 @@ startPreProcess(methodType){
         Path = %imagePath%Button.png
         pNeedle := GetNeedle(Path)
         if(!skipGenericButtonFallback){
-            vRet := Gdip_ImageSearch_wbb(pBitmap, pNeedle, vPosXY, 95, 350, 195, 530, 80)
+            vRet := ImageSearchClient(pNeedle, 95, 350, 195, 530, 80, vPosXY)
             if(vRet = 1){
                 if (InStr(vPosXY, ",")) {
                     StringSplit, pos, vPosXY, `,
@@ -498,8 +531,6 @@ startPreProcess(methodType){
 
         DelayH(20)
 
-        Gdip_DisposeImage(pBitmap)
-
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
         CreateStatusMessage("Entering...(" . failSafeTime "/90 seconds)`nFinding: " . findImageName)
         if (failSafeTime > 90) {
@@ -509,55 +540,4 @@ startPreProcess(methodType){
             restartGameInstance("Stuck at Finding " . findImageName . "...")
         }
     }
-}
-
-ReceiveGift(){
-    global session, receivedGiftOnly
-
-    if (HasFlagInMetadata(session.get("accountFileName"), "R"))
-        return false  ; Not a R flag account
-
-    Loop, {
-        if(FindOrLoseImage("Common_ShopButtonInMain", 0)) {
-            adbClick_wbb(247, 93)
-            Delay(4)
-        }
-
-        if(FindOrLoseImage("Gift_ClaimAllButton", 0)) {
-            break
-        }
-    }
-
-    ; Try 5 times
-    Loop, 5 {
-        adbClick(212, 427)
-        Delay(2)
-        if (FindOrLoseImage("Gift_ReceivedWindowRightBorder", 0)) {
-            adbInputEvent("111") ;send ESC
-            Delay(2)
-            break
-        }
-    }
-    Delay(1)
-    FindImageAndClick("Common_ShopButtonInMain", 138, 505, , 1000)
-
-    receivedGiftOnly := true
-}
-
-getDevelopmentScreenShot(packCardType, pBitmap := 0){
-    global session
-
-    fileDir := A_ScriptDir "\..\Screenshots\Development"
-
-    if !FileExist(fileDir)
-        FileCreateDir, %fileDir%
-
-    ; File path for saving the screenshot locally
-    fileName := A_Now . "_" . session.get("scriptName") . "_" . packCardType . ".png"
-    filePath := fileDir . "\" . fileName
-
-    if(pBitmap = 0)
-        pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
-
-    Gdip_SaveBitmapToFile(pBitmap, filePath)
 }

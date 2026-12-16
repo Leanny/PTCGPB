@@ -18,9 +18,16 @@
 ;-------------------------------------------------------------------------------
 ; GetDeviceAccountFromXML - Extract device account ID from XML
 ;-------------------------------------------------------------------------------
+global DeviceAccountCache := ""
+
+DeviceAccountCache_Invalidate() {
+    global DeviceAccountCache
+    DeviceAccountCache := ""
+}
+
 GetDeviceAccountFromXML() {
     prof := Prof_Scope(A_ThisFunc)
-    global session
+    global session, DeviceAccountCache
 
     deviceAccount := ""
 
@@ -55,6 +62,9 @@ GetDeviceAccountFromXML() {
             LogWarn("Ambiguous XML match for " . session.get("accountFileName") . " in " . session.get("loadDir") . "; falling back to current device XML.")
     }
 
+    if (DeviceAccountCache != "")
+        return DeviceAccountCache
+
     tempDir := A_ScriptDir . "\temp"
     if !FileExist(tempDir)
         FileCreateDir, %tempDir%
@@ -79,6 +89,7 @@ GetDeviceAccountFromXML() {
         adbWriteRaw("rm -f /sdcard/deviceAccount.xml")
     }
 
+    DeviceAccountCache := deviceAccount
     return deviceAccount
 }
 
@@ -99,17 +110,6 @@ CardDatabase_HelperPath() {
 
 CloseCardDatabase(deviceAccount := "") {
     return true
-}
-
-MergeCardDatabase() {
-    prof := Prof_Scope(A_ThisFunc)
-    helperPath := CardDatabase_HelperPath()
-    if (!FileExist(helperPath))
-        return false
-
-    root := getScriptBaseFolder()
-    RunWait, % """" . helperPath . """ --root """ . root . """ merge-card-db",, Hide
-    return !ErrorLevel
 }
 
 LogToCardDatabase(result) {
@@ -189,69 +189,6 @@ EnsureDirExists(dir) {
     return InStr(FileExist(dir), "D")
 }
 
-EnsureCsvHeader(path, header) {
-    if (!FileExist(path))
-        return AppendTextWithRetry(path, header)
-
-    FileGetSize, size, %path%
-    if (size = 0)
-        return AppendTextWithRetry(path, header)
-
-    FileReadLine, firstLine, %path%, 1
-
-    ; Remove UTF-8 BOM if present.
-    if (SubStr(firstLine, 1, 1) = Chr(0xFEFF))
-        firstLine := SubStr(firstLine, 2)
-
-    ; Header already exists.
-    if (SubStr(firstLine, 1, 9) = "Timestamp")
-        return true
-
-    FileRead, oldContent, %path%
-    if (ErrorLevel) {
-        MsgBox, 16, Error, Could not read existing CSV:`n%path%
-        return false
-    }
-
-    tempPath := path . ".tmp"
-
-    FileDelete, %tempPath%
-    FileAppend, % header . oldContent, %tempPath%, UTF-8
-    if (ErrorLevel) {
-        MsgBox, 16, Error, Could not write temporary CSV:`n%tempPath%
-        return false
-    }
-
-    FileMove, %tempPath%, %path%, 1
-    if (ErrorLevel) {
-        MsgBox, 16, Error, Could not replace CSV with repaired version:`n%path%
-        return false
-    }
-
-    return true
-}
-
-CsvEscape(value) {
-    q := Chr(34)
-    value := "" . value
-    value := StrReplace(value, q, q . q)
-    return q . value . q
-}
-
-AppendTextWithRetry(path, text, retries := 50, sleepMs := 10) {
-    prof := Prof_Scope(A_ThisFunc)
-    Loop, %retries% {
-        FileAppend, %text%, %path%, UTF-8
-        if (!ErrorLevel)
-            return true
-
-        Sleep, %sleepMs%
-    }
-
-    MsgBox, 16, Error, Could not write to file after %retries% attempts:`n%path%
-    return false
-}
-
 ;-------------------------------------------------------------------------------
 ; UpdateTradesJSON - Compatibility no-op
 ;-------------------------------------------------------------------------------
@@ -327,7 +264,7 @@ LogShinedustToDatabase(shinedustValue) {
 
     shinedustValueClean := StrReplace(shinedustValue, ",", "")
 
-    if (shinedustValueClean < 99 || shinedustValueClean > 999999) {
+    if (shinedustValueClean < 9 || shinedustValueClean > 9999999) {
         CreateStatusMessage("Invalid shinedust value: " . shinedustValue . " - not logging")
         Sleep, 2000
         return

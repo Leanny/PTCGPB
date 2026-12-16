@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
@@ -6,6 +6,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
+#[allow(dead_code)]
 pub struct DashboardIndexStats {
     pub account_count: usize,
     pub trade_account_count: usize,
@@ -244,7 +245,7 @@ pub(crate) fn build_account_summary(doc: &Value) -> Option<AccountSummaryRecord>
     let is_collection =
         source_type.eq_ignore_ascii_case("collection") || source_file_name.starts_with("collections/");
 
-    let mut account = if is_collection {
+    let account = if is_collection {
         let mut collection_account =
             json_str_value(doc, &["collectionId", "CollectionId"]);
         if collection_account.is_empty() {
@@ -534,7 +535,12 @@ pub fn build_dashboard_index(
     let mut trade_account_count = 0usize;
     let mut collection_count = 0usize;
 
-    let rows_file = File::create(rows_jsonl_path(root))?;
+    let rows_path = rows_jsonl_path(root);
+    let rows_tmp = rows_path.with_file_name(format!(
+        "dashboard-rows.{}.jsonl.tmp",
+        std::process::id()
+    ));
+    let rows_file = File::create(&rows_tmp)?;
     let mut rows_writer = BufWriter::with_capacity(8 * 1024 * 1024, rows_file);
 
     for (source_file_name, path) in &paths {
@@ -567,6 +573,11 @@ pub fn build_dashboard_index(
         }
     }
     rows_writer.flush()?;
+    drop(rows_writer);
+    if let Err(err) = fs::rename(&rows_tmp, &rows_path) {
+        let _ = fs::remove_file(&rows_tmp);
+        return Err(err).with_context(|| format!("Could not move {:?} to {:?}", rows_tmp, rows_path));
+    }
 
     summaries.sort_by(|a, b| a.account.cmp(&b.account));
 

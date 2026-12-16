@@ -110,9 +110,48 @@ PackMethod_ConsumeStayOnPackScreen() {
 
     if (!session.get("packMethodStayOnPackScreen"))
         return false
+    if (session.get("OpenedSpecialPack"))
+        return false
     session.set("packMethodStayOnPackScreen", 0)
     LogInfo("1 Pack Method: already on pack screen, skipping GoToMain/SelectPack")
     return true
+}
+
+;-------------------------------------------------------------------------------
+; Friend request rate limit: max 10 requests per 60s window, window starts at first send
+;-------------------------------------------------------------------------------
+global frWindowStart := 0
+global frWindowCount := 0
+
+FriendRequestRateLimit_Gate() {
+    global frWindowStart, frWindowCount, session
+
+    if (frWindowStart && (A_TickCount - frWindowStart) >= 60000) {
+        frWindowStart := 0
+        frWindowCount := 0
+    }
+    if (frWindowCount < 10)
+        return
+
+    Loop {
+        remaining := Ceil((60000 - (A_TickCount - frWindowStart)) / 1000)
+        if (remaining <= 0)
+            break
+        CreateStatusMessage("Friend request limit (10/60s)`nNext slot in " . remaining . "s")
+        writeLastActivityEpoch(session.get("scriptName"), 4000)
+        Sleep, 1000
+    }
+    frWindowStart := 0
+    frWindowCount := 0
+    session.set("failSafe", A_TickCount)
+}
+
+FriendRequestRateLimit_Record() {
+    global frWindowStart, frWindowCount
+
+    if (!frWindowStart)
+        frWindowStart := A_TickCount
+    frWindowCount += 1
 }
 
 ;-------------------------------------------------------------------------------
@@ -247,7 +286,9 @@ AddFriends(renew := false, getFC := false) {
             }
             Delay(1)
             if(FindOrLoseImage("Friend_RequestButtonInSearchResult", 0, failSafeTime, 80)) {
+                FriendRequestRateLimit_Gate()
                 adbClick_wbb(243, 258)
+                FriendRequestRateLimit_Record()
                 MarkFriendCleanupPending("Friend request submitted")
                 Delay(1)
                 gosub, WaitAfterFriendRequestSend
@@ -259,7 +300,9 @@ AddFriends(renew := false, getFC := false) {
             }
             else if(FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, failSafeTime)) {
                 LogToFile("Friend details request button detected during AddFriends | index=" . friendIDIdx)
+                FriendRequestRateLimit_Gate()
                 adbClick_wbb(143, 407)
+                FriendRequestRateLimit_Record()
                 MarkFriendCleanupPending("Friend request submitted from details")
                 Delay(1)
 
@@ -285,6 +328,7 @@ AddFriends(renew := false, getFC := false) {
                         && FindOrLoseImage("Friend_ReqeustButtonInFriendDetails", 0, failSafeTime, , true)
                         && !FindOrLoseImage("Friend_AcceptedButtonInFriendDetails", 0, failSafeTime, , true)) {
                         adbClick_wbb(143, 407)
+                        FriendRequestRateLimit_Record()
                         MarkFriendCleanupPending("Friend request resubmitted from details")
                         isSendReqeest := true
                     }
@@ -326,14 +370,18 @@ AddFriends(renew := false, getFC := false) {
                         break
                     }
                     Delay(1) ; otherwise it will sometimes click before UI finishes loading
+                    FriendRequestRateLimit_Gate()
                     adbClick_wbb(243, 258)
+                    FriendRequestRateLimit_Record()
                     MarkFriendCleanupPending("Friend request renewed")
                     gosub, WaitAfterFriendRequestSend
                 }
                 break
             }
-            else
-                adbInputEvent("59 122 67")
+            else {
+                adbInputEvent("123") ; KEYCODE_MOVE_END
+                adbInputEvent("59 122 67") ; Shift + Home + Backspace
+            }
 
             if (!IsFriendSearchInputReady() && !IsFriendSearchDialogOpen())
                 RecoverWrongScreenBeforeFriendIDInput("processing index=" . friendIDIdx)
@@ -476,6 +524,7 @@ AddFriends(renew := false, getFC := false) {
             && !FindOrLoseImage("Friend_WithdrawButton", 0, failSafeTime, , true)
             && !FindOrLoseImage("Friend_AcceptedButtonInSearchResult", 0, failSafeTime, , true)) {
             adbClick_wbb(243, 258)
+            FriendRequestRateLimit_Record()
             MarkFriendCleanupPending("Friend request resubmitted")
             isSendReqeest := true
         }
@@ -510,6 +559,11 @@ RemoveFriends() {
         clearLastActivityEpoch(session.get("scriptName"))
         return false
     }
+
+    ; The app may have been restarted since the last speed change (stuck recovery,
+    ; gift-claim restarts): a fresh process runs at 1x, so restore the configured speed
+    ; before spending time on the friend list.
+    SetConfiguredGameSpeed()
 
     session.set("friendIDs", ReadFile("ids"))
 
@@ -683,14 +737,25 @@ RemoveFriends() {
                 continue
 
             adbClick(143, 507)
-            Sleep, 750
-            if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
-                Sleep, 1000
-                adbClick(38, 460)
-                Sleep, 2000
-                break
+            pollStart := A_TickCount
+            backDone := false
+            Loop {
+                Sleep, 150
+                if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime)) {
+                    Sleep, 1000
+                    adbClick(38, 460)
+                    Sleep, 2000
+                    backDone := true
+                    break
+                }
+                else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime)) {
+                    backDone := true
+                    break
+                }
+                if (A_TickCount - pollStart >= 750)
+                    break
             }
-            else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime))
+            if (backDone)
                 break
         }
         friendsProcessed++
@@ -715,15 +780,24 @@ RemoveFriends() {
 }
 
 interceptErrorCheck(actionType){
-    global interceptProc, errorImageList
+    global interceptProc, errorImageList, needlesDict
 
-    Delay(1)
     priorIntercept := interceptProc
     interceptProc := true
 
     matchedError := ""
+    imagePath := A_ScriptDir . "\Needles\"
+    yBias := MuMuBias()
     For index, needleName in errorImageList {
-        if(FindOrLoseImage(needleName, 0, , , true)) {
+        if (needleName = "Common_PopupXButtonInMain") ; News gate, not an error; friend flows close X popups themselves
+            continue
+        needleObj := needlesDict.Get(needleName)
+        if (!IsObject(needleObj))
+            continue
+        Path := imagePath . needleObj.imageName . ".png"
+        pNeedle := GetNeedle(Path)
+        if (ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
+            , needleObj.coords.endX, needleObj.coords.endY, 20, vPosXY, yBias) = 1) {
             matchedError := needleName
             break
         }
@@ -939,7 +1013,8 @@ SubmitFriendIDSearch(value, num := 0, total := 0) {
             CreateStatusMessage("Entering friend ID " . num . "/" . total . " (" . A_Index . "/3)",,,, false)
 
         FindFriendIDInputAndClick(1000, "submit index=" . num)
-        adbInputEvent("59 122 67")
+        adbInputEvent("123") ; KEYCODE_MOVE_END
+        adbInputEvent("59 122 67") ; Shift + Home + Backspace
         Delay(0.25)
         adbInput(value)
         Delay(1)
@@ -1001,7 +1076,8 @@ EraseInput(num := 0, total := 0) {
             LogToFile("EraseInput clearing cannot-friend-request result | index=" . num)
             adbClick_wbb(138, 265)
             Delay(0.25)
-            adbInputEvent("59 122 67")
+            adbInputEvent("123") ; KEYCODE_MOVE_END
+            adbInputEvent("59 122 67") ; Shift + Home + Backspace
             if(FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime, , true))
                 return true
             failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
@@ -1022,6 +1098,7 @@ EraseInput(num := 0, total := 0) {
         }
 
         FindFriendIDInputAndClick("", "erase index=" . num)
+        adbInputEvent("123") ; KEYCODE_MOVE_END
         adbInputEvent("59 122 67") ; Press Shift + Home + Backspace
         if(FindOrLoseImage("Friend_InputFormBlank", 0, failSafeTime))
             break
@@ -1063,6 +1140,8 @@ ShouldSkipGenericButtonInSocialWait() {
     else if (FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, , , true))
         reason := "pack select"
     else if (FindOrLoseImage("Pack_ReadyForOpenPack", 0, , , true))
+        reason := "ready open pack"
+    else if (FindOrLoseImage("Pack_ReadyForOpenPack2", 0, , , true))
         reason := "ready open pack"
     else if (FindOrLoseImage("Pack_HourglassImageAfterOpenPackClick", 0, , , true))
         reason := "hourglass pack"
@@ -1108,21 +1187,6 @@ IsMyCardTabActiveOnHub(failSafeTime := 0) {
         && IsMyCardsReady()
 }
 
-ReturnToSocialHubIfNeeded() {
-    if (IsSocialHubReadyForFriends())
-        return
-
-    adbClick_wbb(143, 518)
-    waitStart := A_TickCount
-    Loop {
-        if (IsSocialHubReadyForFriends())
-            return
-        if ((A_TickCount - waitStart) // 1000 >= 10)
-            return
-        Delay(0.5)
-    }
-}
-
 GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
     global session
 
@@ -1133,26 +1197,10 @@ GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
         if (DismissFriendFlowBlockingPopup("Goto friends screen"))
             continue
 
-        if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime, , true)) {
-            if(FindOrLoseImage("Common_ColorChangeButton2", 0, , 80)) {
-                adbClick_wbb(200, 80)
-            }
-            if(!IsSocialHubReadyForFriends()) {
-                failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
-                Delay(0.5)
-                CreateStatusMessage("Waiting for Social hub`n(" . failSafeTime . "/45 seconds)")
-                continue
-            }
-
-            ; If main screen(social): Click friends button
-            adbClick_wbb(38, 470)
-        }
-        else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime, , true)) {
-            ; If friends list screen: Click Search button
-            adbClick_wbb(240, 120)
-            Delay(1)
-        }
-        else if(FindOrLoseImage("Friend_SearchFriendButton", 0, failSafeTime, , true)) {
+        ; List and search win over the Social tab icon. That icon stays lit
+        ; while the friends list opens, so checking it first used to wait, then
+        ; miss Add/Search for a frame and blind-tap the third friend row.
+        if(FindOrLoseImage("Friend_SearchFriendButton", 0, failSafeTime, , true)) {
             if(!isKeepSearch){
                 Loop {
                     if (DismissFriendFlowBlockingPopup("Leaving friend search"))
@@ -1179,13 +1227,40 @@ GoToFriendsList(isKeepSearch := false, skipTutorialProc := false) {
             if(mainLoopBreak)
                 break
         }
-        else{
-            if(!skipTutorialProc) {
-                if(TryHandleTradeTutorial(failSafeTime))
-                    continue
-                else if(!TryDismissSocialFirstTutorial(failSafeTime))
-                    adbClick_wbb(155, 425)
+        else if(FindOrLoseImage("Friend_AddButtonInFriendList", 0, failSafeTime, , true)) {
+            ; If friends list screen: Click Search button
+            adbClick_wbb(240, 120)
+            Delay(1)
+        }
+        else if(FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, failSafeTime, , true)) {
+            if(FindOrLoseImage("Common_ColorChangeButton2", 0, , 80)) {
+                adbClick_wbb(200, 80)
+                Delay(0.5)
+                continue
             }
+            if(!IsSocialHubReadyForFriends()) {
+                failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
+                if (failSafeTime > 45) {
+                    restartGameInstance("Stuck at Waiting for Social hub")
+                    return
+                }
+                if (!skipTutorialProc && failSafeTime >= 4 && Mod(failSafeTime, 2) = 0) {
+                    adbClick_wbb(145, 420)
+                }
+                Delay(0.5)
+                CreateStatusMessage("Waiting for Social hub`n(" . failSafeTime . "/45 seconds)")
+                continue
+            }
+
+            ; If main screen(social): Click friends button
+            adbClick_wbb(38, 470)
+        }
+        else if(!skipTutorialProc) {
+            ; No per-frame tap. (155, 425) sits on the third friend once the
+            ; list is drawn but Add/Search have not matched yet.
+            if(TryHandleTradeTutorial(failSafeTime))
+                continue
+            TryDismissSocialFirstTutorial(failSafeTime)
         }
         Delay(0.25)
         failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
@@ -1317,7 +1392,20 @@ EnsureAccountFriendInfo(methodType := "", alreadyOnFriendSearch := false, force 
     accountMeta := AccountMetadata_Get(session.get("scriptName"), accountFileName, accountSourcePath)
     existingName := Trim(accountMeta["accountName"])
     existingFriendCode := RegExReplace(accountMeta["friendCode"], "\D", "")
-    if (existingName != "" && existingName != "Unknown" && RegExMatch(existingFriendCode, "^\d{16}$")) {
+    hasFriendInfo := (existingName != "" && existingName != "Unknown" && RegExMatch(existingFriendCode, "^\d{16}$"))
+
+    if (!hasFriendInfo && IsFunc("GetAccountInfo")) {
+        CreateStatusMessage("Retrieving account info`nReading from device...",,,, false)
+        getAccountInfoFn := Func("GetAccountInfo")
+        if (%getAccountInfoFn%()) {
+            accountMeta := AccountMetadata_Get(session.get("scriptName"), accountFileName, accountSourcePath)
+            existingName := Trim(accountMeta["accountName"])
+            existingFriendCode := RegExReplace(accountMeta["friendCode"], "\D", "")
+            hasFriendInfo := (existingName != "" && existingName != "Unknown" && RegExMatch(existingFriendCode, "^\d{16}$"))
+        }
+    }
+
+    if (hasFriendInfo) {
         session.set("accountName", existingName)
         session.set("friendCode", existingFriendCode)
         session.set("accountFriendInfoChecked", deviceAccount)
@@ -1402,15 +1490,14 @@ AccountFriendInfo_ReadNameFromFriendProfile(statusPrefix := "Retrieving account 
 
     username := ""
     try {
-        if (IsFunc("ocr")) {
-            CreateStatusMessage(statusPrefix . "`nRunning OCR on name...",,,, false)
-            playerName := ""
-            allowedUsernameChars := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-+_"
-            usernamePattern := "[\w-_]+"
-
-            if (RefinedOCRText(usernameScreenshotFile, 145, 235, 250, 35, allowedUsernameChars, usernamePattern, playerName))
-                username := playerName
-        }
+        CreateStatusMessage(statusPrefix . "`nRunning OCR on name...",,,, false)
+        playerName := ""
+        ; No latin-only allowlist: names may be jp/ko/zh. Client/account language
+        ; selects the RapidOCR recognizer.
+        usernamePattern := "^.{1,20}$"
+        ocrTag := RapidOcr_TagFromClientLang()
+        if (RefinedOCRText(usernameScreenshotFile, 145, 235, 250, 35, "", usernamePattern, playerName, ocrTag))
+            username := playerName
     } catch e {
         LogWarn("Failed to OCR account name: " . e.message, "OCR.txt")
     }

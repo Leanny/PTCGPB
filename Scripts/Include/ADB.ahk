@@ -1,5 +1,4 @@
 ﻿#Include *i %A_LineFile%\..\Gdip_All.ahk
-
 #Include %A_LineFile%\..\PTCGPHelper.ahk
 
 ADB_RedactCommand(command) {
@@ -239,7 +238,10 @@ RefreshAdbConnectionAfterInstanceRestart(timeoutMs = 30000) {
             if (InStr(connectionResult, "connected to " . ip) || InStr(connectionResult, "already connected to " . ip)) {
                 shellResult := CmdRet(session.get("adbPath") . " -s " . ip . " shell echo ready")
                 if (InStr(shellResult, "ready")) {
-                    session.set("adbShell", "")
+                    ADB_CloseShell()
+                    session.set("adbRootCheckedPort", "")
+                    session.set("adbMuMuConfigured", false)
+                    session.set("ptcgpbHelperVerified", false)
                     initializeAdbShell()
                     LogInfo("[" . A_ScriptName . "] ADB reconnected after instance restart on " . ip, "ADB.txt")
                     return true
@@ -331,6 +333,26 @@ DisableBackgroundServices() {
     }
 }
 
+ADB_CloseShell() {
+    global session
+    oldShell := session.get("adbShell")
+    if (IsObject(oldShell)) {
+        try {
+            oldShell.Terminate()
+        } catch {
+        }
+    }
+    session.set("adbShell", "")
+    session.set("adbPendingAcks", 0)
+    session.set("adbPendingMarker", "")
+}
+
+ADB_NextDoneMarker() {
+    static seq := 0
+    seq++
+    return "__PTCGPB_DONE_" . seq . "__"
+}
+
 initializeAdbShell() {
     prof := Prof_Scope(A_ThisFunc)
     global botConfig, session, Debug
@@ -343,44 +365,50 @@ initializeAdbShell() {
 
     Loop {
         try {
-            if (!session.get("adbShell") || session.get("adbShell").Status != 0) {
+            if (!IsObject(session.get("adbShell")) || session.get("adbShell").Status != 0) {
                 ADB_LogTrace("initializeAdbShell creating new shell")
-                oldShell := session.get("adbShell")
-                if (IsObject(oldShell)) {
-                    try {
-                        oldShell.Terminate()
-                    } catch {
-                    }
-                }
-                session.set("adbShell", "")  ; Reset before reattempting
+                ADB_CloseShell()
 
                 ; Validate adbPath and adbPort
-                if (!FileExist(session.get("adbPath"))) {
-                    throw Exception("ADB path is invalid: " . session.get("adbPath"))
+                adbPath := session.get("adbPath")
+                if (!FileExist(adbPath)) {
+                    throw Exception("ADB path is invalid: " . adbPath)
                 }
                 if (session.get("adbPort") < 0 || session.get("adbPort") > 65535) {
                     throw Exception("ADB port is invalid: " . session.get("adbPort"))
                 }
 
-                ; check graphics settings
-                isAutoRender(session.get("scriptName"))
+                ; Apply MuMu render/root config once per session (re-run on instance restart)
+                if (!session.get("adbMuMuConfigured")) {
+                    isAutoRender(session.get("scriptName"))
+                    MuMuDisableRoot(session.get("scriptName"))
+                    session.set("adbMuMuConfigured", true)
+                }
 
-                ; disable root and restart as root shell
-                MuMuDisableRoot(session.get("scriptName"))
-                ADB_LogTrace("initializeAdbShell adb shell port=" . session.get("adbPort"))
-                RunWait, % session.get("adbPath") . " -s " . AdbAddress() . " root", , Hide
+                adbAddr := AdbAddress()
+                quotedAdb := """" . adbPath . """"
+
+                ; Only run `adb root` on first connect to this endpoint or after restart/zygote reset.
+                ; Running `adb root` on every shell reconnect restarts adbd and drops concurrent commands.
+                if (session.get("adbRootCheckedPort") != adbAddr) {
+                    ADB_LogTrace("initializeAdbShell adb root addr=" . adbAddr)
+                    RunWait, % quotedAdb . " -s " . adbAddr . " root", , Hide UseErrorLevel
+                    if (!ErrorLevel)
+                        session.set("adbRootCheckedPort", adbAddr)
+                }
 
                 ; Attempt to start adb shell
-                ADB_LogTrace("initializeAdbShell exec adb shell port=" . session.get("adbPort"))
-                session.set("adbShell", ComObjCreate("WScript.Shell").Exec(session.get("adbPath") . " -s " . AdbAddress() . " shell"))
+                ADB_LogTrace("initializeAdbShell exec adb shell addr=" . adbAddr)
+                session.set("adbShell", ComObjCreate("WScript.Shell").Exec(quotedAdb . " -s " . adbAddr . " shell"))
                 ADB_AssignToShellJob(session.get("adbShell").ProcessID)
 
-                ; Ensure adbShell is running before sending 'su'
+                ; Ensure adbShell is running
                 Sleep, 500
                 if (session.get("adbShell").Status != 0) {
                     RetryCount++
-                    disconnectionResult := CmdRet(session.get("adbPath") . " disconnect " . AdbAddress())
-                    connectionResult := CmdRet(session.get("adbPath") . " connect " . AdbAddress())
+                    ADB_CloseShell()
+                    disconnectionResult := CmdRet(quotedAdb . " disconnect " . adbAddr)
+                    connectionResult := CmdRet(quotedAdb . " connect " . adbAddr)
                     LogWarn("[" . A_ScriptName . "] ADB connection failed in initializeAdbShell. Bot is reconnecting to ADB.(" . RetryCount . "/" . MaxRetries . ") Connection result: " . connectionResult, "ADB.txt")
 
                     if (RetryCount > MaxRetries) {
@@ -392,7 +420,7 @@ initializeAdbShell() {
             }
 
             ; If adbShell is running, break loop
-            if (session.get("adbShell").Status = 0) {
+            if (IsObject(session.get("adbShell")) && session.get("adbShell").Status = 0) {
                 ADB_LogTrace("initializeAdbShell ready pid=" . session.get("adbShell").ProcessID)
                 break
             }
@@ -406,6 +434,13 @@ initializeAdbShell() {
                 else
                     CreateStatusMessage("Failed to connect to shell. Retrying...",,,, false)
 
+                ; Re-resolve ADB port in case MuMu restarted on a different port
+                refreshedPort := findAdbPorts()
+                if (refreshedPort && refreshedPort != session.get("adbPort")) {
+                    LogInfo("[" . A_ScriptName . "] initializeAdbShell refreshed ADB port: " . session.get("adbPort") . " -> " . refreshedPort, "ADB.txt")
+                    session.set("adbPort", refreshedPort)
+                }
+                session.set("adbRootCheckedPort", "")
                 RetryCount := 1  ; Reset retry count for next round
             }
         }
@@ -465,54 +500,32 @@ getPTCGPAppPid() {
     return ""
 }
 
-getPTCGPAppLogcatPath() {
-    prof := Prof_Scope(A_ThisFunc)
-    global session
-
-    scriptName := A_ScriptName
-    if (IsObject(session) && session.get("scriptName") != "")
-        scriptName := session.get("scriptName")
-
-    scriptName := RegExReplace(scriptName, "i)\.ahk$")
-    scriptName := RegExReplace(scriptName, "[^A-Za-z0-9_.-]", "_")
-    if (scriptName = "")
-        scriptName := "PTCGPB"
-
-    return "/data/tmp/" . scriptName . "_ptcgp_logcat.txt"
-}
-
-dumpPTCGPAppLogcatToFile() {
-    prof := Prof_Scope(A_ThisFunc)
-
-    logcatPath := getPTCGPAppLogcatPath()
-    ADB_LogTrace("dumpPTCGPAppLogcatToFile path=" . logcatPath)
-
-    if (!adbWriteRaw("mkdir -p /data/tmp", false, 10000)) {
-        LogWarn("[" . A_ScriptName . "] Failed to create Android /tmp for PTCGPApp logcat", "ADB.txt")
-        return ""
-    }
-
-    if (!adbWriteRaw("logcat -d > " . logcatPath, false, 30000)) {
-        LogWarn("[" . A_ScriptName . "] Failed to dump PTCGPApp logcat to " . logcatPath, "ADB.txt")
-        return ""
-    }
-
-    return logcatPath
+; Device-side filter for the Unity "CRASH" error tag. Only matching lines cross the adb pipe,
+; instead of dumping the whole logcat buffer to a file and grepping it in a second round trip.
+PTCGPAppCrashLogcatCommand() {
+    return "logcat -d -v threadtime -s CRASH:E 2>/dev/null"
 }
 
 readPTCGPAppCrashLogcat() {
     prof := Prof_Scope(A_ThisFunc)
-
-    logcatPath := dumpPTCGPAppLogcatToFile()
-    if (logcatPath = "")
-        return ""
-
-    ADB_LogTrace("readPTCGPAppCrashLogcat path=" . logcatPath)
-    return adbWriteRaw("grep ' E CRASH' " . logcatPath . " 2>/dev/null", true, 10000)
+    return adbWriteRaw(PTCGPAppCrashLogcatCommand(), true, 10000)
 }
 
-hasPTCGPAppCrashInLogcat() {
-    prof := Prof_Scope(A_ThisFunc)
+; Returns the first crash line logged by pid, or "" when there is none.
+findPTCGPAppCrashLine(logcat, pid) {
+    if (pid = "")
+        return ""
+
+    Loop, Parse, logcat, `n, `r
+    {
+        if (RegExMatch(A_LoopField, "^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+" . pid . "\s+\d+\s+E\s+CRASH\s*:"))
+            return A_LoopField
+    }
+    return ""
+}
+
+; The pid the crash log is matched against: the one recorded at app start, else the current one.
+resolvePTCGPAppPid(currentPid := "") {
     global session
 
     pid := ""
@@ -520,33 +533,30 @@ hasPTCGPAppCrashInLogcat() {
         pid := session.get("ptcgpAppPid")
 
     if (!RegExMatch(pid, "^\d+$")) {
-        pid := getPTCGPAppPid()
+        pid := (currentPid != "") ? currentPid : getPTCGPAppPid()
         if (IsObject(session) && pid != "")
             session.set("ptcgpAppPid", pid)
     }
+    return pid
+}
 
+hasPTCGPAppCrashInLogcat() {
+    prof := Prof_Scope(A_ThisFunc)
+
+    pid := resolvePTCGPAppPid()
     if (pid = "") {
         ADB_LogTrace("hasPTCGPAppCrashInLogcat skipped; no PTCGPApp pid")
         return false
     }
 
-    logcat := readPTCGPAppCrashLogcat()
-    Loop, Parse, logcat, `n, `r
-    {
-        line := A_LoopField
-        if (RegExMatch(line, "^\d\d-\d\d\s+\d\d:\d\d:\d\d\.\d+\s+" . pid . "\s+\d+\s+E\s+CRASH\s*:")) {
-            LogWarn("[" . A_ScriptName . "] PTCGPApp crash detected in logcat: " . line, "ADB.txt")
-            return true
-        }
+    line := findPTCGPAppCrashLine(readPTCGPAppCrashLogcat(), pid)
+    if (line != "") {
+        LogWarn("[" . A_ScriptName . "] PTCGPApp crash detected in logcat: " . line, "ADB.txt")
+        return true
     }
 
     ADB_LogTrace("hasPTCGPAppCrashInLogcat no crash pid=" . pid)
     return false
-}
-
-isCrashPTCGPApp() {
-    prof := Prof_Scope(A_ThisFunc)
-    return hasPTCGPAppCrashInLogcat()
 }
 
 ; If for any reason any file has the wrong owner, the app crashes
@@ -591,8 +601,12 @@ startPTCGPApp(isMain := false) {
             break
     }
     appPid := getPTCGPAppPid()
-    if (IsObject(session))
+    if (IsObject(session)) {
         session.set("ptcgpAppPid", appPid)
+        ; a fresh app start resets the speed mod to 1x
+        session.set("currentGameSpeed", 0)
+        session.set("speedMenuUsed", 0)
+    }
     ADB_LogTrace("startPTCGPApp pid=" . appPid)
     ADB_LogTrace("startPTCGPApp finished retryCount=" . retryCount)
 }
@@ -652,6 +666,87 @@ adbGrantOverlayPermission(package := "jp.pokemon.pokemontcgp") {
     return true
 }
 
+; Denies the camera permission of the game (user-fixed) so Android never shows its permission dialog.
+; Resulting state: granted=false, flags=USER_SET|USER_FIXED, appops CAMERA=ignore.
+adbDenyCameraPermission(package := "jp.pokemon.pokemontcgp") {
+    prof := Prof_Scope(A_ThisFunc)
+    check := "dumpsys package " . package . " | grep 'permission.CAMERA:'; cmd appops get " . package . " CAMERA | head -1"
+    if (adbCameraDenied(adbWriteRaw(check, true)))
+        return true
+
+    adbWriteRaw("pm revoke " . package . " android.permission.CAMERA")
+    adbWriteRaw("pm set-permission-flags " . package . " android.permission.CAMERA user-set user-fixed")
+    adbWriteRaw("cmd appops set --uid " . package . " CAMERA ignore")
+    output := adbWriteRaw(check, true)
+
+    ; Android 12 has no "pm set-permission-flags", so the flag has to be written to the permission file
+    if (!adbCameraDenied(output) && adbSetCameraFixedViaFile(package)) {
+        adbWriteRaw("cmd appops set --uid " . package . " CAMERA ignore")
+        output := adbWriteRaw(check, true)
+    }
+
+    if (!adbCameraDenied(output)) {
+        LogWarn("Could not deny the camera permission for " . package . ": " . Trim(output, "`r`n`t "), "ADB.txt")
+        return false
+    }
+    LogInfo("Denied the camera permission for " . package, "ADB.txt")
+    return true
+}
+
+; Android 12 fallback: set USER_FIXED (0x2) in runtime-permissions.xml (flags are hex, 303 = USER_SET|USER_FIXED|USER_SENSITIVE_*)
+; and restart the framework (zygote) so Android reloads the file. This drops adb root, so the shell is re-initialized afterwards.
+adbSetCameraFixedViaFile(package) {
+    prof := Prof_Scope(A_ThisFunc)
+    global session
+    file := "/data/misc_de/0/apexdata/com.android.permission/runtime-permissions.xml"
+    block := "sed -n '/package name=." . package . "./,/<.package>/p' " . file . " | grep 'permission.CAMERA. granted'"
+
+    ; "pm revoke" makes Android persist an entry for the package, which can take a moment
+    entry := ""
+    Loop, 10 {
+        entry := adbWriteRaw(block, true)
+        if (InStr(entry, "android.permission.CAMERA"))
+            break
+        Sleep, 500
+    }
+    if (!InStr(entry, "android.permission.CAMERA")) {
+        LogWarn("Camera permission entry for " . package . " not found in " . file, "ADB.txt")
+        return false
+    }
+
+    adbWriteRaw("am force-stop " . package)
+    adbWriteRaw("sed -i '/package name=." . package . "./,/<.package>/{/permission.CAMERA. granted/s/flags=.[0-9a-f]*./flags=""303""/}' " . file)
+    if (!InStr(adbWriteRaw(block, true), "flags=""303"""))
+        return false
+
+    LogInfo("Restarting Android framework to apply the camera permission flags for " . package, "ADB.txt")
+    try {
+        session.get("adbShell").StdIn.WriteLine("setprop ctl.restart zygote;echo done;")
+    } catch {
+    }
+    Sleep, 3000
+    ADB_CloseShell()
+    session.set("adbRootCheckedPort", "")
+
+    ; The restart drops adb root. Reconnect and only continue once the shell is root and Android has booted.
+    Loop, 30 {
+        initializeAdbShell()
+        state := adbWriteRaw("getprop sys.boot_completed; id", true)
+        if (InStr(state, "uid=0") && RegExMatch(state, "m)^1\s*$"))
+            return true
+
+        ADB_CloseShell()
+        session.set("adbRootCheckedPort", "")
+        Sleep, 2000
+    }
+    LogWarn("Could not get a root shell back after restarting the Android framework", "ADB.txt")
+    return false
+}
+
+adbCameraDenied(output) {
+    return InStr(output, "granted=false") && InStr(output, "USER_FIXED") && InStr(output, "Uid mode: CAMERA: ignore")
+}
+
 isPTCGPAppInFocus() {
     prof := Prof_Scope(A_ThisFunc)
     global session
@@ -662,15 +757,6 @@ isPTCGPAppInFocus() {
         result := CmdRet(adbCommand . " shell dumpsys window | grep -E 'mCurrentFocus'")
     ADB_LogTrace("isPTCGPAppInFocus focus=" . Trim(result))
     return InStr(result, "jp.pokemon.pokemontcgp")
-}
-
-isCurrentScreenHome(){
-    prof := Prof_Scope(A_ThisFunc)
-    if (!isPTCGPAppInFocus()) {
-        Sleep, 250
-        return true
-    }
-    return false
 }
 
 bringPTCGPAppToForeground() {
@@ -743,6 +829,7 @@ isTerminatePTCGPAppByADBShell() {
     prof := Prof_Scope(A_ThisFunc)
     static cachedResult := ""
     static cachedAt := 0
+    static marker := "__PTCGPB_CRASHLOG__"
     cacheTtlMs := 5000
 
     if (cachedResult != "" && (A_TickCount - cachedAt) < cacheTtlMs) {
@@ -750,17 +837,24 @@ isTerminatePTCGPAppByADBShell() {
         return cachedResult
     }
 
-    adbCommand := session.get("adbPath") . " -s " . AdbAddress()
-    result := CmdRet(adbCommand . " shell pidof jp.pokemon.pokemontcgp")
-    ADB_LogTrace("isTerminatePTCGPAppByADBShell pidResult=" . Trim(result))
-    if (RegExMatch(result, "\d+")) {
-        cachedResult := false
-    }
-    else
-        cachedResult := true
+    ; One round trip through the persistent shell: pid check and crash log together.
+    result := adbWriteRaw("pidof jp.pokemon.pokemontcgp; echo " . marker . "; " . PTCGPAppCrashLogcatCommand(), true, 10000)
+    markerPos := InStr(result, marker)
+    pidPart := markerPos ? SubStr(result, 1, markerPos - 1) : result
+    crashLog := markerPos ? SubStr(result, markerPos + StrLen(marker)) : ""
+    ADB_LogTrace("isTerminatePTCGPAppByADBShell pidResult=" . Trim(pidPart, " `t`r`n"))
 
-    if(isCrashPTCGPApp()) {
+    if (!RegExMatch(pidPart, "(\d+)", currentPid)) {
         cachedResult := true
+    } else {
+        pid := resolvePTCGPAppPid(currentPid1)
+        crashLine := findPTCGPAppCrashLine(crashLog, pid)
+        if (crashLine != "") {
+            LogWarn("[" . A_ScriptName . "] PTCGPApp crash detected in logcat: " . crashLine, "ADB.txt")
+            cachedResult := true
+        } else {
+            cachedResult := false
+        }
     }
 
     cachedAt := A_TickCount
@@ -806,98 +900,207 @@ adbEnsureShell() {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
-    pid := session.get("adbShell").ProcessID
-    Process, Exist, %pid%
-
-    if (!ErrorLevel || session.get("adbShell").Status != 0) {
+    if (adbShellIsDead(session.get("adbShell"), true)) {
         ADB_LogTrace("adbEnsureShell detected missing/dead shell; reinitializing")
+        ADB_CloseShell()
         initializeAdbShell()
     }
 }
 
-adbWriteRaw(command, isReturnning := false, timeoutMs := 60000) {
+; Reads shell output until the expected completion marker line.
+; status is set to "done", "dead" (shell died and was reinitialized) or "timeout" (shell was replaced).
+; StdOut.AtEndOfStream blocks until output arrives, so no polling sleep is needed between lines.
+adbReadUntilDone(isReturning, timeoutMs, ByRef status, command := "", doneMarker := "done") {
+    global session
+    result := ""
+    status := ""
+    startTime := A_TickCount
+
+    Loop {
+        shell := session.get("adbShell")
+
+        ; Status turns non-zero once adb.exe exits. "Process, Exist" costs ~14ms per call,
+        ; so it is only used below, when the output stream has ended.
+        if (adbShellIsDead(shell, false)) {
+            ADB_LogTrace("adbWriteRaw detected dead shell while waiting for command")
+            ADB_CloseShell()
+            initializeAdbShell()
+            status := "dead"
+            return result
+        }
+
+        if (timeoutMs > 0 && (A_TickCount - startTime) > timeoutMs) {
+            ADB_LogTrace("adbWriteRaw timeout elapsedMs=" . (A_TickCount - startTime) . " command=" . ADB_RedactCommand(command))
+            ADB_CloseShell()
+            initializeAdbShell()
+            status := "timeout"
+            return result
+        }
+
+        if (shell.StdOut.AtEndOfStream) {
+            if (adbShellIsDead(shell, true)) {
+                ADB_LogTrace("adbWriteRaw detected dead shell while waiting for command")
+                ADB_CloseShell()
+                initializeAdbShell()
+                status := "dead"
+                return result
+            }
+            Sleep, 50
+            continue
+        }
+
+        line := RTrim(shell.StdOut.ReadLine(), "`r")
+        if (line = doneMarker) {
+            status := "done"
+            return result
+        }
+
+        ; Output without a trailing newline (e.g. `cat` of a file lacking one) puts the marker
+        ; at the end of the last output line. Only safe for unique markers, not legacy "done".
+        markerLen := StrLen(doneMarker)
+        if (doneMarker != "done" && StrLen(line) > markerLen && SubStr(line, 1 - markerLen) == doneMarker) {
+            if (isReturning)
+                result .= SubStr(line, 1, StrLen(line) - markerLen) . "`n"
+            status := "done"
+            return result
+        }
+
+        if (isReturning)
+            result .= line . "`n"
+    }
+}
+
+; checkProcess=false only reads the exec object's Status (cheap). checkProcess=true also
+; asks Windows whether adb.exe still exists, which costs ~14ms.
+adbShellIsDead(shell, checkProcess := false) {
+    if (!IsObject(shell) || shell.Status != 0)
+        return true
+
+    if (checkProcess) {
+        pid := shell.ProcessID
+        if (!pid)
+            return true
+        Process, Exist, %pid%
+        if (!ErrorLevel)
+            return true
+    }
+    return false
+}
+
+adbPendingAckCount() {
+    global session
+    pending := session.get("adbPendingAcks")
+    return (pending = "") ? 0 : pending
+}
+
+; Consumes the completion marker of any command sent with adbWriteNoWait, so the next reader
+; only sees output of its own command. Blocks until the device finished that command.
+adbDrainPendingCommands() {
+    global session
+    pendingMarker := session.get("adbPendingMarker")
+    pending := adbPendingAckCount()
+    if (pendingMarker = "" && pending <= 0)
+        return true
+
+    prof := Prof_Scope(A_ThisFunc)
+    session.set("adbPendingMarker", "")
+    session.set("adbPendingAcks", 0)
+
+    if (pendingMarker != "") {
+        status := ""
+        adbReadUntilDone(false, 10000, status, "<pending ack>", pendingMarker)
+        return (status = "done")
+    }
+
+    Loop, %pending% {
+        status := ""
+        adbReadUntilDone(false, 10000, status, "<pending ack>")
+        ; A dead or replaced shell takes the remaining markers with it.
+        if (status != "done")
+            return false
+    }
+    return true
+}
+
+; Sends a command without waiting for the device to finish it. Use for input events whose
+; output is not needed. At most one such command is in flight: the next ADB command first
+; waits for it, so ordering on the device is unchanged and taps cannot pile up.
+adbWriteNoWait(command) {
+    prof := Prof_Scope(A_ThisFunc)
+    global session
+
+    Loop, 3 {
+        try {
+            adbDrainPendingCommands()
+            ; A broken pipe makes WriteLine throw, which the catch below handles.
+            if (adbShellIsDead(session.get("adbShell"), false)) {
+                ADB_CloseShell()
+                initializeAdbShell()
+            }
+            marker := ADB_NextDoneMarker()
+            ADB_LogTrace("adbWriteNoWait send command=" . ADB_RedactCommand(command))
+            session.get("adbShell").StdIn.WriteLine(command . ";echo " . marker . ";")
+            session.set("adbPendingMarker", marker)
+            session.set("adbPendingAcks", 1)
+            return true
+        } catch e {
+            errorMessage := IsObject(e) ? e.Message : e
+            LogWarn("[" . A_ScriptName . "] ADB no-wait write error(" . A_Index . "/3) Command: " . ADB_RedactCommand(command) . ", Error: " . errorMessage, "ADB.txt")
+            ADB_CloseShell()
+            initializeAdbShell()
+        }
+    }
+
+    ; Fall back to a blocking write, which has its own retry and reconnect handling.
+    return adbWriteRaw(command)
+}
+
+adbWriteRaw(command, isReturning := false, timeoutMs := 60000) {
     prof := Prof_Scope(A_ThisFunc)
     global session
     retries := 0
     MaxRetries := 3
-    loopCount := 0
 
     Loop {
-        result := ""
-        line := ""
-        startTime := A_TickCount
         try {
-            ADB_LogTrace("adbWriteRaw send returning=" . (isReturnning ? 1 : 0) . " timeoutMs=" . timeoutMs . " command=" . ADB_RedactCommand(command))
-            session.get("adbShell").StdIn.WriteLine(command . ";echo done;")
-            Loop {
-                pid := session.get("adbShell").ProcessID
-                Process, Exist, %pid%
+            adbDrainPendingCommands()
+            if (adbShellIsDead(session.get("adbShell"), false)) {
+                ADB_CloseShell()
+                initializeAdbShell()
+            }
+            marker := ADB_NextDoneMarker()
+            ADB_LogTrace("adbWriteRaw send returning=" . (isReturning ? 1 : 0) . " timeoutMs=" . timeoutMs . " command=" . ADB_RedactCommand(command))
+            session.get("adbShell").StdIn.WriteLine(command . ";echo " . marker . ";")
 
-                if (!ErrorLevel || session.get("adbShell").Status != 0) {
-                    ADB_LogTrace("adbWriteRaw detected dead shell while waiting for command")
-                    initializeAdbShell()
-                    break
+            status := ""
+            result := adbReadUntilDone(isReturning, timeoutMs, status, command, marker)
+            if (status = "done") {
+                if (isReturning) {
+                    ADB_LogTrace("adbWriteRaw done outputBytes=" . StrLen(result))
+                    return result
                 }
-
-                if (timeoutMs > 0 && (A_TickCount - startTime) > timeoutMs) {
-                    ADB_LogTrace("adbWriteRaw timeout elapsedMs=" . (A_TickCount - startTime) . " command=" . ADB_RedactCommand(command))
-                    try {
-                        session.get("adbShell").Terminate()
-                    } catch e2 {
-                    }
-                    session.set("adbShell", "")
-                    initializeAdbShell()
-                    return isReturnning ? result : false
-                }
-
-                if (session.get("adbShell").StdOut.AtEndOfStream) {
-                    Sleep, 50
-                    continue
-                }
-
-                ch := session.get("adbShell").StdOut.Read(1)
-                if (ch = "`r")
-                    continue
-
-                if (ch != "`n") {
-                    line .= ch
-                    continue
-                }
-
-                if (line = "done"){
-                    if(isReturnning) {
-                        ADB_LogTrace("adbWriteRaw done outputBytes=" . StrLen(result))
-                        return result
-                    }
-                    else {
-                        ADB_LogTrace("adbWriteRaw done")
-                        return true
-                    }
-                }
-                else if(isReturnning)
-                    result .= line . "`n"
-
-                line := ""
-
-                Sleep, 50
+                ADB_LogTrace("adbWriteRaw done")
+                return true
             }
 
-            if(loopCount > 5){
-                throw Exception("[adbWriteRaw] Command was attempted more than 5 times but failed.")
-                loopCount := 0
-            }
-            else
-                loopCount++
+            if (status = "timeout")
+                return isReturning ? result : false
+
+            ; status = "dead": the shell was reinitialized by adbReadUntilDone, retry up to MaxRetries.
+            retries++
+            LogWarn("[" . A_ScriptName . "] ADB shell died during command(" . retries . "/" . MaxRetries . ") Command: " . ADB_RedactCommand(command), "ADB.txt")
+            if (retries >= MaxRetries)
+                return isReturning ? result : false
 
         } catch e {
             errorMessage := IsObject(e) ? e.Message : e
             retries++
             LogWarn("[" . A_ScriptName . "] ADB write error(" . retries . "/" . MaxRetries . ") Command: " . ADB_RedactCommand(command) . ", Error: " . errorMessage, "ADB.txt")
-            session.set("adbShell", "")
-            if (retries >= MaxRetries){
-                LogInfo("[" . A_ScriptName . "] Reconnect to ADB Server. command: " . ADB_RedactCommand(command), "ADB.txt")
-                adbEnsureShell()
-            }
+            ADB_CloseShell()
+            if (retries >= MaxRetries)
+                return isReturning ? "" : false
+            LogInfo("[" . A_ScriptName . "] Reconnecting ADB shell after write error. command: " . ADB_RedactCommand(command), "ADB.txt")
+            initializeAdbShell()
             Sleep, 300
         }
     }
@@ -936,7 +1139,8 @@ adbClick(X, Y) {
             , Round((Y - offset) * convY))
     }
     ADB_LogTrace("adbClick logical=(" . X . "," . Y . ") command=" . clickCommands[key])
-    adbWriteRaw(clickCommands[key])
+    adbWriteNoWait(clickCommands[key])
+    ImageFrameCache_Invalidate()
     lastClickTime := A_TickCount
 }
 
@@ -944,6 +1148,7 @@ adbInput(name) {
     prof := Prof_Scope(A_ThisFunc)
     ADB_LogTrace("adbInput chars=" . StrLen(name))
     adbWriteRaw("input text " . name)
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 
@@ -952,11 +1157,12 @@ adbInputEvent(event) {
     ADB_LogTrace("adbInputEvent event=" . event)
     if InStr(event, " ") {
         ; If the event uses a space, we use keycombination
-        adbWriteRaw("input keycombination " . event)
+        adbWriteNoWait("input keycombination " . event)
     } else {
         ; It's a single key event (e.g., "67")
-        adbWriteRaw("input keyevent " . event)
+        adbWriteNoWait("input keyevent " . event)
     }
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 
@@ -965,6 +1171,7 @@ adbSwipe(params) {
     prof := Prof_Scope(A_ThisFunc)
     ADB_LogTrace("adbSwipe params=" . params)
     adbWriteRaw("input swipe " . params)
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 
@@ -975,57 +1182,23 @@ adbGesture(params) {
     ; Example params (a 2-second hold-drag from a lower to an upper Y-coordinate): 0 2000 138 380 138 90 138 90
     ADB_LogTrace("adbGesture params=" . params)
     adbWriteRaw("input touchscreen gesture " . params)
+    ImageFrameCache_Invalidate()
     waitadb()
 }
 
-; Takes a screenshot of an Android device using ADB and saves it to a file.
+; Takes a native-resolution (540x960) screenshot of an Android device via ADB and saves it to a file.
 adbTakeScreenshot(outputFile) {
     prof := Prof_Scope(A_ThisFunc)
-    ; Percroy Optimization
     global session
-
-    static pTokenLocal := 0
-    if (!pTokenLocal) {
-        pTokenLocal := Gdip_Startup()
-    }
-
-    deviceAddress := AdbAddress()
-    baseCommand := """" . session.get("adbPath") . """ -s " . deviceAddress
-    ADB_LogTrace("adbTakeScreenshot outputFile=" . outputFile)
-
-    hwnd := getMuMuHwnd(session.get("winTitle"))
-    if (!hwnd) {
-        command := baseCommand . " exec-out screencap -p > """ .  outputFile . """"
-        ADB_LogTrace("adbTakeScreenshot using exec-out fallback because hwnd missing")
-        RunWait, %ComSpec% /c "%command%", , Hide
-        return
-    }
-
-    pBitmap := Gdip_BitmapFromHWND(hwnd)
-
-    if (!pBitmap || pBitmap = "") {
-        deviceAddress := AdbAddress()
-        command := baseCommand . " exec-out screencap -p > """ .  outputFile . """"
-        ADB_LogTrace("adbTakeScreenshot using exec-out fallback because bitmap capture failed")
-        RunWait, %ComSpec% /c "%command%", , Hide
-        return
-    }
 
     SplitPath, outputFile, , outputDir
     if (outputDir && !FileExist(outputDir)) {
         FileCreateDir, %outputDir%
     }
 
-    result := Gdip_SaveBitmapToFile(pBitmap, outputFile)
-    ADB_LogTrace("adbTakeScreenshot GDI save result=" . result)
-
-    Gdip_DisposeImage(pBitmap)
-
-    if (!result || result = -1) {
-        deviceAddress := AdbAddress()
-        command := baseCommand . " exec-out screencap -p > """ .  outputFile . """"
-        ADB_LogTrace("adbTakeScreenshot using exec-out fallback because save failed")
-        RunWait, %ComSpec% /c "%command%", , Hide
-        return
-    }
+    deviceAddress := AdbAddress()
+    baseCommand := """" . session.get("adbPath") . """ -s " . deviceAddress
+    command := baseCommand . " exec-out screencap -p > """ . outputFile . """"
+    ADB_LogTrace("adbTakeScreenshot outputFile=" . outputFile)
+    RunWait, %ComSpec% /c "%command%", , Hide UseErrorLevel
 }

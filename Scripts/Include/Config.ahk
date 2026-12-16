@@ -25,6 +25,7 @@
         , "ui_waitTime": "waitTime"}
 
     defaultValueMap := {"BotLanguage":"English"
+        , "shopClaimPacks":""
         , "IsLanguageSet":0
         , "shownLicense":0
         , "defaultBotLanguage":1
@@ -62,19 +63,20 @@
         , "claimSpecialMissions": 0
         , "SelectedMonitorIndex": 1
         , "instanceLaunchDelay": 5
+        , "stopBeforeDailyResetMin": 0
         , "folderPath": "C:\Program Files\Netease"
         , "RowGap": 105
         , "StartOffset": 5
         , "debugMode": 0
         , "disableFailsafe": 0
         , "logLevel": "info"
+        , "useFastScreenCapture": 0
         , "verboseLogging": 0
         , "stopPreference": ""
         , "stopPreferenceSingle": ""
         , "stopPreferenceMain": ""
         , "s4tKeepSyntheticScreenshots": 0
         , "s4tUseSyntheticScreenshots": 1
-        , "ocrLanguage": "en"
         , "waitAfterBulkLaunch": 40000
         , "WishlistCheck": 0
         , "s4tWishlist": 0

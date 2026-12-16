@@ -1,4 +1,5 @@
-﻿#SingleInstance off
+﻿#Requires AutoHotkey v1.1
+#SingleInstance off
 ;SetKeyDelay, -1, -1
 SetMouseDelay, -1
 SetDefaultMouseSpeed, 0
@@ -812,14 +813,6 @@ FriendListHasId(list, id) {
             return true
     }
     return false
-}
-
-injectFriendSlotsToCsv() {
-    return FavoriteFriendIdsToCsv()
-}
-
-ValidateInjectFriendSlots() {
-    return ValidateInjectFavoriteFriends()
 }
 
 SaveInjectFriendIniSettings() {

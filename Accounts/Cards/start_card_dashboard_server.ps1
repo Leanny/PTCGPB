@@ -1313,16 +1313,6 @@ function Invoke-DashboardRepairArchiveBuilder {
     }
 }
 
-function Invoke-DashboardCacheBuilder {
-    param(
-        [Parameter(Mandatory = $true)][string]$CachePath,
-        [Parameter(Mandatory = $true)][string]$MetaPath,
-        [Parameter(Mandatory = $true)]$Manifest
-    )
-
-    return (Invoke-DashboardRepairArchiveBuilder -Manifest $Manifest)
-}
-
 function Invoke-LoadAccountData {
     param([Parameter(Mandatory = $true)]$Context)
 
@@ -1703,26 +1693,6 @@ function Read-AccountJsonDocument {
     }
 }
 
-function Write-AccountJsonDocument {
-    param(
-        [Parameter(Mandatory = $true)][string]$Path,
-        [Parameter(Mandatory = $true)]$Doc
-    )
-
-    if ($Doc -isnot [hashtable]) {
-        if ($Doc -is [System.Collections.IDictionary]) {
-            $Doc = ConvertTo-JsonHashtable $Doc
-        } else {
-            throw "Account JSON document must be an object."
-        }
-    }
-
-    $json = ConvertTo-Json -InputObject $Doc -Depth 100
-    $tmp = "$Path.tmp"
-    Write-Utf8File -Path $tmp -Text $json
-    Move-Item -LiteralPath $tmp -Destination $Path -Force
-}
-
 function Find-JsonValueEndIndex {
     param(
         [Parameter(Mandatory = $true)][string]$Text,
@@ -1829,45 +1799,6 @@ function Get-JsonPropertyValueSubstring {
     $valueStart = $SearchFrom + $match.Index + $match.Length
     $valueEnd = Find-JsonValueEndIndex -Text $Text -ValueStartIndex $valueStart
     return $Text.Substring($valueStart, $valueEnd - $valueStart).Trim()
-}
-
-function Remove-JsonObjectPropertyByName {
-    param(
-        [Parameter(Mandatory = $true)][string]$Text,
-        [Parameter(Mandatory = $true)][string]$PropertyName
-    )
-
-    $pattern = '(?ms),\s*"' + [regex]::Escape($PropertyName) + '"\s*:\s*'
-    $match = [regex]::Match($Text, $pattern)
-    if ($match.Success) {
-        $valueStart = $match.Index + $match.Length
-        $valueEnd = Find-JsonValueEndIndex -Text $Text -ValueStartIndex ($valueStart - 1)
-        while ($valueStart -lt $Text.Length -and [char]::IsWhiteSpace($Text, $valueStart)) {
-            $valueStart++
-        }
-        if ($valueStart -lt $Text.Length -and $Text[$valueStart] -ne '{' -and $Text[$valueStart] -ne '[') {
-            $valueEnd = Find-JsonValueEndIndex -Text $Text -ValueStartIndex $valueStart
-        }
-        return $Text.Remove($match.Index, $valueEnd - $match.Index)
-    }
-
-    $patternLead = '(?ms)"' + [regex]::Escape($PropertyName) + '"\s*:\s*'
-    $match = [regex]::Match($Text, $patternLead)
-    if (-not $match.Success) {
-        return $Text
-    }
-
-    $valueStart = $match.Index + $match.Length
-    while ($valueStart -lt $Text.Length -and [char]::IsWhiteSpace($Text, $valueStart)) {
-        $valueStart++
-    }
-    $valueEnd = Find-JsonValueEndIndex -Text $Text -ValueStartIndex $valueStart
-    $removeLength = $valueEnd - $match.Index
-    $tail = $Text.Substring($valueEnd)
-    if ($tail -match '^\s*,') {
-        $removeLength += ($tail.Length - $tail.TrimStart(',').Length)
-    }
-    return $Text.Remove($match.Index, $removeLength)
 }
 
 function Add-MetadataJsonComma {
@@ -2708,11 +2639,6 @@ function Test-AccountCardMarksCache {
     }
 }
 
-function Invoke-SetAccountTradeMarks {
-    param([Parameter(Mandatory = $true)]$Context)
-    Invoke-SetAccountCardMarks -Context $Context
-}
-
 function Get-AccountCardMarksCachePaths {
     $cacheDir = Join-Path $resolvedRoot "Accounts\Cards\database_cache"
     return [pscustomobject]@{
@@ -2776,32 +2702,6 @@ function Export-AccountCardMarksEntryFromFile {
         }
     }
 
-    return $entry
-}
-
-function Export-AccountCardMarksEntry {
-    param([Parameter(Mandatory = $true)][hashtable]$Doc)
-
-    Merge-AccountCardMarksFromMetadataToRoot -Doc $Doc | Out-Null
-    $entry = @{
-        deviceAccount = [string]$Doc['deviceAccount']
-    }
-    $traded = Get-AccountCardMarksTable -Doc $Doc -PropertyName 'tradedCards'
-    if ($traded -and $traded.Count -gt 0) {
-        $tradedOut = @{}
-        foreach ($markEntry in $traded.GetEnumerator()) {
-            $tradedOut[[string]$markEntry.Key] = ConvertTo-JsonHashtable $markEntry.Value
-        }
-        $entry['tradedCards'] = $tradedOut
-    }
-    $shared = Get-AccountCardMarksTable -Doc $Doc -PropertyName 'sharedCards'
-    if ($shared -and $shared.Count -gt 0) {
-        $sharedOut = @{}
-        foreach ($markEntry in $shared.GetEnumerator()) {
-            $sharedOut[[string]$markEntry.Key] = ConvertTo-JsonHashtable $markEntry.Value
-        }
-        $entry['sharedCards'] = $sharedOut
-    }
     return $entry
 }
 
@@ -3372,10 +3272,42 @@ function Invoke-OpenAccountJson {
     }
 }
 
+function Test-LocalLoopbackOrigin {
+    param([string]$Origin)
+    if ([string]::IsNullOrWhiteSpace($Origin)) {
+        return $false
+    }
+    return ($Origin.Trim() -match '^http://(127\.0\.0\.1|localhost):\d+$')
+}
+
 function Is-LocalRequest {
     param([Parameter(Mandatory = $true)]$Context)
     $remoteAddress = $Context.Request.RemoteEndPoint.Address.ToString()
-    return $remoteAddress -eq "127.0.0.1" -or $remoteAddress -eq "::1"
+    if ($remoteAddress -ne "127.0.0.1" -and $remoteAddress -ne "::1") {
+        return $false
+    }
+    $method = $Context.Request.HttpMethod
+    if ($method -in @("POST", "PUT", "PATCH", "DELETE")) {
+        $secFetchSite = $Context.Request.Headers["Sec-Fetch-Site"]
+        if (-not [string]::IsNullOrWhiteSpace($secFetchSite)) {
+            $site = $secFetchSite.Trim().ToLowerInvariant()
+            if ($site -ne "same-origin" -and $site -ne "none") {
+                return $false
+            }
+        }
+        $origin = $Context.Request.Headers["Origin"]
+        if (-not [string]::IsNullOrWhiteSpace($origin)) {
+            if (-not (Test-LocalLoopbackOrigin -Origin $origin)) {
+                return $false
+            }
+        } else {
+            $referer = $Context.Request.Headers["Referer"]
+            if (-not [string]::IsNullOrWhiteSpace($referer) -and ($referer.Trim() -notmatch '^http://(127\.0\.0\.1|localhost):\d+/')) {
+                return $false
+            }
+        }
+    }
+    return $true
 }
 
 function Resolve-RequestedPath {
@@ -3388,10 +3320,25 @@ function Resolve-RequestedPath {
 
     $relativePath = $requestPath.TrimStart("/").Replace("/", [System.IO.Path]::DirectorySeparatorChar)
     $candidate = [System.IO.Path]::GetFullPath((Join-Path $resolvedRoot $relativePath))
-    if (-not $candidate.StartsWith($resolvedRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+    $rootPrefix = $resolvedRoot.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+    if (-not $candidate.StartsWith($rootPrefix, [System.StringComparison]::OrdinalIgnoreCase)) {
         return $null
     }
-    return $candidate
+
+    # Only serve dashboard frontend assets; never expose Settings.ini, Accounts/*.xml, logs, or scripts.
+    $allowedHtml = [System.IO.Path]::GetFullPath((Join-Path $resolvedRoot "Accounts\Cards\card_database.html"))
+    $allowedCardMap = [System.IO.Path]::GetFullPath((Join-Path $resolvedRoot "Helper\cardmap.json"))
+    $allowedImageDir = [System.IO.Path]::GetFullPath((Join-Path $resolvedRoot "Helper\CardImageCache"))
+    $allowedImagePrefix = $allowedImageDir.TrimEnd([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar) + [System.IO.Path]::DirectorySeparatorChar
+
+    if (
+        $candidate.Equals($allowedHtml, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $candidate.Equals($allowedCardMap, [System.StringComparison]::OrdinalIgnoreCase) -or
+        $candidate.StartsWith($allowedImagePrefix, [System.StringComparison]::OrdinalIgnoreCase)
+    ) {
+        return $candidate
+    }
+    return $null
 }
 
 $script:CardImageBaseUrl = "https://leanny.github.io/pocket_tcg_resources/img/M/US"
@@ -3412,25 +3359,6 @@ $script:CardImagePrefetch = [hashtable]::Synchronized(@{
     FinishedAt = $null
     LastError = ""
 })
-
-function Get-SafeIllustrationFileName {
-    param([Parameter(Mandatory = $true)][string]$IllustrationId)
-    $bad = [char[]]@('\', '/', ':', '<', '>', '"', '*', '?', '|')
-    $chars = $IllustrationId.ToCharArray() | ForEach-Object {
-        if ($bad -contains $_) { '_' } else { $_ }
-    }
-    return -join $chars
-}
-
-function Test-ValidCachedCardImage {
-    param([Parameter(Mandatory = $true)][string]$Path)
-    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
-    try {
-        return ([System.IO.FileInfo]$Path).Length -gt 1000
-    } catch {
-        return $false
-    }
-}
 
 function Get-UniqueIllustrationIdsFromCardmap {
     $cardmapPath = Join-Path $resolvedRoot "Helper\cardmap.json"
@@ -3819,6 +3747,11 @@ try {
             if (-not (Is-LocalRequest -Context $context)) {
                 Write-TextResponse -Context $context -StatusCode 403 -Body "Local requests only"
                 continue
+            }
+            $origin = $request.Headers["Origin"]
+            if (Test-LocalLoopbackOrigin -Origin $origin) {
+                $context.Response.Headers["Access-Control-Allow-Origin"] = $origin.Trim()
+                $context.Response.Headers["Vary"] = "Origin"
             }
             $shutdownAt = $null
             $context.Response.StatusCode = 204
