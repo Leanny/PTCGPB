@@ -10,6 +10,7 @@ CoordMode, Pixel, Screen
 #Include BotCommon.ahk
 #Include UiTheme.ahk
 #Include StringCompare.ahk
+#Include %A_ScriptDir%\..\Accounts\CollectionShare.ahk
 pToken := Gdip_Startup()
 ;#Include %A_ScriptDir%\Include\Recorder.ahk
 #Include Packs.ahk
@@ -922,6 +923,9 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         if (botConfig.get("spendHourGlass") = 1 && !(botConfig.get("deleteMethod") = "Inject 13P+" && session.get("accountOpenPacks") >= session.get("maxAccountPackNum")) && botConfig.get("deleteMethod") != "Inject Rewards" && botConfig.get("deleteMethod") != "Rename Account") {
             SpendAllHourglass()
         }
+
+        ; Daily collection share (before friend removal)
+        CollectionShare_CheckAndRun()
 
         ; Friend removal for Inject Wonderpick 96P+ (before Gift Box so post-gift restart can be skipped)
         if (session.get("injectMethod") && session.get("friended") && !session.get("keepAccount")) {
