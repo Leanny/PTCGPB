@@ -713,6 +713,50 @@ CollectionShare_OcrLocale() {
 }
 
 ;-------------------------------------------------------------------------------
+; CollectionShare_EnsureLocaleFile - Ensure Helper\<locale>.json exists and is
+;   at least as recent as Helper\en_US.json, downloading updates atomically.
+;-------------------------------------------------------------------------------
+CollectionShare_EnsureLocaleFile(localeFile) {
+    static checked := {}
+    if (localeFile = "")
+        return false
+
+    locPath := getScriptBaseFolder() . "\Helper\" . localeFile . ".json"
+    if (checked.HasKey(localeFile))
+        return FileExist(locPath) ? true : false
+    checked[localeFile] := true
+
+    needDownload := !FileExist(locPath)
+    if (!needDownload && localeFile != "en_US") {
+        enPath := getScriptBaseFolder() . "\Helper\en_US.json"
+        if (FileExist(enPath)) {
+            FileGetTime, locTime, %locPath%, M
+            FileGetTime, enTime, %enPath%, M
+            if (locTime != "" && enTime != "" && locTime < enTime)
+                needDownload := true
+        }
+    }
+
+    if (needDownload && IsFunc("CardName_DownloadJson")) {
+        url := "https://leanny.github.io/pocket_tcg_resources/data/" . localeFile . ".json"
+        tmpPath := locPath . ".tmp"
+        dlFn := Func("CardName_DownloadJson")
+        if (dlFn.Call(tmpPath, url, true) && FileExist(tmpPath)) {
+            FileMove, %tmpPath%, %locPath%, 1
+            if (!ErrorLevel) {
+                if (IsFunc("LogInfo"))
+                    LogInfo("CollectionShare: refreshed locale file " . localeFile . ".json")
+            } else {
+                FileDelete, %tmpPath%
+            }
+        } else {
+            FileDelete, %tmpPath%
+        }
+    }
+    return FileExist(locPath) ? true : false
+}
+
+;-------------------------------------------------------------------------------
 ; CollectionShare_ExpansionList - All non-SP expansions as {code, name, norm}
 ;   parsed once per locale from Helper\<locale>.json (same source as the share
 ;   settings GUI). Names are localized so the picker can be matched in the
@@ -726,6 +770,7 @@ CollectionShare_ExpansionList(locale := "en_US") {
     if (cached != "")
         return cached
     list := []
+    CollectionShare_EnsureLocaleFile(locale)
     path := getScriptBaseFolder() . "\Helper\" . locale . ".json"
     if (FileExist(path)) {
         FileRead, txt, %path%
@@ -1527,6 +1572,7 @@ CollectionShare_CardNameLocalized(cardId, localeFile) {
         return cache[key]
 
     name := ""
+    CollectionShare_EnsureLocaleFile(localeFile)
     cmPath := getScriptBaseFolder() . "\Helper\cardmaster.json"
     locPath := getScriptBaseFolder() . "\Helper\" . localeFile . ".json"
     if (FileExist(cmPath) && FileExist(locPath)) {
