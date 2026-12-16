@@ -299,6 +299,36 @@ GetPtcgpbPresents(maxAttempts := 10) {
     return presents
 }
 
+;-------------------------------------------------------------------------------
+; GetPtcgpbCardCount - Queries how many copies of cardId the logged-in account
+; owns in RAM via `/data/ptcgp/ptcgpb card-count <card_id>`.
+; Returns {ok: bool, count: N}.
+;-------------------------------------------------------------------------------
+GetPtcgpbCardCount(cardId) {
+    prof := Prof_Scope(A_ThisFunc)
+
+    res := {ok: false, count: 0}
+    cardId := Trim(cardId)
+    if (cardId = "" || !RegExMatch(cardId, "^[A-Za-z0-9_]+$"))
+        return res
+
+    if (!EnsurePTCGPBHelperInstalled()) {
+        LogWarn("GetPtcgpbCardCount skipped because the ptcgpb helper could not be installed")
+        return res
+    }
+
+    output := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb card-count " . cardId . " 2>/dev/null; echo exit=$?", true, 10000), "`r"), "`n`t ")
+    if (!RegExMatch(output, "(?:^|\n)(\d+)\s+exit=0$", mCnt)) {
+        LogDebug("GetPtcgpbCardCount unavailable for " . cardId . ": " . output, "ADB.txt")
+        return res
+    }
+
+    res.ok := true
+    res.count := mCnt1 + 0
+    LogDebug("GetPtcgpbCardCount ok | card=" . cardId . " | count=" . res.count, "ADB.txt")
+    return res
+}
+
 DownloadPTCGPBHelperToFile(url, localPath) {
     RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
     RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
