@@ -1,3 +1,4 @@
+#Requires AutoHotkey v1.1
 #SingleInstance, force
 #NoEnv
 SetBatchLines, -1

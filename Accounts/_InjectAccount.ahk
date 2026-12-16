@@ -1,4 +1,5 @@
-﻿#SingleInstance on
+﻿#Requires AutoHotkey v1.1
+#SingleInstance on
 ;SetKeyDelay, -1, -1
 SetMouseDelay, -1
 SetDefaultMouseSpeed, 0
@@ -365,7 +366,7 @@ RunInjectFlow:
         IniWrite, %resolvedList%, InjectAccount.ini, UserSettings, injectFriendRequestIds
         sendFRScript := A_ScriptDir . "\_SendFriendRequest.ahk"
         if (FileExist(sendFRScript)) {
-            RunWait, %A_AhkPath% "%sendFRScript%" "%winTitle%" "%folderPath%"
+            RunWait, "%A_AhkPath%" "%sendFRScript%" "%winTitle%" "%folderPath%"
         } else {
             MsgBox, 48, , Cannot find _SendFriendRequest.ahk next to _InjectAccount.ahk.
         }

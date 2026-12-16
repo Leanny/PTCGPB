@@ -1,4 +1,5 @@
-﻿#NoEnv
+﻿#Requires AutoHotkey v1.1
+#NoEnv
 #MaxHotkeysPerInterval 99000000
 #HotkeyInterval 99000000
 #KeyHistory 0
@@ -1941,7 +1942,7 @@ OpenSpecialEventExtractor:
     LogUserAction("Open special event extractor")
     extractorPath := A_ScriptDir . "\SpecialEvents\SpecialEventExtractor.ahk"
     if (FileExist(extractorPath)) {
-        Run, %extractorPath%
+        Run, "%A_AhkPath%" "%extractorPath%"
     } else {
         MsgBox, 48, Special Event Extractor, % "SpecialEventExtractor.ahk not found at:`n" extractorPath
     }
@@ -2708,7 +2709,7 @@ LaunchAllMumu:
 
     launchAllFile := A_ScriptDir . "\Scripts\Include\LaunchAllMumu.ahk"
     if(FileExist(launchAllFile)) {
-        Run, %launchAllFile%
+        Run, "%A_AhkPath%" "%launchAllFile%"
 
         totalInstances := botConfig.get("Instances") + (botConfig.get("runMain") ? botConfig.get("Mains") : 0)
         estimatedLaunchTime := (botConfig.get("instanceLaunchDelay") * totalInstances * 1000) + 500
@@ -2844,7 +2845,7 @@ OpenCockpit:
     }
     cockpitFile := A_ScriptDir . "\Scripts\Include\Cockpit\Cockpit.ahk"
     if (FileExist(cockpitFile)) {
-        Run, %cockpitFile%
+        Run, "%A_AhkPath%" "%cockpitFile%"
     } else {
         MsgBox, 48,, Cockpit.ahk not found at:`n%cockpitFile%
     }
@@ -2867,13 +2868,13 @@ return
 RunXMLDuplicateTool:
     LogUserAction("Open XML duplicate finder")
     Tool := A_ScriptDir . "\Accounts\xml_duplicate_finder.ahk"
-    RunWait, %Tool%
+    RunWait, "%A_AhkPath%" "%Tool%"
 Return
 
 RunXMLManagerTool:
     LogUserAction("Open XML manager")
     Tool := A_ScriptDir . "\Accounts\xmlManager.ahk"
-    RunWait, %Tool%
+    RunWait, "%A_AhkPath%" "%Tool%"
 Return
 
 InjectReqDlgOK:
@@ -2921,7 +2922,7 @@ RunInstanceManager:
     LogUserAction("Open instance manager")
     instanceManagerFile := A_ScriptDir . "\Scripts\Include\UpdateInstance.ahk"
     if (FileExist(instanceManagerFile))
-        Run, "%instanceManagerFile%"
+        Run, "%A_AhkPath%" "%instanceManagerFile%"
     else
         MsgBox, 48, Instance Manager, Could not find %instanceManagerFile%
 return
@@ -3191,7 +3192,7 @@ ResetAccountLists() {
     resetListsPath := A_ScriptDir . "\Scripts\Include\ResetLists.ahk"
 
     if (FileExist(resetListsPath)) {
-        Run, %resetListsPath%,, Hide UseErrorLevel
+        Run, "%A_AhkPath%" "%resetListsPath%",, Hide UseErrorLevel
         Sleep, 50
         LogInfo("Account lists reset via ResetLists.ahk. New lists will be generated on next injection.")
         CreateStatusMessage("Account lists reset. New lists will use current method settings.",,,, false)
@@ -3290,7 +3291,7 @@ StartBot() {
                 Sleep, instanceStartDelayMS
             }
 
-            Run, %Command%
+            Run, "%A_AhkPath%" "%A_ScriptDir%\%Command%"
         }
     }
 
@@ -3340,13 +3341,13 @@ StartBot() {
         now := A_TickCount
         IniWrite, %now%, %metricFile%, Metrics, rerollStartTime
 
-        Run, %Command%
+        Run, "%A_AhkPath%" "%A_ScriptDir%\%Command%"
     }
 
     if(botConfig.get("autoLaunchMonitor")) {
         monitorFile := A_ScriptDir . "\Scripts\Include\Monitor.ahk"
         if(FileExist(monitorFile)) {
-            Run, %monitorFile%
+            Run, "%A_AhkPath%" "%monitorFile%"
         }
     }
 
@@ -3354,7 +3355,7 @@ StartBot() {
     if (botConfig.get("startCockpitWithBot") && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         cockpitFile := A_ScriptDir . "\Scripts\Include\Cockpit\Cockpit.ahk"
         if(FileExist(cockpitFile)) {
-            Run, %cockpitFile%
+            Run, "%A_AhkPath%" "%cockpitFile%"
         }
     }
 

@@ -1,4 +1,5 @@
-﻿#SingleInstance Force
+﻿#Requires AutoHotkey v1.1
+#SingleInstance Force
 #NoEnv
 
 ; Define custom log file for ResetLists (self-contained, no external dependencies)
