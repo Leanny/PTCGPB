@@ -1,3 +1,4 @@
+#Requires AutoHotkey v1.1
 #Include %A_ScriptDir%\Config.ahk
 #Include %A_ScriptDir%\Profiler.ahk
 #Include %A_ScriptDir%\Logging.ahk

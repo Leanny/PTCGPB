@@ -1,4 +1,5 @@
-﻿#SingleInstance, force
+﻿#Requires AutoHotkey v1.1
+#SingleInstance, force
 CoordMode, Mouse, Screen
 SetTitleMatchMode, 3
 

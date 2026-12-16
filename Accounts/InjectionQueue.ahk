@@ -1,4 +1,5 @@
-﻿#SingleInstance, force
+﻿#Requires AutoHotkey v1.1
+#SingleInstance, force
 #NoEnv
 SetBatchLines, -1
 SetWorkingDir %A_ScriptDir%
