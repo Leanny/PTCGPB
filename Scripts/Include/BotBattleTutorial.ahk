@@ -141,9 +141,14 @@ BTT_Drag(wx1, wy1, wx2, wy2, durMs) {
 ; ErrorCheckInScreen minus Common_Error_NoBackground_1Button. That needle
 ; is a flat blue patch and matches tutorial UI that is not an error.
 BTT_ErrorCheck(pBitmap) {
-    global needlesDict, errorImageList, errorFuncList, interceptProc
-    if (interceptProc)
+    global needlesDict, errorImageList, errorFuncList, interceptProc, gameDataUpdateInProgress
+    if (gameDataUpdateInProgress)
         return
+    if (interceptProc) {
+        Error_CheckGameDataUpdateModals(pBitmap)
+        return
+    }
+    matched := false
     imagePath := A_ScriptDir . "\Needles\"
     For key, value in errorImageList {
         if (value = "Common_Error_NoBackground_1Button" || value = "Common_PopupXButtonInMain")
@@ -161,10 +166,13 @@ BTT_ErrorCheck(pBitmap) {
             vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
                 , needleObj.coords.endX, needleObj.coords.endY, 20, vPosXY)
         if (vRet = 1) {
+            matched := true
             LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
             errorFuncList[value].Call()
         }
     }
+    if (!matched)
+        Error_CheckGameDataUpdateModals(pBitmap)
 }
 
 ; Pack mask offsets once. Object string fields truncate at the first 0,
