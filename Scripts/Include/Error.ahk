@@ -7,6 +7,7 @@
     , "Common_PopupXButtonInMain"] ; keep last: real errors win, the X only gates the News OCR
 global errorFuncList := {}
 global interceptProc := false
+global gameDataUpdateInProgress := false
 
 errorFuncList["Common_Error"] := Func("procError_Common")
 errorFuncList["Common_Error_Cache"] := Func("procError_Cache")
@@ -17,10 +18,10 @@ errorFuncList["Common_Error_3ButtonError_Nodata"] := Func("procError_NoSaveData"
 errorFuncList["Common_PopupXButtonInMain"] := Func("procError_NewsPopup")
 
 ErrorCheckInScreen(pBitmap, searchVariation := 20){
-    global needlesDict, errorImageList, errorFuncList, interceptProc
+    global needlesDict, errorImageList, errorFuncList, interceptProc, gameDataUpdateInProgress
     static lastCheckTick := 0
 
-    if (interceptProc)
+    if (gameDataUpdateInProgress)
         return
 
     now := A_TickCount
@@ -28,6 +29,12 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
         return
     lastCheckTick := now
 
+    if (interceptProc) {
+        Error_CheckGameDataUpdateModals(pBitmap)
+        return
+    }
+
+    matched := false
     imagePath := A_ScriptDir . "\Needles\"
     For key, value in errorImageList {
         needleObj := needlesDict.Get(value)
@@ -38,12 +45,15 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
         vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
             , needleObj.coords.endX, needleObj.coords.endY, searchVariation, vPosXY, yBias)
         if (vRet = 1) {
+            matched := true
             if (value != "Common_PopupXButtonInMain")
                 LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
             errorFuncList[value].Call()
             break
         }
     }
+    if (!matched)
+        Error_CheckGameDataUpdateModals(pBitmap)
 
 }
 
@@ -205,4 +215,195 @@ procError_NoSaveData(){
     LogInfo("Restarted game. Reason: Banned account found")
     SafeReload("Banned account found")
     return
+}
+
+Error_IsCenteredOkModalLayout(pBitmap, yBias) {
+    btnY := 367 + yBias
+    return DownloadUpdate_IsLight(pBitmap, 60, btnY)
+        && DownloadUpdate_IsCyan(pBitmap, 100, btnY)
+        && DownloadUpdate_IsCyan(pBitmap, 185, btnY)
+        && DownloadUpdate_IsLight(pBitmap, 225, btnY)
+        && DownloadUpdate_IsLight(pBitmap, 140, 180 + yBias)
+        && DownloadUpdate_IsLight(pBitmap, 140, 260 + yBias)
+        && DownloadUpdate_IsLight(pBitmap, 140, 320 + yBias)
+}
+
+Error_IsTwoButtonModalLayout(pBitmap, yBias) {
+    btnY := 365 + yBias
+    return DownloadUpdate_IsLight(pBitmap, 50, btnY)
+        && DownloadUpdate_IsLight(pBitmap, 105, btnY)
+        && DownloadUpdate_IsCyan(pBitmap, 165, btnY)
+        && DownloadUpdate_IsCyan(pBitmap, 230, btnY)
+        && DownloadUpdate_IsLight(pBitmap, 140, 220 + yBias)
+        && DownloadUpdate_IsLight(pBitmap, 140, 300 + yBias)
+}
+
+Error_ReadModalBodyText() {
+    global session
+
+    if (!IsObject(session))
+        return ""
+
+    ocrFn := Func("RapidOcr_Run")
+    tagFn := Func("RapidOcr_TagFromClientLang")
+    shotFn := Func("adbTakeScreenshot")
+    if (!ocrFn || !tagFn || !shotFn)
+        return ""
+
+    shotFile := A_Temp . "\modalbody_" . session.get("scriptName") . ".png"
+    FileDelete, %shotFile%
+    shotFn.Call(shotFile)
+    if (!FileExist(shotFile))
+        return ""
+    words := ocrFn.Call(shotFile, tagFn.Call(), 40, 320, 460, 240)
+    FileDelete, %shotFile%
+    if (!IsObject(words))
+        return ""
+    txt := ""
+    for _, w in words {
+        if (IsObject(w) && w.text != "")
+            txt .= (txt != "" ? " " : "") . w.text
+    }
+    return txt
+}
+
+; Strings from Common/Locale/*/UI.json key common_asset_download_body_01 (APK dump).
+Error_IsGameDataUpdateText(txt) {
+    if (txt = "")
+        return false
+    return RegExMatch(txt, "i)(restarting.*update\s*game\s*data|update\s*game\s*data|riavviato.*aggiornare\s*i\s*dati|aggiornare\s*i\s*dati|red[eé]marrer.*mettre\s*[aà]\s*jour|mettre\s*[aà]\s*jour\s*les\s*donn[eé]es|neu\s*gestartet.*spieldaten|spieldaten\s*zu\s*aktualisier|reiniciar.*actualizaci[oó]n|reiniciando.*atualizar\s*dados|atualizar\s*dados\s*de\s*jogo|ゲームデータの更新|ゲームを再起動|데이터를\s*갱신|게임을\s*재시작|更新遊戲資料|遊戲將重新啟動)") ? true : false
+}
+
+; Strings from Common/Locale/*/UI.json keys title_dialog_body_07 / title_dialog_body_28 (APK dump).
+Error_IsDownloadDataPromptText(txt) {
+    if (txt = "")
+        return false
+    hasSize := RegExMatch(txt, "i)\d[\d,\.]*[\s\x{00A0}]*(KB|MB|GB|Ko|Mo|Go)\b")
+    hasDownload := RegExMatch(txt, "i)(download|wi-?fi|wlan|scaric|t[eé]l[eé]charg|herunterlad|heruntergelad|descarg|baixad|baixar|ダウンロード|다운로드|下載)")
+    return (hasSize && hasDownload) ? true : false
+}
+
+Error_CheckGameDataUpdateModals(pBitmap := 0) {
+    global session, gameDataUpdateInProgress
+    static lastModalOcrTick := 0
+
+    if (gameDataUpdateInProgress || !IsFunc("DownloadUpdate_IsLight") || !IsFunc("DownloadUpdate_IsCyan"))
+        return false
+
+    ownedBitmap := false
+    if (!pBitmap) {
+        if (!IsObject(session))
+            return false
+        pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
+        if (!pBitmap)
+            return false
+        ownedBitmap := true
+    }
+
+    yBias := MuMuBias()
+    isCenteredOk := Error_IsCenteredOkModalLayout(pBitmap, yBias)
+    isTwoBtnModal := !isCenteredOk && Error_IsTwoButtonModalLayout(pBitmap, yBias)
+    if (ownedBitmap)
+        Gdip_DisposeImage(pBitmap)
+    if (!isCenteredOk && !isTwoBtnModal)
+        return false
+
+    if (lastModalOcrTick && (A_TickCount - lastModalOcrTick) < 3000)
+        return false
+    lastModalOcrTick := A_TickCount
+
+    txt := Error_ReadModalBodyText()
+    if (isCenteredOk && Error_IsGameDataUpdateText(txt)) {
+        procError_GameDataUpdate()
+        lastModalOcrTick := A_TickCount
+        return true
+    }
+    if (isTwoBtnModal && Error_IsDownloadDataPromptText(txt)) {
+        procError_DownloadDataUpdate()
+        lastModalOcrTick := A_TickCount
+        return true
+    }
+    return false
+}
+
+Error_RecoverAfterGameDataUpdate(reason) {
+    global session
+
+    if (IsObject(session) && session.get("injectMethod") && session.get("loadedAccount") && session.get("friended")) {
+        IniWrite, 1, % session.get("scriptIniFile"), UserSettings, DeadCheck
+        if (fn := Func("SetFriendCleanupPending"))
+            fn.Call(reason)
+    }
+    if (fn := Func("PersistStopAfterRunIfNeeded"))
+        fn.Call()
+    if (fn := Func("CleanupBeforeExit"))
+        fn.Call()
+    SafeReload(reason)
+}
+
+procError_GameDataUpdate() {
+    global session, interceptProc, gameDataUpdateInProgress
+
+    gameDataUpdateInProgress := true
+    interceptProc := true
+    LogWarn("Game data update restart popup detected; clicking OK and waiting for download...")
+    CreateStatusMessage("Game data update detected. Restarting...",,,, false)
+
+    Loop, 3 {
+        adbClick_wbb(143, 367)
+        Sleep, 1500
+        pCheck := IsObject(session) ? from_window(getMuMuHwnd(session.get("winTitle"))) : 0
+        if (pCheck) {
+            stillModal := Error_IsCenteredOkModalLayout(pCheck, MuMuBias())
+            Gdip_DisposeImage(pCheck)
+            if (!stillModal)
+                break
+        }
+    }
+
+    waitStart := A_TickCount
+    welcomeSince := 0
+    dlFn := Func("DownloadUpdate")
+    Loop {
+        if (dlFn && dlFn.Call(true, 10, false))
+            break
+        if (FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true) || FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, 0, , true))
+            break
+        if (FindOrLoseImage("Boot_Welcome", 0, 0, , true) || FindOrLoseImage("Boot_Welcome2", 0, 0, , true)) {
+            if (welcomeSince = 0)
+                welcomeSince := A_TickCount
+            else if ((A_TickCount - welcomeSince) >= 2000) {
+                adbClick_wbb(140, 420)
+                welcomeSince := A_TickCount
+            }
+        } else {
+            welcomeSince := 0
+        }
+        if ((A_TickCount - waitStart) >= 45000)
+            break
+        Sleep, 1000
+    }
+
+    interceptProc := false
+    gameDataUpdateInProgress := false
+    Error_RecoverAfterGameDataUpdate("Game data update completed")
+}
+
+procError_DownloadDataUpdate() {
+    global interceptProc, gameDataUpdateInProgress
+
+    priorIntercept := interceptProc
+    gameDataUpdateInProgress := true
+    interceptProc := true
+    LogWarn("Mid-run game data download prompt detected; starting download...")
+    CreateStatusMessage("Downloading game data update...",,,, false)
+    dlFn := Func("DownloadUpdate")
+    dlOk := dlFn ? dlFn.Call(true, 10, false) : false
+    interceptProc := priorIntercept
+    gameDataUpdateInProgress := false
+    if (!dlOk) {
+        LogWarn("Mid-run game data download prompt handler did not complete download; skipping reload")
+        return
+    }
+    Error_RecoverAfterGameDataUpdate("Game data download completed")
 }
