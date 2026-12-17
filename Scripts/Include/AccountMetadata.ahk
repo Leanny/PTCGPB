@@ -91,7 +91,7 @@ AccountMetadata_CurrentDeviceAccount() {
 }
 
 AccountMetadata_UseTempWrites() {
-    return RegExMatch(A_ScriptName, "i)^\d+\.ahk$")
+    return RegExMatch(A_ScriptName, "i)^\d+\.ahk$") || (InStr(FileExist(AccountMetadata_AccountDir()), "D") > 0)
 }
 
 AccountMetadata_MigrateOldStore(path) {
@@ -157,14 +157,122 @@ AccountMetadata_Escape(value) {
 }
 
 AccountMetadata_Unescape(value) {
-    quote := Chr(34)
-    slash := Chr(92)
-    value := StrReplace(value, "\t", "`t")
-    value := StrReplace(value, "\n", "`n")
-    value := StrReplace(value, "\r", "`r")
-    value := StrReplace(value, slash . quote, quote)
-    value := StrReplace(value, slash . slash, slash)
-    return value
+    if (!InStr(value, "\"))
+        return value
+
+    out := ""
+    pos := 1
+    len := StrLen(value)
+    while (pos <= len) {
+        bsPos := InStr(value, "\", false, pos)
+        if (!bsPos) {
+            out .= SubStr(value, pos)
+            break
+        }
+        if (bsPos > pos)
+            out .= SubStr(value, pos, bsPos - pos)
+        if (bsPos = len) {
+            out .= "\"
+            break
+        }
+        esc := SubStr(value, bsPos + 1, 1)
+        if (esc == "n")
+            out .= "`n"
+        else if (esc == "r")
+            out .= "`r"
+        else if (esc == "t")
+            out .= "`t"
+        else if (esc == "b")
+            out .= Chr(8)
+        else if (esc == "f")
+            out .= Chr(12)
+        else if (esc == """" || esc == "\" || esc == "/")
+            out .= esc
+        else if (esc == "u" && bsPos + 5 <= len) {
+            hex := SubStr(value, bsPos + 2, 4)
+            if (RegExMatch(hex, "^[0-9A-Fa-f]{4}$")) {
+                out .= Chr("0x" . hex)
+                pos := bsPos + 6
+                continue
+            }
+            out .= "\u"
+        } else {
+            out .= "\" . esc
+        }
+        pos := bsPos + 2
+    }
+    return out
+}
+
+AccountMetadata_AccountLockPath(deviceAccount) {
+    safeName := RegExReplace(deviceAccount, "[\\/:*?""<>|]", "_")
+    return AccountMetadata_AccountDir() . "\.locks\" . safeName . ".lock"
+}
+
+; Acquires the exact same Win32 LockFileEx exclusive byte-range lock that
+; carddb.exe uses on Accounts\Cards\accounts\.locks\<safe>.lock.
+AccountMetadata_AcquireAccountFileLock(deviceAccount, timeoutMs := 10000) {
+    if (deviceAccount = "")
+        return 0
+
+    lockPath := AccountMetadata_AccountLockPath(deviceAccount)
+    SplitPath, lockPath,, lockDir
+    if (!FileExist(lockDir))
+        FileCreateDir, %lockDir%
+
+    ; GENERIC_READ | GENERIC_WRITE = 0xC0000000, FILE_SHARE_READ | FILE_SHARE_WRITE = 3, OPEN_ALWAYS = 4
+    hFile := DllCall("CreateFileW", "WStr", lockPath, "UInt", 0xC0000000, "UInt", 3, "Ptr", 0, "UInt", 4, "UInt", 0x80, "Ptr", 0, "Ptr")
+    if (!hFile || hFile = -1)
+        return 0
+
+    deadline := A_TickCount + timeoutMs
+    VarSetCapacity(ov, 32, 0)
+    Loop {
+        ; LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY = 3
+        if (DllCall("LockFileEx", "Ptr", hFile, "UInt", 3, "UInt", 0, "UInt", 0xFFFFFFFF, "UInt", 0xFFFFFFFF, "Ptr", &ov))
+            return hFile
+        if (A_TickCount >= deadline) {
+            DllCall("CloseHandle", "Ptr", hFile)
+            return 0
+        }
+        Sleep, 15
+    }
+}
+
+AccountMetadata_ReleaseAccountFileLock(hFile) {
+    if (!hFile || hFile = -1)
+        return
+    VarSetCapacity(ov, 32, 0)
+    DllCall("UnlockFileEx", "Ptr", hFile, "UInt", 0, "UInt", 0xFFFFFFFF, "UInt", 0xFFFFFFFF, "Ptr", &ov)
+    DllCall("CloseHandle", "Ptr", hFile)
+}
+
+AccountMetadata_WriteFileAtomic(path, text) {
+    static seq := 0
+    seq += 1
+    pid := DllCall("GetCurrentProcessId", "UInt")
+    tempPath := path . "." . pid . "." . A_TickCount . "." . seq . ".tmp"
+
+    f := FileOpen(tempPath, "w", "UTF-8-RAW")
+    if (!IsObject(f))
+        return false
+    written := f.Write(text)
+    if (written = "" && StrLen(text) > 0) {
+        f.Close()
+        FileDelete, %tempPath%
+        return false
+    }
+    DllCall("FlushFileBuffers", "Ptr", f.__Handle)
+    f.Close()
+
+    Loop, 10 {
+        FileMove, %tempPath%, %path%, 1
+        if (!ErrorLevel)
+            return true
+        Sleep, % (20 * A_Index)
+    }
+    FileDelete, %tempPath%
+    return false
 }
 
 AccountMetadata_AcquireLock(timeoutMs := 10000) {
@@ -617,6 +725,16 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
     if (FileExist(path)) {
         oldJson := AccountMetadata_ReadUtf8(path)
         if (pullsJsonOverride = "") {
+            metaKeyPos := RegExMatch(oldJson, """metadata""\s*:\s*\{")
+            metaBrace := metaKeyPos ? InStr(oldJson, "{", false, metaKeyPos) : 0
+            if (metaBrace > 0) {
+                metaBody := AccountMetadata_ExtractObjectBody(oldJson, metaBrace)
+                metaEnd := metaBrace + StrLen(metaBody) + 1
+                if (SubStr(oldJson, metaEnd, 1) = "}") {
+                    jsonText := SubStr(oldJson, 1, metaBrace - 1) . AccountMetadata_SerializeAccount(account) . SubStr(oldJson, metaEnd + 1)
+                    return AccountMetadata_WriteFileAtomic(path, jsonText)
+                }
+            }
             pullsJson := AccountMetadata_ExtractArrayValue(oldJson, "pulls")
             if (pullsJson = "")
                 pullsJson := "[]"
@@ -632,7 +750,6 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
             sharedCardsJson := "{}"
     }
 
-    tempPath := path . ".tmp"
     jsonText := "{`r`n"
     jsonText .= "  ""deviceAccount"": """ . AccountMetadata_Escape(deviceAccount) . """,`r`n"
     jsonText .= "  ""metadata"": " . AccountMetadata_SerializeAccount(account) . ",`r`n"
@@ -642,11 +759,7 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
     jsonText .= "  ""sharedCards"": " . sharedCardsJson . "`r`n"
     jsonText .= "}`r`n"
 
-    if FileExist(tempPath)
-        FileDelete, %tempPath%
-    FileAppend, %jsonText%, %tempPath%, UTF-8-RAW
-    FileMove, %tempPath%, %path%, 1
-    return !ErrorLevel
+    return AccountMetadata_WriteFileAtomic(path, jsonText)
 }
 
 AccountMetadata_ReadTempStoreUnlocked(instance := "", deviceAccount := "") {
@@ -1178,25 +1291,31 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount) {
 }
 
 AccountMetadata_SaveTempAccount(instance, fileName, account) {
-    if (instance = "")
+    if (instance = "" && RegExMatch(A_ScriptName, "i)^\d+\.ahk$"))
         instance := AccountMetadata_CurrentInstance()
     deviceAccount := account["deviceAccount"]
     if (deviceAccount = "")
         deviceAccount := AccountMetadata_CurrentDeviceAccount()
     if (deviceAccount = "")
         return false
+    hFileLock := AccountMetadata_AcquireAccountFileLock(deviceAccount)
+    if (!hFileLock)
+        return false
     account["deviceAccount"] := deviceAccount
     tempStore := AccountMetadata_ReadTempStoreUnlocked(instance, deviceAccount)
     key := AccountMetadata_FindKey(tempStore, instance, fileName, "", account["deviceAccount"])
     baseAccount := tempStore["accounts"].HasKey(key) ? tempStore["accounts"][key] : AccountMetadata_NewAccount(instance, fileName)
-    account["instance"] := instance
-    account["fileName"] := fileName
+    if (instance != "")
+        account["instance"] := instance
+    if (fileName != "")
+        account["fileName"] := fileName
     mergedAccount := AccountMetadata_MergeAccount(baseAccount, account)
     newKey := mergedAccount["deviceAccount"] != "" ? AccountMetadata_DeviceKey(mergedAccount["deviceAccount"]) : AccountMetadata_Key(instance, fileName)
     if (key != newKey && tempStore["accounts"].HasKey(key))
         tempStore["accounts"].Delete(key)
     tempStore["accounts"][newKey] := mergedAccount
     AccountMetadata_WriteTempStoreUnlocked(tempStore, instance, deviceAccount)
+    AccountMetadata_ReleaseAccountFileLock(hFileLock)
     return true
 }
 
@@ -1393,6 +1512,9 @@ AccountMetadata_SaveAccount(instance, fileName, account) {
     if (deviceAccount = "")
         deviceAccount := AccountMetadata_CurrentDeviceAccount()
     if (deviceAccount != "") {
+        hFileLock := AccountMetadata_AcquireAccountFileLock(deviceAccount)
+        if (!hFileLock)
+            return false
         account["deviceAccount"] := deviceAccount
         existing := AccountMetadata_ReadAccountUnlocked(deviceAccount, instance, fileName)
         account["instance"] := instance
@@ -1400,7 +1522,9 @@ AccountMetadata_SaveAccount(instance, fileName, account) {
         if ((account["packCount"] = "" || (account["packCount"] + 0) = 0) && (existing["packCount"] + 0) > 0)
             account["packCount"] := existing["packCount"]
         merged := AccountMetadata_MergeAccount(existing, account)
-        return AccountMetadata_WriteAccountUnlocked(deviceAccount, merged)
+        saved := AccountMetadata_WriteAccountUnlocked(deviceAccount, merged)
+        AccountMetadata_ReleaseAccountFileLock(hFileLock)
+        return saved
     }
 
     hMutex := AccountMetadata_AcquireLock()
@@ -1442,6 +1566,34 @@ AccountMetadata_SaveAccount(instance, fileName, account) {
 }
 
 AccountMetadata_BulkMoveToInstances(moves) {
+    if (AccountMetadata_UseTempWrites() && !FileExist(AccountMetadata_Path())) {
+        if (!IsObject(moves))
+            return true
+        for _, move in moves {
+            fileName := move["fileName"]
+            newInstance := move["instance"]
+            deviceAccount := move["deviceAccount"]
+            if (deviceAccount = "" || fileName = "" || newInstance = "")
+                continue
+            hFileLock := AccountMetadata_AcquireAccountFileLock(deviceAccount)
+            if (!hFileLock)
+                continue
+            account := AccountMetadata_ReadAccountUnlocked(deviceAccount, newInstance, fileName)
+            if (account["instance"] != newInstance || account["fileName"] != fileName || account["createdAt"] = "" || account["createdAt"] = "0") {
+                account["deviceAccount"] := deviceAccount
+                account["instance"] := newInstance
+                account["fileName"] := fileName
+                if (account["packCount"] = "")
+                    account["packCount"] := AccountMetadata_ExtractPackCount(fileName)
+                if (account["createdAt"] = "" || account["createdAt"] = "0")
+                    account["createdAt"] := AccountMetadata_ExtractCreatedAt(fileName)
+                AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+            }
+            AccountMetadata_ReleaseAccountFileLock(hFileLock)
+        }
+        return true
+    }
+
     hMutex := AccountMetadata_AcquireLock()
     if (!hMutex)
         return false
@@ -1508,17 +1660,44 @@ AccountMetadata_BulkMoveToInstances(moves) {
 
 AccountMetadata_SetFlag(instance, fileName, flag, value, validUntil := "") {
     if (AccountMetadata_UseTempWrites()) {
-        account := AccountMetadata_NewAccount(instance, fileName)
-        if (!account["flags"].HasKey(flag))
-            account["flags"][flag] := AccountMetadata_NewFlag(0)
+        deviceAccount := AccountMetadata_CurrentDeviceAccount()
+        if (deviceAccount = "" && instance != "" && fileName != "") {
+            xmlPath := getScriptBaseFolder() . "\Accounts\Saved\" . instance . "\" . fileName
+            deviceAccount := AccountMetadata_GetDeviceAccountFromFile(xmlPath)
+        }
+        if (deviceAccount != "") {
+            hFileLock := AccountMetadata_AcquireAccountFileLock(deviceAccount)
+            if (!hFileLock)
+                return false
+            existing := AccountMetadata_ReadAccountUnlocked(deviceAccount, instance, fileName)
+            if (!IsObject(existing["flags"]))
+                existing["flags"] := {}
+            if (!existing["flags"].HasKey(flag))
+                existing["flags"][flag] := AccountMetadata_NewFlag(0)
 
-        oldValue := account["flags"][flag]["value"]
-        account["flags"][flag]["value"] := value ? 1 : 0
-        if (oldValue != account["flags"][flag]["value"] || account["flags"][flag]["setAt"] = "")
-            account["flags"][flag]["setAt"] := value ? AccountMetadata_Now() : ""
-        if (validUntil != "")
-            account["flags"][flag]["validUntil"] := validUntil
-        return AccountMetadata_SaveTempAccount(instance, fileName, account)
+            oldValue := existing["flags"][flag]["value"]
+            newValue := value ? 1 : 0
+            existing["flags"][flag]["value"] := newValue
+            if (newValue) {
+                if (oldValue != newValue || existing["flags"][flag]["setAt"] = "")
+                    existing["flags"][flag]["setAt"] := AccountMetadata_Now()
+                if (validUntil != "")
+                    existing["flags"][flag]["validUntil"] := validUntil
+            } else {
+                existing["flags"][flag]["setAt"] := ""
+                existing["flags"][flag]["validUntil"] := ""
+            }
+            existing["deviceAccount"] := deviceAccount
+            if (instance != "")
+                existing["instance"] := instance
+            if (fileName != "")
+                existing["fileName"] := fileName
+            saved := AccountMetadata_WriteAccountUnlocked(deviceAccount, existing)
+            AccountMetadata_ReleaseAccountFileLock(hFileLock)
+            return saved
+        }
+        if (!FileExist(AccountMetadata_Path()))
+            return false
     }
 
     hMutex := AccountMetadata_AcquireLock()
@@ -1551,8 +1730,8 @@ AccountMetadata_TryClaimForceInject(instance, fileName, filePath) {
     if (deviceAccount = "")
         return false
 
-    hMutex := AccountMetadata_AcquireLock()
-    if (!hMutex)
+    hFileLock := AccountMetadata_AcquireAccountFileLock(deviceAccount)
+    if (!hFileLock)
         return false
 
     account := AccountMetadata_ReadAccountUnlocked(deviceAccount, instance, fileName)
@@ -1562,7 +1741,7 @@ AccountMetadata_TryClaimForceInject(instance, fileName, filePath) {
         account["flags"]["FI"] := AccountMetadata_NewFlag(0)
 
     if (account["flags"]["FI"]["value"]) {
-        AccountMetadata_ReleaseLock(hMutex)
+        AccountMetadata_ReleaseAccountFileLock(hFileLock)
         return false
     }
 
@@ -1573,7 +1752,7 @@ AccountMetadata_TryClaimForceInject(instance, fileName, filePath) {
     account["flags"]["FI"]["setAt"] := AccountMetadata_Now()
     account["flags"]["FI"]["validUntil"] := ""
     saved := AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
-    AccountMetadata_ReleaseLock(hMutex)
+    AccountMetadata_ReleaseAccountFileLock(hFileLock)
     return saved
 }
 
@@ -1583,21 +1762,33 @@ AccountMetadata_TryClaimForceInject(instance, fileName, filePath) {
 ; already has a value.
 AccountMetadata_SetDeviceFields(deviceAccount, fields, instance := "", fileName := "", fillFromFileName := "createdAt", onlyIfUnset := "") {
     if (AccountMetadata_UseTempWrites()) {
-        if (onlyIfUnset != "") {
-            existing := AccountMetadata_ReadAccountUnlocked(deviceAccount, instance, fileName)
-            if (existing[onlyIfUnset] != "")
-                return true
+        if (deviceAccount = "")
+            return false
+        hFileLock := AccountMetadata_AcquireAccountFileLock(deviceAccount)
+        if (!hFileLock)
+            return false
+        account := AccountMetadata_ReadAccountUnlocked(deviceAccount, instance, fileName)
+        if (onlyIfUnset != "" && account[onlyIfUnset] != "") {
+            AccountMetadata_ReleaseAccountFileLock(hFileLock)
+            return true
         }
-
-        account := AccountMetadata_NewAccount(instance, fileName)
         account["deviceAccount"] := deviceAccount
         if (instance != "")
             account["instance"] := instance
-        if (fileName != "")
+        if (fileName != "") {
             account["fileName"] := fileName
+            if (fillFromFileName = "packCount") {
+                if (account["packCount"] = "")
+                    account["packCount"] := AccountMetadata_ExtractPackCount(fileName)
+            } else if (account["createdAt"] = "" || account["createdAt"] = "0") {
+                account["createdAt"] := AccountMetadata_ExtractCreatedAt(fileName)
+            }
+        }
         for field, value in fields
             account[field] := value
-        return AccountMetadata_SaveTempAccount(instance, fileName, account)
+        saved := AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+        AccountMetadata_ReleaseAccountFileLock(hFileLock)
+        return saved
     }
 
     hMutex := AccountMetadata_AcquireLock()
@@ -1848,20 +2039,24 @@ AccountMetadata_ClearPullHistoryEverywhere() {
         if (deviceAccount = "")
             continue
 
+        hFileLock := AccountMetadata_AcquireAccountFileLock(deviceAccount)
+        if (!hFileLock)
+            continue
+
         jsonText := AccountMetadata_ReadUtf8(A_LoopFileFullPath)
         pullsJson := RegExReplace(Trim(AccountMetadata_ExtractArrayValue(jsonText, "pulls")), "\s")
         account := AccountMetadata_ReadAccountUnlocked(deviceAccount)
         hasHistoryFlag := IsObject(account["flags"]) && account["flags"].HasKey("H")
-        if (!hasHistoryFlag && (pullsJson = "" || pullsJson = "[]"))
-            continue
-
-        if (hasHistoryFlag) {
-            account["flags"]["H"]["value"] := 0
-            account["flags"]["H"]["setAt"] := ""
-            account["flags"]["H"]["validUntil"] := ""
+        if (hasHistoryFlag || (pullsJson != "" && pullsJson != "[]")) {
+            if (hasHistoryFlag) {
+                account["flags"]["H"]["value"] := 0
+                account["flags"]["H"]["setAt"] := ""
+                account["flags"]["H"]["validUntil"] := ""
+            }
+            if (AccountMetadata_WriteAccountUnlocked(deviceAccount, account, "[]"))
+                changed++
         }
-        if (AccountMetadata_WriteAccountUnlocked(deviceAccount, account, "[]"))
-            changed++
+        AccountMetadata_ReleaseAccountFileLock(hFileLock)
     }
     return changed
 }
@@ -1880,9 +2075,13 @@ AccountMetadata_ClearFlagInAccountFiles(flag) {
         if (deviceAccount = "")
             continue
 
+        hFileLock := AccountMetadata_AcquireAccountFileLock(deviceAccount)
+        if (!hFileLock)
+            continue
+
         account := AccountMetadata_ReadAccountUnlocked(deviceAccount)
         accountChanged := false
-        if (IsObject(account["flags"]) && account["flags"].HasKey(flag) && account["flags"][flag]["value"]) {
+        if (IsObject(account["flags"]) && account["flags"].HasKey(flag) && (account["flags"][flag]["value"] || account["flags"][flag]["setAt"] != "" || account["flags"][flag]["validUntil"] != "")) {
             account["flags"][flag]["value"] := 0
             account["flags"][flag]["setAt"] := ""
             account["flags"][flag]["validUntil"] := ""
@@ -1899,11 +2098,11 @@ AccountMetadata_ClearFlagInAccountFiles(flag) {
                 accountChanged := true
             }
         }
-        if (!accountChanged)
-            continue
-
-        AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
-        changed++
+        if (accountChanged) {
+            if (AccountMetadata_WriteAccountUnlocked(deviceAccount, account))
+                changed++
+        }
+        AccountMetadata_ReleaseAccountFileLock(hFileLock)
     }
 
     if (!foundAny)
