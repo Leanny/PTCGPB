@@ -3340,15 +3340,18 @@ return
 
 OpenCardDatabase:
     LogUserAction("Open card database")
+    cardDbExe := A_ScriptDir . "\Helper\carddb.exe"
     cardDbVbs := A_ScriptDir . "\Accounts\Cards\start_card_dashboard.vbs"
     cardDbHtml := A_ScriptDir . "\Accounts\Cards\card_database.html"
 
-    if (FileExist(cardDbVbs)) {
+    if (FileExist(cardDbExe)) {
+        Run, "%cardDbExe%" --root "%A_ScriptDir%" launch-dashboard, %A_ScriptDir%, Hide
+    } else if (FileExist(cardDbVbs)) {
         Run, wscript.exe //nologo "%cardDbVbs%", , Hide
     } else if (FileExist(cardDbHtml)) {
         Run, %cardDbHtml%
     } else {
-        MsgBox, 48, Card Database, Could not find Card Database launcher.`nChecked:`n%cardDbVbs%
+        MsgBox, 48, Card Database, Could not find Card Database launcher.`nChecked:`n%cardDbExe%`n%cardDbVbs%
     }
 return
 
@@ -3394,6 +3397,7 @@ GuiClose:
     }
 
     KillAllScripts()
+    StopCardDashboardServer()
 
     ExitApp
 return
@@ -4474,7 +4478,16 @@ DownloadAndInstallUpdate(updateLabel, latestVersion, releaseNotes, zipDownloadUR
     return true
 }
 
+StopCardDashboardServer() {
+    cardsDir := A_ScriptDir . "\Accounts\Cards"
+    cardDbExe := A_ScriptDir . "\Helper\carddb.exe"
+    if (FileExist(cardDbExe) && (FileExist(cardsDir . "\.dashboard_serve.pid") || FileExist(cardsDir . "\.dashboard_ports.txt"))) {
+        RunWait, "%cardDbExe%" --root "%A_ScriptDir%" stop-dashboard, %A_ScriptDir%, Hide UseErrorLevel
+    }
+}
+
 StopUpdateHelperPrograms() {
+    StopCardDashboardServer()
     helperNames := ["carddb.exe", "cardimage.exe"]
     for _, helperName in helperNames {
         deadline := A_TickCount + 5000
@@ -4760,6 +4773,7 @@ ErrorHandler(exception) {
     MsgBox, 262160, PTCGPB Error, %errorMessage%
 
     KillAllScripts()
+    StopCardDashboardServer()
 
     ExitApp, 1
     return true
