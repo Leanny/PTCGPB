@@ -3345,11 +3345,11 @@ OpenCardDatabase:
     cardDbHtml := A_ScriptDir . "\Accounts\Cards\card_database.html"
 
     if (FileExist(cardDbExe)) {
-        Run, "%cardDbExe%" --root "%A_ScriptDir%" launch-dashboard, %A_ScriptDir%, Hide
+        Run, "%cardDbExe%" --root "%A_ScriptDir%" launch-dashboard, %A_ScriptDir%, Hide UseErrorLevel
     } else if (FileExist(cardDbVbs)) {
-        Run, wscript.exe //nologo "%cardDbVbs%", , Hide
+        Run, wscript.exe //nologo "%cardDbVbs%", , Hide UseErrorLevel
     } else if (FileExist(cardDbHtml)) {
-        Run, %cardDbHtml%
+        Run, %cardDbHtml%, , UseErrorLevel
     } else {
         MsgBox, 48, Card Database, Could not find Card Database launcher.`nChecked:`n%cardDbExe%`n%cardDbVbs%
     }

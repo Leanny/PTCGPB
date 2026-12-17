@@ -256,8 +256,9 @@ AccountMetadata_WriteFileAtomic(path, text) {
     f := FileOpen(tempPath, "w", "UTF-8-RAW")
     if (!IsObject(f))
         return false
+    expectedBytes := (text = "") ? 0 : (StrPut(text, "UTF-8") - 1)
     written := f.Write(text)
-    if (written = "" && StrLen(text) > 0) {
+    if (written = "" || (expectedBytes > 0 && written < expectedBytes)) {
         f.Close()
         FileDelete, %tempPath%
         return false

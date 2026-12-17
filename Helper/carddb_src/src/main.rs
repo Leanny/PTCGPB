@@ -705,7 +705,6 @@ mod win_detached {
     use std::path::Path;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    const DETACHED_PROCESS: u32 = 0x0000_0008;
     const STILL_ACTIVE: u32 = 259;
 
     #[repr(C)]
@@ -863,7 +862,7 @@ mod win_detached {
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 0,
-                CREATE_NO_WINDOW | DETACHED_PROCESS,
+                CREATE_NO_WINDOW,
                 std::ptr::null_mut(),
                 dir_wide.as_ptr(),
                 &si,

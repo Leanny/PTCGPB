@@ -1033,17 +1033,34 @@ fn remove_wal_shm_files(live_path: &Path) -> Result<()> {
     let Some(parent) = live_path.parent() else {
         return Ok(());
     };
+    let mut first_err: Option<anyhow::Error> = None;
     for suffix in ["-wal", "-shm"] {
         let path = parent.join(format!("{file_name}{suffix}"));
         if path.exists() {
-            fs::remove_file(&path).with_context(|| format!("Could not remove {:?}", path))?;
+            if let Err(err) = fs::remove_file(&path) {
+                if first_err.is_none() {
+                    first_err = Some(
+                        anyhow::Error::from(err)
+                            .context(format!("Could not remove {:?}", path)),
+                    );
+                }
+            }
         }
+    }
+    if let Some(err) = first_err {
+        return Err(err);
     }
     Ok(())
 }
 
 fn atomic_swap_database_file(root: &Path, tmp_path: &Path) -> Result<()> {
     let live_path = dashboard_db_path(root);
+    if live_path.exists() {
+        if let Ok(conn) = Connection::open(&live_path) {
+            let _ = conn.busy_timeout(Duration::from_millis(2000));
+            let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        }
+    }
     let mut last_err: Option<anyhow::Error> = None;
     for attempt in 0..15u64 {
         if let Err(err) = remove_wal_shm_files(&live_path) {
