@@ -350,14 +350,17 @@ GetHistoryOfAccount() {
     return true
 }
 
-SetWonderPickMetadataFlag() {
+SetWonderPickMetadataFlag(hours := 24) {
     global session
 
     if (!session.get("injectMethod") || !session.get("loadedAccount") || session.get("accountFileName") = "")
         return
 
+    hours := hours + 0
+    if (hours <= 0)
+        hours := 24
     validUntil := A_Now
-    validUntil += 24, Hours
+    validUntil += %hours%, Hours
     AccountMetadata_SetFlag(session.get("scriptName"), session.get("accountFileName"), "W", 1, validUntil)
 }
 

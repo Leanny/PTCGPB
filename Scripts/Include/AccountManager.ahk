@@ -51,6 +51,7 @@ loadAccount(favoritePackName := "") {
     session.get("missionDoneList")["specialMissionsDone"] := 0
     session.get("missionDoneList")["accountHasPackInTesting"] := 0
     session.get("missionDoneList")["receivedGiftDone"] := 0
+    session.set("forceReceiveGiftThisRun", 0)
 
     if (session.get("stopToggle")) {
         CreateStatusMessage("Stopping...",,,, false)
@@ -606,6 +607,7 @@ getMetaData() {
     session.get("missionDoneList")["specialMissionsDone"] := 0
     session.get("missionDoneList")["accountHasPackInTesting"] := 0
     session.get("missionDoneList")["receivedGiftDone"] := 0
+    session.set("forceReceiveGiftThisRun", 0)
 
     saveDir := A_ScriptDir "\..\Accounts\Saved\" . session.get("scriptName")
     accountPath := saveDir . "\" . session.get("accountFileName")
@@ -826,18 +828,32 @@ AccountEligibility_FlagIsSet(accountMeta, flag) {
     return flagObj["value"] ? true : false
 }
 
-; True when at least one active .sevt event needs a game-day advance
-; (new game day and claimCount still below ClaimSteps). Claim UI / gift
-; filtering happens inside ClaimSpecialMissionRewards via ClaimDays/GiftDays.
+; True when at least one active .sevt event is ready for a special mission check/claim.
 AccountEligibility_NeedsSpecialMissionClaim(accountMeta) {
     activeEvents := SpecialEvent_ListActiveEventInfos()
     eventCount := activeEvents.MaxIndex()
     if (eventCount = "" || eventCount < 1)
         return false
 
+    utcNow := A_NowUTC
     Loop, % eventCount {
         info := activeEvents[A_Index]
         progress := AccountMetadata_GetSpecialEventProgress(accountMeta, info["eventName"])
+        if (progress["done"]) {
+            if (info["isModern"] && AccountMetadata_IsBlockedByUnlocked(progress["blockedBy"], info, "", accountMeta))
+                return true
+            continue
+        }
+        if (progress["nextCheckAt"] != "") {
+            if (utcNow < progress["nextCheckAt"])
+                continue
+            return true
+        }
+        if (info["isModern"]) {
+            if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
+                continue
+            return true
+        }
         if (progress["claimCount"] >= info["claimSteps"])
             continue
         if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
@@ -996,6 +1012,27 @@ UpdateSavedXml(xmlPath) {
 
 }
 
+AccountManager_CarddbSupportsClaimSpecialPack(helperPath) {
+    static cachedPath := "", cachedSupported := false
+    if (helperPath = "" || !FileExist(helperPath))
+        return false
+    if (helperPath = cachedPath)
+        return cachedSupported
+
+    tmpOut := A_Temp . "\carddb_help_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
+    FileDelete, %tmpOut%
+    cmd := """" . helperPath . """ schedule-accounts --help > """ . tmpOut . """ 2>&1"
+    RunWait, %A_ComSpec% /c "%cmd%",, Hide UseErrorLevel
+    outText := ""
+    if (FileExist(tmpOut)) {
+        FileRead, outText, *P65001 %tmpOut%
+        FileDelete, %tmpOut%
+    }
+    cachedPath := helperPath
+    cachedSupported := (InStr(outText, "--claim-special-pack") > 0)
+    return cachedSupported
+}
+
 ;-------------------------------------------------------------------------------
 ; CreateAccountList - Create account queue list for injection
 ; Note: This is a large function (300+ lines) included in full for completeness
@@ -1091,6 +1128,8 @@ CreateAccountList(instance) {
         command .= " --ocr-shinedust"
     if (botConfig.get("s4tEnabled"))
         command .= " --s4t-enabled"
+    if (botConfig.get("claimSpecialPack") && AccountManager_CarddbSupportsClaimSpecialPack(helperPath))
+        command .= " --claim-special-pack"
     if (botConfig.get("spendHourGlass"))
         command .= " --spend-hourglass"
     if (botConfig.get("forceInjectAccounts") && InStr(botConfig.get("deleteMethod"), "Inject"))
