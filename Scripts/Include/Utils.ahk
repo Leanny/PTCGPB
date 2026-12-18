@@ -1691,15 +1691,18 @@ VersionCompare(v1, v2) {
 generateStatusText(){
     global session
 
-    viewStr := "Total time: "
+    sep := " " . Chr(0x00B7) . " "
+    avgStr := "--"
+    if (session.get("rerolls_local") > 0 || session.get("aminutes") > 0 || session.get("aseconds") > 0)
+        avgStr := session.get("aminutes") . "m " . session.get("aseconds") . "s"
+    viewStr := "Time: "
     viewStr .= session.get("hhours") . "h "
     viewStr .= session.get("mminutes") . "m "
-    viewStr .= session.get("sseconds") . "s | "
-    viewStr .= "Avg: " . session.get("aminutes") . "m "
-    viewStr .= session.get("aseconds") . "s`n"
-    viewStr .= "Runs: " . session.get("rerolls") . " | "
-    viewStr .= "Packs: " . session.get("accountOpenPacks") . " | "
-    viewStr .= "VRAM(" . session.get("VRAMUsage").Mode . "): " . session.get("VRAMUsage").Usage . " GB"
+    viewStr .= session.get("sseconds") . "s" . sep
+    viewStr .= "Avg: " . avgStr . "`n"
+    viewStr .= "Runs: " . session.get("rerolls") . sep
+    viewStr .= "Packs: " . session.get("accountOpenPacks") . sep
+    viewStr .= "VRAM: " . session.get("VRAMUsage").Usage . " GB"
 
     return viewStr
 }

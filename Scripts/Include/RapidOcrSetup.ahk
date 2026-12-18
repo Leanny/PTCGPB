@@ -321,12 +321,12 @@ RapidOcr_ShowProgress() {
     g_rapidOcrUi := {}
     Gui, RapidOcrSetup:Destroy
     Gui, RapidOcrSetup:+AlwaysOnTop -SysMenu +HwndhGui
-    Gui, RapidOcrSetup:Color, 1E1E1E, 333333
+    Gui, RapidOcrSetup:Color, 0B0C0E, 15171B
     Gui, RapidOcrSetup:Font, s11 cWhite, Segoe UI
     Gui, RapidOcrSetup:Add, Text, x20 y15 w440, Setting up RapidOCR
     Gui, RapidOcrSetup:Font, s9 cWhite, Segoe UI
     Gui, RapidOcrSetup:Add, Text, x20 y48 w440 h18 +HwndhStep, Preparing...
-    Gui, RapidOcrSetup:Add, Progress, x20 y72 w440 h20 Range0-1000 -Smooth -Theme c4AAE3A Background333333 +HwndhBar, 0
+    Gui, RapidOcrSetup:Add, Progress, x20 y72 w440 h20 Range0-1000 -Smooth -Theme c4AAE3A Background15171B +HwndhBar, 0
     Gui, RapidOcrSetup:Font, s9 cSilver, Segoe UI
     Gui, RapidOcrSetup:Add, Text, x20 y100 w440 h18 +HwndhDetail
     Gui, RapidOcrSetup:Font, s9 cWhite, Segoe UI
@@ -337,6 +337,8 @@ RapidOcr_ShowProgress() {
     g_rapidOcrUi.cancel := hCancel
     cancelFn := Func("RapidOcr_CancelClicked")
     GuiControl, RapidOcrSetup:+g, %hCancel%, % cancelFn
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("RapidOcrSetup")
     Gui, RapidOcrSetup:Show, w480 h175, RapidOCR Setup
 }
 

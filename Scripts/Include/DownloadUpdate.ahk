@@ -10,7 +10,13 @@ DownloadUpdate(notShowFinding := false, stallTimeoutSeconds := 3, declineResumeB
         ; pale needle and light/cyan two-button layout, where (203,364) lands
         ; on Yes/End. Decline it unless the caller handles non-download modals
         ; itself (e.g. GoToMain / Welcome quit dialog).
-        if (DownloadUpdate_IsResumeBattle()) {
+        isResume := DownloadUpdate_IsResumeBattle()
+        if (!isResume) {
+            Sleep, 350
+            if (FindOrLoseImage("Create_DownloadAlertWindow", 0, 0, 20, true))
+                isResume := DownloadUpdate_IsResumeBattle()
+        }
+        if (isResume) {
             if (!declineResumeBattle)
                 return false
             LogInfo("DownloadUpdate: interrupted battle prompt, declining")
@@ -114,7 +120,7 @@ DownloadUpdate_IsResumeBattle() {
     Gdip_SaveBitmapToFile(pBitmap, tmpPng)
     Gdip_DisposeImage(pBitmap)
 
-    ocrTag := IsObject(botConfig) ? RapidOcr_TagFromClientLang(botConfig.get("language")) : ""
+    ocrTag := IsObject(botConfig) ? RapidOcr_TagFromClientLang(botConfig.get("clientLanguage")) : ""
     words := RapidOcr_Run(tmpPng, ocrTag, 15, 200 + yBias, 253, 140)
     FileDelete, %tmpPng%
 

@@ -8,6 +8,8 @@ CoordMode, Pixel, Screen
 
 #Include %A_ScriptDir%\Include\
 #Include BotCommon.ahk
+#Include UiTheme.ahk
+#Include StringCompare.ahk
 pToken := Gdip_Startup()
 ;#Include %A_ScriptDir%\Include\Recorder.ahk
 #Include Packs.ahk
@@ -41,6 +43,10 @@ InitializeHiddenConsole()
 OnMessage(0x500, "OnStopAfterRunMessage")
 OnMessage(0x007E, "OnMonitorWake")
 OnExit("CleanupBeforeExit")
+
+global g_HelpTT := {}, g_HelpTT_Last := "", g_HelpTT_Visible := 0
+OnMessage(0x200, "HelpTT_OnMouseMove")
+OnMessage(0x201, "HelpTT_OnLButtonDown")
 
 global session := new Session()
 global botConfig := new BotConfig()
@@ -90,6 +96,7 @@ session.set("rerollStartTime_local", A_TickCount)
 session.set("maxAccountPackNum", 9999)
 session.set("missionDoneList", {"beginnerMissionsDone": 0, "specialMissionsDone": 0, "resetSpecialMissionsDone": 0, "accountHasPackInTesting": 0, "receivedGiftDone": 0})
 session.set("forceReceiveGiftThisRun", 0)
+session.set("giftMoreLikely", true)
 session.set("specialMissionClaimUiEvents", {})
 activatedPackList := []
 For idx, value in botConfig.packSettings {
@@ -195,18 +202,25 @@ Loop {
         y4 := y + 529
         buttonWidth := 50
 
-        Gui, New, +Owner%OwnerWND% -AlwaysOnTop +ToolWindow -Caption +LastFound -DPIScale
-        Gui, Default
-        Gui, Margin, 4, 4  ; Set margin for the GUI
-        Gui, Font, s5 cGray Norm Bold, Segoe UI  ; Normal font for input labels
-        Gui, Add, Button, % "x" . (buttonWidth * 0) . " y0 w" . buttonWidth . " h25 gReloadScript", Reload  (Shift+F5)
-        Gui, Add, Button, % "x" . (buttonWidth * 1) . " y0 w" . buttonWidth . " h25 gPauseScript", Pause (Shift+F6)
-        Gui, Add, Button, % "x" . (buttonWidth * 2) . " y0 w" . buttonWidth . " h25 gResumeScript", Resume (Shift+F6)
-        Gui, Add, Button, % "x" . (buttonWidth * 3) . " y0 w" . buttonWidth . " h25 gStopScript", Stop (Shift+F7)
-        Gui, Add, Button, % "x" . (buttonWidth * 4) . " y0 w" . buttonWidth . " h25 gDevMode", Dev Mode (Shift+F8)
+        Gui, 1:New, +Owner%OwnerWND% -AlwaysOnTop +ToolWindow -Caption +LastFound -DPIScale
+        Gui, 1:Default
+        Gui, 1:Margin, 0, 0
+        Gui, 1:Color, 0B0C0E, 15171B
+        Gui, 1:Add, Progress, x0 y0 w275 h1 Background22262E c22262E Disabled, 100
+        Gui, 1:Font, s8 Bold cWhite, Segoe UI
+        Gui, 1:Add, Button, x3   y3 w65 h24 vToolbarBtnReload gReloadScript BackgroundTrans, Reload
+        Gui, 1:Add, Button, x71  y3 w65 h24 vToolbarBtnPause gTogglePauseScript BackgroundTrans, Pause
+        Gui, 1:Add, Button, x139 y3 w65 h24 vToolbarBtnStop gStopScript BackgroundTrans, Stop
+        Gui, 1:Add, Button, x207 y3 w65 h24 vToolbarBtnDev gDevMode BackgroundTrans, Dev
+        g_HelpTT["ToolbarBtnReload"] := "Reload instance (Shift+F5)"
+        g_HelpTT["ToolbarBtnPause"] := "Pause / Resume instance (Shift+F6)"
+        g_HelpTT["ToolbarBtnStop"] := "Stop instance (Shift+F7)"
+        g_HelpTT["ToolbarBtnDev"] := "Toggle Dev Mode tools (Shift+F8)"
+        Ui_ApplyDarkTheme("1")
+        Ui_SetButtonAccent("1", "ToolbarBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
         DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1  ; HWND_BOTTOM
             , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)  ; SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE
-        Gui, Show, NoActivate x%x4% y%y4%  w275 h30
+        Gui, 1:Show, NoActivate x%x4% y%y4% w275 h30
         RestoreMuMuCoverWindow(windowCoverHwnd, session.get("winTitle"))
         break
     }
@@ -317,6 +331,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
     ; in injection mode, we dont need to reload
 
     Loop {
+        accountMeta := ""
         clearMissionCache()
         session.set("isReloadAfterAddFriends", false)
         session.set("favEnteredFromHome", false)
@@ -526,22 +541,17 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                         InitPackOpening(true)
                     }
                     LogInfo("Receiving gifts")
-                    giftClaimed := ReceiveGiftExtended()
+                    giftClaimed := ReceiveGiftExtended(true)
                     LogInfo("Receive gifts done | claimed=" . (giftClaimed ? 1 : 0))
                     if(giftClaimed) {
                         CheckPack(true)
+                        if (!session.get("giftMoreLikely")) {
+                            LogInfo("Receive gifts (shop): inbox fully claimed, skipping post-gift restart")
+                            TerminateHelper()
+                            break
+                        }
                         ; restart to claim more
-                        closePTCGPApp()
-                        Sleep, 100
-                        startPTCGPApp()
-                        ; Treat the restart as a boot gate: reuse the same sequence used when
-                        ; loading an injected account (SpeedMod menu), then run the normal
-                        ; startPreProcess so the game reaches the expected main screen.
-                        waitForAppBootScreen()
-                        Delay(1)
-                        ; Elite Deck restart must always land at Home, regardless of bot mode.
-                        startPreProcess("Inject Rewards")
-                        SetConfiguredGameSpeed()
+                        RestartAppAfterGiftClaim()
 
                         ; After the restart, give the game time to sync the cards into
                         ; MissionUserPrefs before capturing the post-restart snapshot.
@@ -739,6 +749,8 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                 GoToMain()
                 FindImageAndClick("WonderPick_WonderPickButtonInHome", 59, 429) ;click until in wonderpick Screen
                 DoWonderPickOnly()
+                if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "")
+                    accountMeta := AccountMetadata_Get(session.get("scriptName"), session.get("accountFileName"), A_ScriptDir . "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName"))
             }
 
 
@@ -746,7 +758,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             if(botConfig.get("claimDailyMission") && !botConfig.get("openExtraPack")) {
                 GoToMain()
                 doSpecial := (botConfig.get("claimSpecialMissions") = 1)
-                ClaimAllMissionRewards(true, doSpecial)
+                ClaimAllMissionRewards(true, doSpecial, accountMeta)
             }
             ; If only opening extra pack (no daily mission claim)
             else if(!botConfig.get("claimDailyMission") && botConfig.get("openExtraPack")) {
@@ -762,7 +774,13 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                     EnterFavouritePackFromHome()
                 }
                 if(!session.get("cantOpenMorePacks")) {
-                    HourglassOpening(true)
+                    bal := GetPtcgpbBalances()
+                    if (IsObject(bal) && bal.ok && bal.packHourglasses < 11) {
+                        LogInfo("Extra pack: only " . bal.packHourglasses . " pack hourglasses, skipping")
+                        session.set("cantOpenMorePacks", 1)
+                    } else {
+                        HourglassOpening(true)
+                    }
                 }
             }
             ; If both settings are enabled (original functionality)
@@ -774,11 +792,17 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
                 GoToMain()
                 doSpecial := (botConfig.get("claimSpecialMissions") = 1)
-                ClaimAllMissionRewards(true, doSpecial)
-                GoToMain()
-                SelectPack("HGPack")
-                if(!session.get("cantOpenMorePacks")) {
-                    PackOpening()
+                ClaimAllMissionRewards(true, doSpecial, accountMeta)
+                bal := GetPtcgpbBalances()
+                if (IsObject(bal) && bal.ok && bal.packHourglasses < 11) {
+                    LogInfo("Extra pack: only " . bal.packHourglasses . " pack hourglasses after Daily, skipping")
+                    session.set("cantOpenMorePacks", 1)
+                } else {
+                    GoToMain()
+                    SelectPack("HGPack")
+                    if(!session.get("cantOpenMorePacks")) {
+                        PackOpening()
+                    }
                 }
             }
         }
@@ -873,6 +897,8 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             GoToMain()
             FindImageAndClick("WonderPick_WonderPickButtonInHome", 59, 429) ;click until in wonderpick Screen
             DoWonderPickOnly()
+            if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "")
+                accountMeta := AccountMetadata_Get(session.get("scriptName"), session.get("accountFileName"), A_ScriptDir . "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName"))
         }
 
         ; Daily + Special missions - unified single-pass claim
@@ -885,56 +911,17 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         }
 
         forceGift := session.get("forceReceiveGiftThisRun")
-        if(!session.get("missionDoneList")["receivedGiftDone"] && botConfig.get("receiveGift") && session.get("injectMethod") && (forceGift || !IsObject(accountMeta) || !AccountEligibility_FlagIsSet(accountMeta, "R"))) {
-            giftClaimed := true
-            while (giftClaimed = true) {
-                GoToMain()
-                if (isTerminatePTCGPHelperApp()) {
-                    InitPackOpening(true)
-                }
-                LogInfo("Receiving gifts")
-                giftClaimed := ReceiveGiftExtended()
-                LogInfo("Receive gifts done | claimed=" . (giftClaimed ? 1 : 0))
-                if(giftClaimed) {
-                    CheckPack(true)
-                    ; restart to claim more
-                    closePTCGPApp()
-                    Sleep, 100
-                    startPTCGPApp()
-                    ; Treat the restart as a boot gate: reuse the same sequence used when
-                    ; loading an injected account (SpeedMod menu), then run the normal
-                    ; startPreProcess so the game reaches the expected main screen.
-                    waitForAppBootScreen()
-                    Delay(1)
-                    ; Elite Deck restart must always land at Home, regardless of bot mode.
-                    startPreProcess("Inject Rewards")
-                    SetConfiguredGameSpeed()
+        willRunGifts := (session.get("injectMethod") && (forceGift || (botConfig.get("receiveGift") && !session.get("missionDoneList")["receivedGiftDone"] && (!IsObject(accountMeta) || !AccountEligibility_FlagIsSet(accountMeta, "R")))))
+        allowStopExit := !willRunGifts
 
-                    ; After the restart, give the game time to sync the cards into
-                    ; MissionUserPrefs before capturing the post-restart snapshot.
-                    Sleep, 3000
-                } else {
-                    TerminateHelper()
-                }
-            }
-            session.get("missionDoneList")["receivedGiftDone"] := 1
-            session.set("forceReceiveGiftThisRun", 0)
-
-            if (session.get("injectMethod") && session.get("loadedAccount"))
-                setMetaData()
-        }
         ; Hourglass spending
         if (botConfig.get("spendHourGlass") = 1 && !(botConfig.get("deleteMethod") = "Inject 13P+" && session.get("accountOpenPacks") >= session.get("maxAccountPackNum")) && botConfig.get("deleteMethod") != "Inject Rewards" && botConfig.get("deleteMethod") != "Rename Account") {
             SpendAllHourglass()
         }
 
-        if(botConfig.get("ocrShinedust") && session.get("injectMethod") && session.get("loadedAccount")) {
-            CountShinedust()
-        }
-
-        ; Friend removal for Inject Wonderpick 96P+
+        ; Friend removal for Inject Wonderpick 96P+ (before Gift Box so post-gift restart can be skipped)
         if (session.get("injectMethod") && session.get("friended") && !session.get("keepAccount")) {
-            RemoveFriends()
+            RemoveFriends(allowStopExit)
         }
         ; Showcase likes
         botConfig.loadIniSectionFromSettingsFile("Extra")
@@ -950,7 +937,69 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
         if (session.get("friended")) {
             CreateStatusMessage("Unfriending...",,,, false)
-            RemoveFriends()
+            RemoveFriends(allowStopExit)
+        }
+
+        shinedustDoneBeforeGiftExit := false
+        if (willRunGifts) {
+            giftClaimed := true
+            while (giftClaimed = true) {
+                GoToMain()
+                if (isTerminatePTCGPHelperApp()) {
+                    InitPackOpening(true)
+                }
+                LogInfo("Receiving gifts")
+                giftClaimed := ReceiveGiftExtended(forceGift)
+                LogInfo("Receive gifts done | claimed=" . (giftClaimed ? 1 : 0))
+                if(giftClaimed) {
+                    CheckPack(true)
+                    if (!session.get("giftMoreLikely") && !GiftPostRunNeedsHomeUi(true)) {
+                        canSkipRestart := true
+                        if (botConfig.get("ocrShinedust") && session.get("injectMethod") && session.get("loadedAccount")) {
+                            sdVal := GetShinedust()
+                            if (sdVal > 0) {
+                                CreateStatusMessage("Account has " . sdVal . " shinedust.")
+                                shinedustDoneBeforeGiftExit := true
+                            } else {
+                                canSkipRestart := false
+                            }
+                        }
+                        if (canSkipRestart) {
+                            LogInfo("Receive gifts: inbox fully claimed and no remaining Home UI actions, skipping post-gift restart")
+                            TerminateHelper()
+                            break
+                        }
+                    }
+                    ; restart to claim more
+                    RestartAppAfterGiftClaim()
+
+                    if (!session.get("giftMoreLikely")) {
+                        LogInfo("Receive gifts: inbox fully claimed, skipping redundant Gift Box re-check")
+                        TerminateHelper()
+                        break
+                    }
+                    ; After the restart, give the game time to sync the cards into
+                    ; MissionUserPrefs before capturing the post-restart snapshot.
+                    Sleep, 3000
+                } else {
+                    TerminateHelper()
+                }
+            }
+            session.set("forceReceiveGiftThisRun", 0)
+            if (botConfig.get("receiveGift") && session.get("receiveGiftVerifiedEmpty")) {
+                session.get("missionDoneList")["receivedGiftDone"] := 1
+                if (session.get("injectMethod") && session.get("loadedAccount"))
+                    setMetaData()
+            }
+        }
+
+        if (botConfig.get("ocrShinedust") && session.get("injectMethod") && session.get("loadedAccount") && !shinedustDoneBeforeGiftExit) {
+            CountShinedust()
+        }
+
+        if (willRunGifts && session.get("stopToggle")) {
+            CreateStatusMessage("Stopping...",,,, false)
+            ExitApp
         }
 
         ; BallCity 2025.02.21 - Track monitor
@@ -1537,6 +1586,7 @@ PauseScript:
     LogUserAction("Pause")
     CreateStatusMessage("Pausing...",,,, false)
     g_scriptPaused := true
+    UpdatePauseButtonVisual()
     Pause, On, 1
 return
 
@@ -1547,6 +1597,7 @@ ResumeScript:
     session.set("StartSkipTime", A_TickCount) ;reset stuck timers
     session.set("failSafe", A_TickCount)
     g_scriptPaused := false
+    UpdatePauseButtonVisual()
     Pause, Off
 return
 
@@ -1557,13 +1608,24 @@ TogglePauseScript:
         session.set("StartSkipTime", A_TickCount) ;reset stuck timers
         session.set("failSafe", A_TickCount)
         g_scriptPaused := false
+        UpdatePauseButtonVisual()
         Pause, Off
     } else {
         CreateStatusMessage("Pausing...",,,, false)
         g_scriptPaused := true
+        UpdatePauseButtonVisual()
         Pause, On, 1
     }
 return
+
+UpdatePauseButtonVisual() {
+    global g_scriptPaused
+    GuiControl, 1:, ToolbarBtnPause, % (g_scriptPaused ? "Resume" : "Pause")
+    if (g_scriptPaused)
+        Ui_SetButtonAccent("1", "ToolbarBtnPause", 0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
+    else
+        Ui_ClearButtonAccent("1", "ToolbarBtnPause")
+}
 
 ; Stop Script
 StopScript:
@@ -1892,6 +1954,18 @@ GoToMain() {
             continue
         }
 
+        if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
+            adbClick_wbb(247, 500)
+            Delay(1)
+            continue
+        }
+
+        if (FindOrLoseImage("Pack_NextButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Next2", 0, 0, , true) || FindOrLoseImage("NextPromo", 0, 0, , true)) {
+            adbClick_wbb(146, 489)
+            Delay(1)
+            continue
+        }
+
         if(FindOrLoseImage("Common_CloseAlertWindowInMain", 0, failSafeTime, , true) && FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, failSafeTime, , true)){
             Loop, {
                 adbInputEvent("111") ;send ESC
@@ -1901,6 +1975,9 @@ GoToMain() {
                     break
             }
             break
+        }
+        else if (FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, 0, , true)) {
+            adbClick_wbb(35, 511) ; Home tab (ESC on Social triggers Quit dialog)
         }
         else{
             adbInputEvent("111") ;send ESC
@@ -1921,3 +1998,42 @@ GoToMain() {
         CreateStatusMessage("Moving to Main`n(" . failSafeTime . "/45 seconds)")
     }
 }
+
+RestartAppAfterGiftClaim() {
+    TerminateHelper()
+    closePTCGPApp()
+    clearMissionCache()
+    startPTCGPApp()
+    waitForAppBootScreen()
+    Delay(1)
+    startPreProcess("Inject Rewards")
+    SetConfiguredGameSpeed()
+}
+
+GiftPostRunNeedsHomeUi(postRunHomeWorkDone := false) {
+    global botConfig, session
+
+    if (postRunHomeWorkDone)
+        return false
+
+    method := botConfig.get("deleteMethod")
+    if (botConfig.get("spendHourGlass") = 1
+        && !(method = "Inject 13P+" && session.get("accountOpenPacks") >= session.get("maxAccountPackNum"))
+        && method != "Inject Rewards"
+        && method != "Rename Account") {
+        bal := GetPtcgpbBalances()
+        if (!(IsObject(bal) && bal.ok && bal.packHourglasses < 12))
+            return true
+    }
+
+    if (session.get("friended"))
+        return true
+
+    botConfig.loadIniSectionFromSettingsFile("Extra")
+    if (botConfig.get("showcaseLikes") > 0 && botConfig.get("showcaseEnabled") = 1)
+        return true
+
+    return false
+}
+
+#Include %A_ScriptDir%\Include\HelpTooltip.ahk

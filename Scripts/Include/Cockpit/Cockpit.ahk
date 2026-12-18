@@ -26,6 +26,7 @@ SetWorkingDir %A_ScriptDir%\..\..
 #Include MumuHelper.ahk
 #Include Utils.ahk
 #Include AccountMetadata.ahk
+#Include UiTheme.ahk
 #Include Cockpit\CockpitState.ahk
 #Include Cockpit\CockpitMetrics.ahk
 #Include Cockpit\CockpitInjectables.ahk
@@ -45,8 +46,8 @@ global g_cockpitHwnd := 0
 global g_cockpitLastInstLayoutN := 0   ; last instancesConfigured used for tab/LV geometry; drives Relayout on change
 global EV_HWND := 0
 global SB_HWND := 0
-global THEME_BG := "161A1D"
-global THEME_BG_ALT := "0F1316"
+global THEME_BG := "0B0C0E"
+global THEME_BG_ALT := "15171B"
 global THEME_TEXT := "F2F4F5"
 global THEME_MUTED := "95A1A8"
 global THEME_ACCENT := "4CC9F0"
@@ -97,6 +98,7 @@ global g_ageAcctRowsCache := []
 global g_ageAcctMenuRow := 0
 global g_ageWindowH := 462
 global g_ageStandalone := false
+global g_ageFilterFrame := ""
 global g_emptySparkline := ""
 global INST_SEG_X_RUN := 109
 global INST_SEG_W_RUN := 128
@@ -233,7 +235,7 @@ Cockpit_BuildGui() {
     Gui, Cockpit:New, +HwndhCockpit -Resize, PTCGPB Cockpit
     g_cockpitHwnd := hCockpit
     Gui, Cockpit:Default
-    Gui, Color, %THEME_BG%, %THEME_BG%
+    Gui, Color, %THEME_BG%, %THEME_BG_ALT%
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
 
     ; --- MODE: big, prominent ---
@@ -273,11 +275,11 @@ Cockpit_BuildGui() {
     y += 26
 
     ; Progress bar
-    Gui, Add, Progress, % "x14 y" . y . " w" . (GUI_W - 28) . " h12 c4CC9F0 Background242A2E vlblPrgBar Range0-1000", 0
+    Gui, Add, Progress, % "x14 y" . y . " w" . (GUI_W - 28) . " h12 c4CC9F0 Background15171B vlblPrgBar Range0-1000", 0
     y += 16
     Gui, Add, Text, % "x14 y" . y . " w" . (GUI_W - 28) . " h18 Center vlblPrgVal Background" . THEME_BG . " c" . THEME_MUTED, 0`%
     y += 28
-    Gui, Add, Progress, % "x10 y" . y . " w" . (GUI_W - 20) . " h1 c2A3136 Background2A3136 vSepTop Disabled", 100
+    Gui, Add, Progress, % "x10 y" . y . " w" . (GUI_W - 20) . " h1 c22262E Background22262E vSepTop Disabled", 100
     y += 8
     tabTopY := y
     g_cockpitTabTopY := tabTopY
@@ -295,7 +297,7 @@ Cockpit_BuildGui() {
     lvInnerW := tabCtrlW - 2 * COCKPIT_TAB_MARGIN_X
     ; +0x2000 = LVS_NOSCROLL
     Gui, Add, ListView, % "x" . COCKPIT_TAB_MARGIN_X . " y10 w" . lvInnerW . " h200"
-        . " vInstancesLv gCockpit_OnInstancesLv hwndhLv -Multi -ReadOnly Grid -0x100000 -0x200000 +0x2000 -0x200"
+        . " vInstancesLv gCockpit_OnInstancesLv hwndhLv -Multi -ReadOnly Background15171B cF2F4F5 -0x100000 -0x200000 +0x2000 -E0x200 +Border"
         , % Cockpit_BuildInstanceLvHeaderCsv()
     LV_HWND := hLv
 
@@ -323,7 +325,7 @@ Cockpit_BuildGui() {
     Loop, % instancesConfigured
         filterChoices .= "|Instance " . A_Index
     Gui, Font, s8 c%THEME_TEXT%, %THEME_FONT%
-    Gui, Add, DropDownList, % "x" . ddlXInner . " y10 w120 vddlEventFilter gCockpit_OnEventFilterChange"
+    Gui, Add, DropDownList, % "x" . ddlXInner . " y10 w120 vddlEventFilter gCockpit_OnEventFilterChange Background15171B cF2F4F5"
         , %filterChoices%
     if (g_eventFilter = "")
         g_eventFilter := "All"
@@ -344,6 +346,9 @@ Cockpit_BuildGui() {
     GUI_H := tabTopY + tabOuter + 10
     g_cockpitLastInstLayoutN := instancesConfigured
     Cockpit_DisableMainWindowMaximize(hCockpit)
+    Ui_ApplyDarkTheme("Cockpit")
+    Ui_SetButtonAccent("Cockpit", "btnCardDb", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
+    Cockpit_StyleListView(hLv)
 }
 
 ;-------------------------------------------------------------------------------
@@ -446,9 +451,9 @@ Cockpit_StyleListView(hLv) {
     SendMessage, 0x1036, %exMask%, %exMask%, , ahk_id %hLv%
     SendMessage, 0x1003, 1, 0, , ahk_id %hLv%
     SendMessage, 0x1003, 2, 0, , ahk_id %hLv%
-    SendMessage, 0x1001, 0, 0x1E1E1E,, ahk_id %hLv%
+    SendMessage, 0x1001, 0, 0x1B1715,, ahk_id %hLv%
     SendMessage, 0x1024, 0, 0xF2F4F5,, ahk_id %hLv%
-    SendMessage, 0x1026, 0, 0x1E1E1E,, ahk_id %hLv%
+    SendMessage, 0x1026, 0, 0x1B1715,, ahk_id %hLv%
 }
 
 ;-------------------------------------------------------------------------------
@@ -1693,13 +1698,13 @@ Cockpit_ColsEnsureGui() {
         return
     Gui, CockpitCols:New, +HwndhCols +OwnerCockpit +ToolWindow, Cockpit Columns
     Gui, CockpitCols:Default
-    Gui, Color, %THEME_BG%, %THEME_BG%
+    Gui, Color, %THEME_BG%, %THEME_BG_ALT%
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
     Gui, Add, Text, x12 y10 w360 h18, Order columns and toggle visibility
     Gui, Font, s8 c%THEME_MUTED%, %THEME_FONT%
     Gui, Add, Text, x12 y30 w236 h16, Visible columns in table order
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
-    Gui, Add, ListView, x12 y48 w236 h214 vColsLv gCockpit_OnColsLv hwndhColsLv Checked -Multi AltSubmit -Hdr, Column
+    Gui, Add, ListView, x12 y48 w236 h214 vColsLv gCockpit_OnColsLv hwndhColsLv Checked -Multi AltSubmit -Hdr -E0x200 +Border Background15171B cF2F4F5, Column
     COLS_LV_HWND := hColsLv
     LV_ModifyCol(1, "214 Left")
     Gui, Add, Button, x258 y48 w110 h24 gCockpit_ColsMoveUp, Move up
@@ -1708,6 +1713,8 @@ Cockpit_ColsEnsureGui() {
     Gui, Add, Button, x12 y272 w102 h24 gCockpit_ColsApply Default, Apply
     Gui, Add, Button, x122 y272 w122 h24 gCockpit_ColsResetDefaults, Reset default
     Gui, Add, Button, x252 y272 w116 h24 gCockpit_ColsCancel, Cancel
+    Ui_ApplyDarkTheme("CockpitCols")
+    Cockpit_StyleListView(hColsLv)
     g_lvColsGuiBuilt := 1
 }
 
@@ -2378,7 +2385,7 @@ Cockpit_AgeEnsureGui() {
     Gui, CockpitAge:New, +HwndhAge +MinSize680x462, Injection Queue
     g_ageHwnd := hAge
     Gui, CockpitAge:Default
-    Gui, Color, %THEME_BG%, %THEME_BG%
+    Gui, Color, %THEME_BG%, %THEME_BG_ALT%
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
     botConfig.loadSettingsToConfig("ALL")
     g_ageRewardsWonder := (botConfig.get("wonderpickForEventMissions") + 0) ? 1 : 0
@@ -2394,21 +2401,21 @@ Cockpit_AgeEnsureGui() {
     Gui, Font, s8 c%THEME_TEXT%, %THEME_FONT%
     if (g_ageEvalMode != "Inject Packs" && g_ageEvalMode != "Inject Rewards")
         g_ageEvalMode := "Inject Packs"
-    Gui, Add, DropDownList, x438 y10 w126 vAgeEvalMode gCockpit_AgeEvalChanged, Inject Packs|Inject Rewards
+    Gui, Add, DropDownList, x438 y10 w126 vAgeEvalMode gCockpit_AgeEvalChanged Background15171B cF2F4F5, Inject Packs|Inject Rewards
     GuiControl, CockpitAge:ChooseString, AgeEvalMode, %g_ageEvalMode%
     Gui, Font, s8 c%THEME_TEXT%, %THEME_FONT%
     Gui, Add, Button, x570 y10 w100 h22 gCockpit_AgeRefreshClick, Refresh now
     Gui, Font, s7 c%THEME_TEXT%, %THEME_FONT%
-    Gui, Add, Checkbox, x428 y36 w56 h16 vAgeRwWonder gCockpit_AgeEvalChanged, Wonder
-    Gui, Add, Checkbox, x486 y36 w50 h16 vAgeRwSpecial gCockpit_AgeEvalChanged, Special
-    Gui, Add, Checkbox, x538 y36 w40 h16 vAgeRwGift gCockpit_AgeEvalChanged, Gift
-    Gui, Add, Checkbox, x580 y36 w74 h16 vAgeRwShine gCockpit_AgeEvalChanged, Shinedust
+    Gui, Add, Checkbox, x412 y35 w64 h18 vAgeRwWonder gCockpit_AgeEvalChanged, Wonder
+    Gui, Add, Checkbox, x480 y35 w60 h18 vAgeRwSpecial gCockpit_AgeEvalChanged, Special
+    Gui, Add, Checkbox, x544 y35 w46 h18 vAgeRwGift gCockpit_AgeEvalChanged, Gift
+    Gui, Add, Checkbox, x594 y35 w78 h18 vAgeRwShine gCockpit_AgeEvalChanged, Shinedust
     GuiControl, CockpitAge:, AgeRwWonder, %g_ageRewardsWonder%
     GuiControl, CockpitAge:, AgeRwSpecial, %g_ageRewardsSpecial%
     GuiControl, CockpitAge:, AgeRwGift, %g_ageRewardsGift%
     GuiControl, CockpitAge:, AgeRwShine, %g_ageRewardsShine%
 
-    Gui, Add, Progress, x10 y56 w660 h1 c2A3136 Background2A3136 Disabled, 100
+    Gui, Add, Progress, x10 y56 w660 h1 c22262E Background22262E Disabled, 100
 
     Gui, Font, s8 c%THEME_MUTED%, %THEME_FONT%
     Gui, Add, Text, x10  y64 w220 h16 Center Background%THEME_BG%, Total
@@ -2422,12 +2429,12 @@ Cockpit_AgeEnsureGui() {
     Gui, Font, s15 c%THEME_WARN% Bold, %THEME_FONT%
     Gui, Add, Text, x450 y82 w220 h26 Center vAgeCntWait Background%THEME_BG%, 0
 
-    Gui, Add, Progress, x10 y116 w660 h1 c2A3136 Background2A3136 Disabled, 100
+    Gui, Add, Progress, x10 y116 w660 h1 c22262E Background22262E Disabled, 100
 
     Gui, Font, s9 c%THEME_MUTED%, %THEME_FONT%
     Gui, Add, Text, x14 y124 w220 h16 Background%THEME_BG%, Instance summary
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
-    Gui, Add, ListView, x10 y142 w660 h104 vAgeInstLv gCockpit_OnAgeInstLv hwndhAgeInstLv -Multi -ReadOnly Grid -0x100000 -0x200000 +0x2000 -0x200, Instance|Total|Injectable|Cooling
+    Gui, Add, ListView, x10 y142 w660 h104 vAgeInstLv gCockpit_OnAgeInstLv hwndhAgeInstLv -Multi -ReadOnly Background15171B cF2F4F5 -0x100000 -0x200000 +0x2000 -E0x200 +Border, Instance|Total|Injectable|Cooling
     AGE_INST_HWND := hAgeInstLv
     LV_ModifyCol(1, "160 Center")
     LV_ModifyCol(2, "160 Center")
@@ -2438,19 +2445,21 @@ Cockpit_AgeEnsureGui() {
     Cockpit_DisableColumnResize(hAgeInstLv)
     Cockpit_ForceNoHScroll(hAgeInstLv)
 
-    Gui, Add, Progress, x10 y252 w660 h1 vAgeSepAccounts c2A3136 Background2A3136 Disabled, 100
+    Gui, Add, Progress, x10 y252 w660 h1 vAgeSepAccounts c22262E Background22262E Disabled, 100
     Gui, Font, s9 c%THEME_MUTED%, %THEME_FONT%
     Gui, Add, Text, x14 y260 w80 h16 vAgeLblAccounts Background%THEME_BG%, Accounts
     Gui, Font, s8 c%THEME_TEXT%, %THEME_FONT%
-    Gui, Add, Edit, x168 y258 w250 h20 vAgeFilterText gCockpit_AgeFilterChanged hwndhAgeFilterEdit
-    Gui, Add, DropDownList, x424 y258 w140 vAgeFilterStatus gCockpit_AgeFilterChanged, All|Injectable|Cooling|God Pack
-    Gui, Add, DropDownList, x570 y258 w100 vAgeFilterInst gCockpit_AgeFilterChanged, All
+    Gui, Add, Edit, x168 y258 w250 h20 vAgeFilterText gCockpit_AgeFilterChanged hwndhAgeFilterEdit -E0x200 Background15171B cF2F4F5
+    g_ageFilterFrame := Ui_AddInputFrame("CockpitAge", 168, 258, 250, 20)
+    Ui_PadEdit(hAgeFilterEdit, 6)
+    Gui, Add, DropDownList, x424 y258 w140 vAgeFilterStatus gCockpit_AgeFilterChanged Background15171B cF2F4F5, All|Injectable|Cooling|God Pack
+    Gui, Add, DropDownList, x570 y258 w100 vAgeFilterInst gCockpit_AgeFilterChanged Background15171B cF2F4F5, All
     cueText := "Search account..."
     SendMessage, 0x1501, 0, &cueText,, ahk_id %hAgeFilterEdit%
     GuiControl, CockpitAge:ChooseString, AgeFilterStatus, All
     GuiControl, CockpitAge:ChooseString, AgeFilterInst, All
     Gui, Font, s9 c%THEME_TEXT%, %THEME_FONT%
-    Gui, Add, ListView, x10 y286 w660 h214 vAgeAcctLv gCockpit_OnAgeAcctLv hwndhAgeAcctLv -Multi -ReadOnly Grid -0x100000 -0x200, XML|Instance|Last Login|Ready In|Status
+    Gui, Add, ListView, x10 y286 w660 h214 vAgeAcctLv gCockpit_OnAgeAcctLv hwndhAgeAcctLv -Multi -ReadOnly Background15171B cF2F4F5 -0x100000 -E0x200 +Border, XML|Instance|Last Login|Ready In|Status
     AGE_ACCT_HWND := hAgeAcctLv
     LV_ModifyCol(1, "250 Center")
     LV_ModifyCol(2, "64 Center")
@@ -2464,6 +2473,9 @@ Cockpit_AgeEnsureGui() {
     Gui, Font, s8 c%THEME_MUTED%, %THEME_FONT%
     Gui, Add, Text, x10 y504 w660 h16 Center vAgeStatusLbl Background%THEME_BG%, Ready
 
+    Ui_ApplyDarkTheme("CockpitAge")
+    Cockpit_StyleListView(hAgeInstLv)
+    Cockpit_StyleListView(hAgeAcctLv)
     g_ageGuiBuilt := 1
 }
 
@@ -2472,7 +2484,7 @@ Cockpit_AgeRefreshClick:
 return
 
 Cockpit_AgeApplyDynamicLayout(instancesConfigured) {
-    global AGE_INST_HWND, g_ageWindowH, g_ageHwnd
+    global AGE_INST_HWND, g_ageWindowH, g_ageHwnd, g_ageFilterFrame
     if (instancesConfigured < 1)
         instancesConfigured := 1
 
@@ -2499,6 +2511,7 @@ Cockpit_AgeApplyDynamicLayout(instancesConfigured) {
     GuiControl, CockpitAge:Move, AgeSepAccounts, % "y" . sepY
     GuiControl, CockpitAge:Move, AgeLblAccounts, % "y" . labelY
     GuiControl, CockpitAge:Move, AgeFilterText, % "y" . filterY
+    Ui_MoveInputFrame("CockpitAge", g_ageFilterFrame, 168, filterY, 250, 20)
     GuiControl, CockpitAge:Move, AgeFilterStatus, % "y" . filterY
     GuiControl, CockpitAge:Move, AgeFilterInst, % "y" . filterY
     GuiControl, CockpitAge:Move, AgeAcctLv, % "y" . acctY . " h" . acctH

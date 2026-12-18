@@ -15,6 +15,7 @@ SetBatchLines, -1
 #Include %A_ScriptDir%\Profiler.ahk
 #Include %A_ScriptDir%\MumuHelper.ahk
 #Include %A_ScriptDir%\Utils.ahk
+#Include %A_ScriptDir%\UiTheme.ahk
 
 global botConfig := new BotConfig()
 botConfig.loadSettingsToConfig("ALL")
@@ -45,15 +46,19 @@ return
 ;-------------------------------------------------------------------------------
 
 BuildMainGui() {
-    global InstanceList, ToggleButton, UpdateApkButton, RefreshButton, AddButton
+    global InstanceList, ToggleButton, UpdateApkButton, RefreshButton, AddButton, hInstLV
     Gui, Main:New, , MuMu Instance Manager
-    Gui, Main:Add, ListView, vInstanceList gOnListEvent w520 h300 Grid NoSortHdr, Index|Name|Android Version|Status|App Version
-    Gui, Main:Add, Button, vToggleButton gOnToggleInstance Disabled w120, Start
-    Gui, Main:Add, Button, vRefreshButton gOnRefresh x+10 w120, Refresh
-    Gui, Main:Add, Button, vAddButton gOnAddInstance x+10 w120, Add Instance
-    Gui, Main:Add, Button, vUpdateApkButton gOnUpdateApk Disabled x+10 w120, Update APK
+    Gui, Main:Color, 0B0C0E, 15171B
+    Gui, Main:Font, s9 Norm cWhite, Segoe UI
+    Gui, Main:Add, ListView, vInstanceList +HwndhInstLV gOnListEvent w520 h300 NoSortHdr -E0x200 +Border Background15171B cE8E8E8, Index|Name|Android Version|Status|App Version
+    Gui, Main:Add, Button, vToggleButton gOnToggleInstance Disabled w122 h26 BackgroundTrans, Start
+    Gui, Main:Add, Button, vRefreshButton gOnRefresh x+10 w122 h26 BackgroundTrans, Refresh
+    Gui, Main:Add, Button, vAddButton gOnAddInstance x+10 w122 h26 BackgroundTrans, Add Instance
+    Gui, Main:Add, Button, vUpdateApkButton gOnUpdateApk Disabled x+10 w124 h26 BackgroundTrans, Update APK
     Gui, Main:Add, StatusBar
+    Ui_ApplyDarkTheme("Main")
     Gui, Main:Show
+    Ui_LockListViewHeader(hInstLV)
     SetTimer, OnRefresh, 5000
 }
 
@@ -84,11 +89,17 @@ OnUpdateApk:
     for _, target in updateTargets
         targetNames .= (targetNames = "" ? "" : ", ") . target.name
     Gui, Upd:New, +OwnerMain +ToolWindow, Update APK
+    Gui, Upd:Color, 0B0C0E, 15171B
+    Gui, Upd:Font, s9 Norm cD8DEE9, Segoe UI
     Gui, Upd:Add, Text, w260, % "Update the APK on " . updateTargets.Length() . " instance(s) (data is kept):`n" . targetNames
-    Gui, Upd:Add, DropDownList, vUpdApk Choose1 AltSubmit w260, % ApkDropDownItems(apkList)
-    Gui, Upd:Add, Button, gOnUpdateConfirm Default w120, Update
-    Gui, Upd:Add, Button, gUpdGuiClose x+20 w120, Cancel
+    Gui, Upd:Font, s9 Norm cWhite, Segoe UI
+    Gui, Upd:Add, DropDownList, vUpdApk Choose1 AltSubmit w260 Background15171B cWhite, % ApkDropDownItems(apkList)
+    Gui, Upd:Font, s9 Bold cWhite, Segoe UI
+    Gui, Upd:Add, Button, gOnUpdateConfirm Default w120 h28 BackgroundTrans, Update
+    Gui, Upd:Font, s9 Norm cWhite, Segoe UI
+    Gui, Upd:Add, Button, gUpdGuiClose x+20 w120 h28 BackgroundTrans, Cancel
     Gui, Main:+Disabled
+    Ui_ApplyDarkTheme("Upd")
     Gui, Upd:Show
 return
 
@@ -113,15 +124,25 @@ OnAddInstance:
     if (apkList.Length() = 0)
         return
     Gui, Add:New, +OwnerMain +ToolWindow, Add Instance
+    Gui, Add:Color, 0B0C0E, 15171B
+    Gui, Add:Font, s9 Norm cD0D0D0, Segoe UI
     Gui, Add:Add, Text, , Android version:
-    Gui, Add:Add, DropDownList, vAddBase Choose1 w260, Android 12|Android 15
+    Gui, Add:Font, s9 Norm cWhite, Segoe UI
+    Gui, Add:Add, DropDownList, vAddBase Choose1 w260 Background15171B cWhite, Android 12|Android 15
+    Gui, Add:Font, s9 Norm cD0D0D0, Segoe UI
     Gui, Add:Add, Text, , APK to install:
-    Gui, Add:Add, DropDownList, vAddApk Choose1 AltSubmit w260, % ApkDropDownItems(apkList)
+    Gui, Add:Font, s9 Norm cWhite, Segoe UI
+    Gui, Add:Add, DropDownList, vAddApk Choose1 AltSubmit w260 Background15171B cWhite, % ApkDropDownItems(apkList)
+    Gui, Add:Font, s9 Norm cD0D0D0, Segoe UI
     Gui, Add:Add, Text, , New instance name:
-    Gui, Add:Add, Edit, vAddName w260, % SuggestInstanceName(GetInstances())
-    Gui, Add:Add, Button, gOnAddConfirm Default w120, Create
-    Gui, Add:Add, Button, gAddGuiClose x+20 w120, Cancel
+    Gui, Add:Font, s9 Norm cWhite, Segoe UI
+    Gui, Add:Add, Edit, vAddName w260 Background15171B cWhite, % SuggestInstanceName(GetInstances())
+    Gui, Add:Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Button, gOnAddConfirm Default w120 h28 BackgroundTrans, Create
+    Gui, Add:Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, Button, gAddGuiClose x+20 w120 h28 BackgroundTrans, Cancel
     Gui, Main:+Disabled
+    Ui_ApplyDarkTheme("Add")
     Gui, Add:Show
 return
 
@@ -196,6 +217,7 @@ GetAppVersion(index) {
 }
 
 RefreshInstanceList() {
+    global hInstLV
     CheckApkFolder()
     instances := GetInstances()
     Gui, Main:Default
@@ -209,11 +231,7 @@ RefreshInstanceList() {
         version := instance.running ? GetAppVersion(instance.index) : ""
         LV_Add(selected.HasKey(instance.index) ? "Select" : "", instance.index, instance.name, instance.android, status, version)
     }
-    ; Column 1 (index) stays in the list for lookups but is not shown; the others fit
-    ; their content and header.
-    LV_ModifyCol(1, 0)
-    Loop, 4
-        LV_ModifyCol(A_Index + 1, "AutoHdr")
+    Ui_FitListViewCols(hInstLV, [0, 0, 108, 76, 94], 2)
     GuiControl, Main:+Redraw, InstanceList
     SB_SetText(instances.Length() . " instance(s)")
     UpdateToggleButton()

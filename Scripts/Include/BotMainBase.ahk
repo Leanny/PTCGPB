@@ -7,6 +7,7 @@ CoordMode, Pixel, Screen
 
 #Include %A_ScriptDir%\Include\
 #Include BotCommon.ahk
+#Include UiTheme.ahk
 #Include StringCompare.ahk
 
 InitializeHiddenConsole()
@@ -31,6 +32,10 @@ global gpTestDropdownGuiHwnd := 0
 global gpTestDropdownListHwnd := 0
 global gpTestDropdownReady := false
 global gpTestDropdownDestroying := false
+
+global g_HelpTT := {}, g_HelpTT_Last := "", g_HelpTT_Visible := 0
+OnMessage(0x200, "HelpTT_OnMouseMove")
+OnMessage(0x201, "HelpTT_OnLButtonDown")
 botConfig.loadSettingsToConfig("ALL")
 session.set("disableFailsafe", botConfig.get("disableFailsafe")) ; Debug aid: freezes failsafe timers
 
@@ -100,15 +105,25 @@ Loop {
 
         Gui, ToolBar:New, +Owner%OwnerWND% -AlwaysOnTop +ToolWindow -Caption +LastFound -DPIScale
         Gui, ToolBar:Default
-        Gui, ToolBar:Margin, 4, 4  ; Set margin for the GUI
-        Gui, ToolBar:Font, s5 cGray Norm Bold, Segoe UI  ; Normal font for input labels
-        Gui, ToolBar:Add, Button, % "x" . (buttonWidth * 0) . " y0 w" . buttonWidth . " h25 gReloadScript", Reload  (Shift+F5)
-        Gui, ToolBar:Add, Button, % "x" . (buttonWidth * 1) . " y0 w" . buttonWidth . " h25 gPauseScript", Pause (Shift+F6)
-        Gui, ToolBar:Add, Button, % "x" . (buttonWidth * 2) . " y0 w" . buttonWidth . " h25 gResumeScript", Resume (Shift+F6)
-        Gui, ToolBar:Add, Button, % "x" . (buttonWidth * 3) . " y0 w" . buttonWidth . " h25 gTestScript vToolbarBtnGpTest hwndhGPTestButton", GP Test (Shift+F9)
-        Gui, ToolBar:Add, Button, % "x" . (buttonWidth * 4) . " y0 w" . buttonWidth . " h25 gImportCollectionScript", Import Collection
-        Gui, ToolBar:Add, Button, % "x" . (buttonWidth * 5) . " y0 w" . buttonWidth . " h25 gStopScript", Stop (Shift+F10)
+        Gui, ToolBar:Margin, 0, 0
+        Gui, ToolBar:Color, 0B0C0E, 15171B
+        Gui, ToolBar:Add, Progress, x0 y0 w275 h1 Background22262E c22262E Disabled, 100
+        Gui, ToolBar:Font, s8 Bold cWhite, Segoe UI
+        Gui, ToolBar:Add, Button, x3   y3 w52 h24 vToolbarBtnReload gReloadScript BackgroundTrans, Reload
+        Gui, ToolBar:Add, Button, x57  y3 w52 h24 vToolbarBtnPause gTogglePauseScript BackgroundTrans, Pause
+        Gui, ToolBar:Add, Button, x111 y3 w52 h24 vToolbarBtnGpTest gTestScript hwndhGPTestButton BackgroundTrans, GP Test
+        Gui, ToolBar:Add, Button, x165 y3 w52 h24 vToolbarBtnImport gImportCollectionScript BackgroundTrans, Import
+        Gui, ToolBar:Add, Button, x219 y3 w52 h24 vToolbarBtnStop gStopScript BackgroundTrans, Stop
+        g_HelpTT["ToolbarBtnReload"] := "Reload Main (Shift+F5)"
+        g_HelpTT["ToolbarBtnPause"] := "Pause / Resume Main (Shift+F6)"
+        g_HelpTT["ToolbarBtnGpTest"] := "Run / Stop GP Test (Shift+F9)"
+        g_HelpTT["ToolbarBtnImport"] := "Import Collection"
+        g_HelpTT["ToolbarBtnStop"] := "Stop Main options (Shift+F10)"
         gpTestButtonHwnd := hGPTestButton
+        Ui_ApplyDarkTheme("ToolBar")
+        Ui_SetButtonAccent("ToolBar", "ToolbarBtnGpTest", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
+        Ui_SetButtonAccent("ToolBar", "ToolbarBtnImport", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
+        Ui_SetButtonAccent("ToolBar", "ToolbarBtnStop", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
         DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1  ; HWND_BOTTOM
             , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)  ; SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE
         Gui, ToolBar:Show, NoActivate x%x4% y%y4% w275 h30
@@ -673,6 +688,7 @@ PauseScript:
     LogUserAction("Pause")
     CreateStatusMessage("Pausing...",,,, false)
     g_scriptPaused := true
+    UpdateMainPauseButtonVisual()
     Pause, On, 1
 return
 
@@ -681,6 +697,7 @@ ResumeScript:
     LogUserAction("Resume")
     CreateStatusMessage("Resuming...",,,, false)
     g_scriptPaused := false
+    UpdateMainPauseButtonVisual()
     Pause, Off
     session.set("StartSkipTime", A_TickCount) ;reset stuck timers
     session.set("failSafe", A_TickCount)
@@ -693,13 +710,24 @@ TogglePauseScript:
         session.set("StartSkipTime", A_TickCount) ;reset stuck timers
         session.set("failSafe", A_TickCount)
         g_scriptPaused := false
+        UpdateMainPauseButtonVisual()
         Pause, Off
     } else {
         CreateStatusMessage("Pausing...",,,, false)
         g_scriptPaused := true
+        UpdateMainPauseButtonVisual()
         Pause, On, 1
     }
 return
+
+UpdateMainPauseButtonVisual() {
+    global g_scriptPaused
+    GuiControl, ToolBar:, ToolbarBtnPause, % (g_scriptPaused ? "Resume" : "Pause")
+    if (g_scriptPaused)
+        Ui_SetButtonAccent("ToolBar", "ToolbarBtnPause", 0x134E3A, 0x18644B, 0x0F3D2D, 0x248263, 0x34D399)
+    else
+        Ui_ClearButtonAccent("ToolBar", "ToolbarBtnPause")
+}
 
 ; Stop Script - Main.ahk always exits immediately (no "end of run" concept)
 StopScript:
@@ -718,10 +746,14 @@ StopScript:
     } else {
         Gui, StopMain:Destroy
         Gui, StopMain:New, +AlwaysOnTop, Stop Main Instance
-        Gui, StopMain:Add, Text, x20 y15 w220 Center, What would you like to do?
-        Gui, StopMain:Add, Button, x20 y45 w220 h30 gStopMainImmediately, Stop Immediately
-        Gui, StopMain:Add, Button, x20 y80 w220 h30 gStopMainAfterGPTestButton, Run GP Test then Stop
-        Gui, StopMain:Add, Checkbox, x20 y120 w220 vui_RememberStopPreferenceMain, Remember my choice
+        Gui, StopMain:Color, 0B0C0E, 15171B
+        Gui, StopMain:Font, s9 Norm cWhite, Segoe UI
+        Gui, StopMain:Add, Text, x20 y15 w220 Center cE5E9F0, What would you like to do?
+        Gui, StopMain:Add, Button, x20 y45 w220 h30 gStopMainImmediately BackgroundTrans, Stop Immediately
+        Gui, StopMain:Add, Button, x20 y80 w220 h30 gStopMainAfterGPTestButton BackgroundTrans, Run GP Test then Stop
+        Gui, StopMain:Add, Checkbox, x20 y120 w220 vui_RememberStopPreferenceMain cD8DEE9, Remember my choice
+        if (IsFunc("Ui_ApplyDarkTheme"))
+            Ui_ApplyDarkTheme("StopMain")
         Gui, StopMain:Show, w260 h150, Stop Main Instance
     }
 return
@@ -849,7 +881,7 @@ TestScript:
 return
 
 ShowGPTestModeMenu() {
-    global gpTestButtonHwnd, gpTestDropdownGuiHwnd, gpTestDropdownListHwnd, gpTestDropdownReady, botConfig
+    global gpTestButtonHwnd, gpTestDropdownGuiHwnd, gpTestDropdownListHwnd, gpTestDropdownReady, botConfig, GpDropStd, GpDropUnop
     if (!gpTestButtonHwnd)
         return
 
@@ -864,13 +896,18 @@ ShowGPTestModeMenu() {
     Gui, GPTestDropdown:New, +AlwaysOnTop -Caption +ToolWindow +HwndhGPTestDropdownGui -DPIScale
     gpTestDropdownGuiHwnd := hGPTestDropdownGui
     Gui, GPTestDropdown:Margin, 0, 0
-    Gui, GPTestDropdown:Font, s7 cGray Norm Bold, Segoe UI
-    ; Use a disabled button as rounded gray frame to match toolbar style.
-    Gui, GPTestDropdown:Add, Button, x0 y0 w145 h50 Disabled,
-    Gui, GPTestDropdown:Add, Button, x2 y2 w141 h23 gGPTestDropdownSelectStandard hwndhGPTestStandardBtn, Standard
-    Gui, GPTestDropdown:Add, Button, x2 y25 w141 h23 gGPTestDropdownSelectUnopened hwndhGPTestUnopenedBtn, Unopened Pack
+    Gui, GPTestDropdown:Color, 0B0C0E, 15171B
+    Gui, GPTestDropdown:Add, Progress, x0 y0 w152 h1 Background303644 c303644 Disabled, 100
+    Gui, GPTestDropdown:Add, Progress, x0 y58 w152 h1 Background303644 c303644 Disabled, 100
+    Gui, GPTestDropdown:Add, Progress, x0 y0 w1 h59 Background303644 c303644 Disabled, 100
+    Gui, GPTestDropdown:Add, Progress, x151 y0 w1 h59 Background303644 c303644 Disabled, 100
+    Gui, GPTestDropdown:Font, s8 Bold cWhite, Segoe UI
+    Gui, GPTestDropdown:Add, Button, x4 y4 w144 h24 vGpDropStd gGPTestDropdownSelectStandard hwndhGPTestStandardBtn BackgroundTrans, Standard
+    Gui, GPTestDropdown:Add, Button, x4 y31 w144 h24 vGpDropUnop gGPTestDropdownSelectUnopened hwndhGPTestUnopenedBtn BackgroundTrans, Unopened Pack
     gpTestDropdownListHwnd := 0
-    Gui, GPTestDropdown:Show, x%dropdownX% y%dropdownY% w145 h50, GP Test Mode
+    Ui_ApplyDarkTheme("GPTestDropdown")
+    Ui_SetButtonAccent("GPTestDropdown", (defaultChoice = 2) ? "GpDropUnop" : "GpDropStd", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
+    Gui, GPTestDropdown:Show, x%dropdownX% y%dropdownY% w152 h59, GP Test Mode
     gpTestDropdownReady := true
 }
 
@@ -936,8 +973,13 @@ UpdateGPTestButtonLabel() {
     global gpTestButtonHwnd, session
     if (!gpTestButtonHwnd)
         return
-    buttonText := session.get("GPTest") ? "Stop GPT (Shift+F9)" : "GP Test (Shift+F9)"
+    isGpt := session.get("GPTest")
+    buttonText := isGpt ? "Stop GP" : "GP Test"
     GuiControl, ToolBar:, ToolbarBtnGpTest, %buttonText%
+    if (isGpt)
+        Ui_SetButtonAccent("ToolBar", "ToolbarBtnGpTest", 0x6B4210, 0x875314, 0x52320C, 0xC98426, 0xF59E0B)
+    else
+        Ui_SetButtonAccent("ToolBar", "ToolbarBtnGpTest", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
 }
 
 PromptManualGPTestMode() {
@@ -945,10 +987,13 @@ PromptManualGPTestMode() {
     session.set("manualGPTestModeChoice", "")
     Gui, GPTestMode:Destroy
     Gui, GPTestMode:New, +AlwaysOnTop +ToolWindow, GP Test Mode
-    Gui, GPTestMode:Font, s9, Segoe UI
-    Gui, GPTestMode:Add, Text, x15 y12 w230 Center, Select GP Test mode for this run:
-    Gui, GPTestMode:Add, Button, x15 y42 w110 h30 gGPTestMode_Standard, Standard
-    Gui, GPTestMode:Add, Button, x135 y42 w110 h30 gGPTestMode_Unopened, Unopened Pack
+    Gui, GPTestMode:Color, 0B0C0E, 15171B
+    Gui, GPTestMode:Font, s9 Norm cWhite, Segoe UI
+    Gui, GPTestMode:Add, Text, x15 y12 w230 Center cE5E9F0, Select GP Test mode for this run:
+    Gui, GPTestMode:Add, Button, x15 y42 w110 h30 gGPTestMode_Standard BackgroundTrans, Standard
+    Gui, GPTestMode:Add, Button, x135 y42 w110 h30 gGPTestMode_Unopened BackgroundTrans, Unopened Pack
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("GPTestMode")
     Gui, GPTestMode:Show, w260 h85
 
     while (session.get("manualGPTestModeChoice") = "")
@@ -1081,11 +1126,15 @@ CheckFriendOpsRateLimit() {
             session.set("rateLimitAction", "")
             Gui, RateLimit:Destroy
             Gui, RateLimit:New, +AlwaysOnTop, GP Test - Rate Limit
+            Gui, RateLimit:Color, 0B0C0E, 15171B
+            Gui, RateLimit:Font, s9 Norm cWhite, Segoe UI
             countdownText := "Rate limit reached. Waiting " . Ceil(remaining / 1000) . "s..."
-            Gui, RateLimit:Add, Text, x20 y15 w220 Center hwndhRateLimitText, %countdownText%
-            Gui, RateLimit:Add, Text, x20 y42 w220 Center, The next removal may trigger a network error. Please wait.
-            Gui, RateLimit:Add, Button, x20 y72 w220 h30 gRateLimitSleep, Stop GP Test && Sleep
-            Gui, RateLimit:Add, Button, x20 y107 w220 h30 gRateLimitContinue, Stop GP Test && Continue
+            Gui, RateLimit:Add, Text, x20 y15 w220 Center hwndhRateLimitText cE5C07B, %countdownText%
+            Gui, RateLimit:Add, Text, x20 y42 w220 Center cD0D0D0, The next removal may trigger a network error. Please wait.
+            Gui, RateLimit:Add, Button, x20 y72 w220 h30 gRateLimitSleep BackgroundTrans, Stop GP Test && Sleep
+            Gui, RateLimit:Add, Button, x20 y107 w220 h30 gRateLimitContinue BackgroundTrans, Stop GP Test && Continue
+            if (IsFunc("Ui_ApplyDarkTheme"))
+                Ui_ApplyDarkTheme("RateLimit")
             Gui, RateLimit:Show, w260 h150, GP Test - Rate Limit
             Loop {
                 remaining := 300000 - (A_TickCount - session.get("friendOpsWindowStart"))
@@ -1794,16 +1843,22 @@ PromptVipListTrim(vipFriendsArray) {
 
     Gui, VipTrim:Destroy
     Gui, VipTrim:New, +AlwaysOnTop, Large VIP List Detected
-    Gui, VipTrim:Add, Text, x20 y15 w280 Center, %vipCount% accounts found in the remote VIP list.
-    Gui, VipTrim:Add, Text, x20 y35 w280 Center, Select which accounts to GP Test against:
-    Gui, VipTrim:Add, Radio, x20 y65 w280 vui_VipTrimTop Group gVipTrimModeChanged, Top 60
-    Gui, VipTrim:Add, Radio, x20 y88 w280 vui_VipTrimBottom gVipTrimModeChanged, Bottom 60
-    Gui, VipTrim:Add, Radio, x20 y111 w280 vui_VipTrimCustom gVipTrimModeChanged, Custom
-    Gui, VipTrim:Add, Text, x40 y138 w85, Count (1-99):
-    Gui, VipTrim:Add, Edit, x130 y135 w60 vui_VipCustomCount Number, % session.get("vipListTrimCount")
-    Gui, VipTrim:Add, Radio, x40 y162 w80 vui_VipCustomDirTop Group, Top
-    Gui, VipTrim:Add, Radio, x130 y162 w80 vui_VipCustomDirBottom, Bottom
-    Gui, VipTrim:Add, Button, x20 y195 w280 h30 gVipTrimStart, Start GP Test
+    Gui, VipTrim:Color, 0B0C0E, 15171B
+    Gui, VipTrim:Font, s9 Norm cWhite, Segoe UI
+    Gui, VipTrim:Add, Text, x20 y15 w280 Center cE5E9F0, %vipCount% accounts found in the remote VIP list.
+    Gui, VipTrim:Add, Text, x20 y35 w280 Center cD0D0D0, Select which accounts to GP Test against:
+    Gui, VipTrim:Add, Radio, x20 y65 w280 vui_VipTrimTop Group gVipTrimModeChanged cD8DEE9, Top 60
+    Gui, VipTrim:Add, Radio, x20 y88 w280 vui_VipTrimBottom gVipTrimModeChanged cD8DEE9, Bottom 60
+    Gui, VipTrim:Add, Radio, x20 y111 w280 vui_VipTrimCustom gVipTrimModeChanged cD8DEE9, Custom
+    Gui, VipTrim:Add, Text, x40 y138 w85 cD0D0D0, Count (1-99):
+    Gui, VipTrim:Add, Edit, x130 y135 w60 vui_VipCustomCount Number Background15171B cWhite Center, % session.get("vipListTrimCount")
+    Gui, VipTrim:Add, Radio, x40 y162 w80 vui_VipCustomDirTop Group cD8DEE9, Top
+    Gui, VipTrim:Add, Radio, x130 y162 w80 vui_VipCustomDirBottom cD8DEE9, Bottom
+    Gui, VipTrim:Font, s9 Bold cWhite, Segoe UI
+    Gui, VipTrim:Add, Button, x20 y195 w280 h30 Default gVipTrimStart BackgroundTrans, Start GP Test
+    Gui, VipTrim:Font, s9 Norm cWhite, Segoe UI
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("VipTrim")
     Gui, VipTrim:Show, w320 h242, Large VIP List Detected
 
     ; Apply saved state: select the right radio and enable/disable custom inputs
@@ -2154,3 +2209,5 @@ DirectlyPositionWindow() {
 
     return true
 }
+
+#Include %A_ScriptDir%\Include\HelpTooltip.ahk
