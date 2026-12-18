@@ -1,0 +1,616 @@
+﻿#NoEnv
+SetBatchLines, -1
+
+global session := new BMTestSessionStub()
+global botConfig := new BMTestBotConfigStub()
+global g_TestBaseDir := ""
+global g_TestFailures := 0
+global g_TestTotal := 0
+global g_lastErrorPopupTick := 0
+global g_lastErrorPopupName := ""
+
+#Include %A_ScriptDir%\..\Scripts\Include\SpecialEvent.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\AccountMetadata.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\BattleCatalog.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\BotSoloBattles.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\AccountManager.ahk
+
+Test_AssertTrue(cond, label) {
+    global g_TestFailures, g_TestTotal
+    g_TestTotal++
+    if (!cond) {
+        g_TestFailures++
+        Test_WriteErr("FAIL: " . label . "`n")
+    }
+}
+
+Test_AssertEq(actual, expected, label) {
+    global g_TestFailures, g_TestTotal
+    g_TestTotal++
+    if (actual != expected) {
+        g_TestFailures++
+        Test_WriteErr("FAIL: " . label . " | got=[" . actual . "] want=[" . expected . "]`n")
+    }
+}
+
+Test_WriteOut(msg) {
+    FileAppend, %msg%, *
+}
+
+Test_WriteErr(msg) {
+    FileAppend, %msg%, **
+}
+
+BuildSampleCatalogJson(expDate := "20991231", openAtOverride := "20261201060000", closeAtOverride := "20991231055959", deckNameSuffix := "Deck Alpha") {
+    ; Put nested "campaign" and "battles" BEFORE group-level openAt/closeAt/titles
+    ; to prove BattleCatalog_StripNestedFields prevents nested fields polluting group headers.
+    json := "{""version"": 2, ""extractedAt"": ""2026-12-15 10:30:00"", ""uiLabels"": {"
+    json .= """recommended"": {""en_US"": ""Recommended"", ""it_IT"": ""Consigliato"", ""de_DE"": ""Empfohlen"", ""fr_FR"": ""Recommand\u00e9"", ""es_ES"": ""Recomendado"", ""pt_BR"": ""Recomendado"", ""ja_JP"": ""\u304a\u3059\u3059\u3081"", ""ko_KR"": ""\ucd94\ucc9c"", ""zh_TW"": ""\u63a8\u85a6""},"
+    json .= """difficulties"": {""1"": {""en_US"": ""Beginner"", ""it_IT"": ""Principiante""}, ""4"": {""en_US"": ""Expert"", ""it_IT"": ""Pro""}}"
+    json .= "}, ""stepUpGroups"": [{"
+    json .= """battles"": ["
+    json .= "{""battleId"": ""SU_01"", ""kind"": ""stepup"", ""groupId"": ""GRP_SU"", ""expansionId"": ""B2"", ""difficulty"": 1, ""difficultyLabel"": ""Beginner"", ""sortOrder"": 1, ""titles"": {""en_US"": ""Centiskorch Deck"", ""it_IT"": ""Mazzo Centiskorch""}, ""npcDeckId"": ""NPC_1"", ""requiredPower"": 0, ""openConditions"": [], ""battleTryCount"": 0, ""clearRewards"": [{""rewardId"": ""RW_1"", ""itemType"": 4, ""itemId"": ""PACK_CHARGER_01"", ""amount"": 4, ""label"": ""Pack Hourglass x4""}], ""dropRewards"": []},"
+    json .= "{""battleId"": ""SU_02"", ""kind"": ""stepup"", ""groupId"": ""GRP_SU"", ""expansionId"": ""B2"", ""difficulty"": 2, ""difficultyLabel"": ""Intermediate"", ""sortOrder"": 2, ""titles"": {""en_US"": ""Mega Delphox ex Deck"", ""it_IT"": ""Mazzo Mega Delphox ex""}, ""npcDeckId"": ""NPC_2"", ""requiredPower"": 0, ""openConditions"": [""SU_01""], ""battleTryCount"": 0, ""clearRewards"": [{""rewardId"": ""RW_2"", ""itemType"": 7, ""itemId"": ""SHINEDUST"", ""amount"": 500, ""label"": ""Shinedust x500""}], ""dropRewards"": []},"
+    json .= "{""battleId"": ""SU_03"", ""kind"": ""stepup"", ""groupId"": ""GRP_SU"", ""expansionId"": ""B2"", ""difficulty"": 4, ""difficultyLabel"": ""Expert"", ""sortOrder"": 3, ""titles"": {""en_US"": ""Mega Delphox ex Deck"", ""it_IT"": ""Mazzo Mega Delphox ex""}, ""npcDeckId"": ""NPC_3"", ""requiredPower"": 0, ""openConditions"": [""SU_02""], ""battleTryCount"": 0, ""clearRewards"": [{""rewardId"": ""RW_3"", ""itemType"": 4, ""itemId"": ""PACK_CHARGER_01"", ""amount"": 12, ""label"": ""Pack Hourglass x12""}, {""rewardId"": ""RW_4"", ""itemType"": 11, ""itemId"": ""EXP"", ""amount"": 100, ""label"": ""EXP x100""}], ""dropRewards"": []}"
+    json .= "],"
+    json .= """groupId"": ""GRP_SU"", ""kind"": ""stepup"", ""expansionId"": ""B2"", ""titles"": {""en_US"": ""Mega Blaziken Step-Up""}, "
+    json .= """openAt"": """ . openAtOverride . """, ""closeAt"": """ . closeAtOverride . """, ""expiryDate"": """ . expDate . """, ""expiryTime"": ""055959"", ""eventPowerLimit"": 0, ""eventHealSeconds"": 0"
+    json .= "}], ""randomGroups"": [{"
+    json .= """battles"": ["
+    json .= "{""battleId"": ""RND_01"", ""kind"": ""random"", ""groupId"": ""GRP_RND"", ""expansionId"": ""B2"", ""difficulty"": 1, ""difficultyLabel"": ""Beginner"", ""sortOrder"": 1, ""titles"": {""en_US"": ""Random Beginner""}, ""npcDeckId"": """", ""requiredPower"": 0, ""openConditions"": [], ""battleTryCount"": 0, ""clearRewards"": [{""rewardId"": ""RW_5"", ""itemType"": 5, ""itemId"": ""CHALLENGE_CHARGER_01"", ""amount"": 3, ""label"": ""Wonder Hourglass x3""}, {""rewardId"": ""RW_6"", ""itemType"": 7, ""itemId"": ""SHOPTICKET"", ""amount"": 2, ""label"": ""Shop Ticket x2""}], ""dropRewards"": []}"
+    json .= "],"
+    json .= """groupId"": ""GRP_RND"", ""kind"": ""random"", ""expansionId"": ""B2"", ""titles"": {""en_US"": ""Random Battles""}, "
+    json .= """openAt"": """ . openAtOverride . """, ""closeAt"": """ . closeAtOverride . """, ""expiryDate"": """ . expDate . """, ""expiryTime"": ""055959"""
+    json .= "}], ""eventGroups"": [{"
+    json .= """campaign"": {""campaignId"": ""CMP_OLD"", ""openAt"": ""20200101000000"", ""closeAt"": ""20200201000000"", ""active"": false},"
+    json .= """battles"": ["
+    json .= "{""battleId"": ""EV_OLD"", ""kind"": ""event"", ""groupId"": ""GRP_EV_OLD"", ""expansionId"": ""PROMO"", ""difficulty"": 1, ""difficultyLabel"": ""Beginner"", ""sortOrder"": 1, ""titles"": {""en_US"": ""Old Drop""}, ""npcDeckId"": ""NPC_EV0"", ""openConditions"": [], ""clearRewards"": [{""rewardId"": ""RW_0"", ""itemType"": 8, ""itemId"": ""PROMO"", ""amount"": 1, ""label"": ""Promo Item (PROMO) x1""}], ""dropRewards"": []}"
+    json .= "],"
+    json .= """groupId"": ""GRP_EV_OLD"", ""kind"": ""event"", ""expansionId"": ""PROMO"", ""titles"": {""en_US"": ""Expired Drop Event""}, ""openAt"": ""20200101000000"", ""closeAt"": ""20200201000000"", ""expiryDate"": ""20200201"", ""expiryTime"": ""055959"""
+    json .= "}, {"
+    json .= """campaign"": {""campaignId"": ""CMP_EV"", ""openAt"": ""20261210060000"", ""closeAt"": ""20991231055959"", ""active"": true},"
+    json .= """battles"": ["
+    json .= "{""battleId"": ""EV_01"", ""kind"": ""event"", ""groupId"": ""GRP_EV"", ""expansionId"": ""PROMO"", ""difficulty"": 1, ""difficultyLabel"": ""Beginner"", ""sortOrder"": 1, ""titles"": {""en_US"": ""Drop Battle 1""}, ""npcDeckId"": ""NPC_EV1"", ""openConditions"": [], ""clearRewards"": [{""rewardId"": ""RW_7"", ""itemType"": 8, ""itemId"": ""PROMO"", ""amount"": 1, ""label"": ""Promo Item (PROMO) x1""}], ""dropRewards"": []}"
+    json .= "],"
+    json .= """groupId"": ""GRP_EV"", ""kind"": ""event"", ""expansionId"": ""PROMO"", ""titles"": {""en_US"": ""Active Drop Event""}, ""openAt"": """ . openAtOverride . """, ""closeAt"": """ . closeAtOverride . """, ""expiryDate"": """ . expDate . """, ""expiryTime"": ""055959"", ""eventPowerLimit"": 5, ""eventHealSeconds"": 43200"
+    json .= "}], ""rentalDecks"": ["
+    json .= "{""rentalDeckId"": ""RD_01"", ""expansionId"": ""B2"", ""titles"": {""en_US"": """ . deckNameSuffix . """, ""it_IT"": ""Mazzo Alfa""}}"
+    json .= "]}"
+    return json
+}
+
+WriteUtf8NoBom(path, txt) {
+    SplitPath, path, , dir
+    if (dir != "" && !FileExist(dir))
+        FileCreateDir, %dir%
+    FileDelete, %path%
+    f := FileOpen(path, "w", "UTF-8-RAW")
+    f.Write(txt)
+    f.Close()
+}
+
+RunAllTests() {
+    global session, g_TestBaseDir, g_bmCat, g_bmCfg
+
+    pid := DllCall("GetCurrentProcessId")
+    g_TestBaseDir := A_Temp . "\ptcgpb_bm_test_" . pid
+    altBaseDir := A_Temp . "\ptcgpb_bm_test_alt_" . pid
+    FileRemoveDir, %g_TestBaseDir%, 1
+    FileRemoveDir, %altBaseDir%, 1
+    FileCreateDir, % g_TestBaseDir . "\Helper"
+    FileCreateDir, % altBaseDir . "\Helper"
+
+    catPath := g_TestBaseDir . "\Helper\battles_locale.json"
+    altCatPath := altBaseDir . "\Helper\battles_locale.json"
+
+    ; --- 1. BattleCatalog v2 Parsing + StripNestedFields + UI Labels + Rental Decks ---
+    WriteUtf8NoBom(catPath, BuildSampleCatalogJson("20991231", "20261201060000", "20991231055959", "Deck Alpha"))
+    cat := BattleCatalog_Load(true)
+    Test_AssertTrue(IsObject(cat) && cat.ok, "BattleCatalog_Load loads v2 JSON")
+    Test_AssertEq(cat.stepUpGroups.Length(), 1, "Parsed 1 stepUpGroup")
+    Test_AssertEq(cat.randomGroups.Length(), 1, "Parsed 1 randomGroup")
+    Test_AssertEq(cat.eventGroups.Length(), 2, "Parsed 2 eventGroups")
+    Test_AssertEq(cat.allBattles.Length(), 6, "Parsed all 6 battles into allBattles")
+    Test_AssertEq(cat.rentalDecks.Length(), 1, "Parsed 1 rentalDeck")
+    Test_AssertEq(cat.uiLabels.recommended["it_IT"], "Consigliato", "Parsed uiLabels.recommended it_IT")
+    Test_AssertEq(cat.uiLabels.difficulties[4]["it_IT"], "Pro", "Parsed uiLabels.difficulties[4] it_IT")
+
+    ; Nested campaign openAt/closeAt must NOT overwrite GRP_EV header openAt/closeAt when after nested blocks
+    ev2 := cat.eventGroups[2]
+    Test_AssertEq(ev2.openAt, "20261201060000", "StripNestedFields preserves group openAt over nested campaign openAt")
+    Test_AssertEq(ev2.closeAt, "20991231055959", "StripNestedFields preserves group closeAt over nested campaign closeAt")
+    Test_AssertTrue(IsObject(ev2.campaign) && ev2.campaign.active = true, "Parsed nested campaign.active = true")
+
+    ; --- 2. BattleCatalog_Load Cache Invalidation (hit, mtime/size change, path change) ---
+    catSame := BattleCatalog_Load(false)
+    Test_AssertTrue(catSame = cat, "BattleCatalog_Load returns cached object when path, mtime and size match")
+
+    ; Same length + forced identical mtime in alt directory -> must still reload because path changed
+    WriteUtf8NoBom(altCatPath, BuildSampleCatalogJson("20991231", "20261201060000", "20991231055959", "Deck Bravo"))
+    FileSetTime, 20261215120000, %catPath%, M
+    FileSetTime, 20261215120000, %altCatPath%, M
+    catReloadBase := BattleCatalog_Load(false)
+    Test_AssertEq(catReloadBase.rentalById["RD_01"].titles["en_US"], "Deck Alpha", "Main catalog rental deck title is Deck Alpha")
+
+    savedBase := g_TestBaseDir
+    g_TestBaseDir := altBaseDir
+    catAlt := BattleCatalog_Load(false)
+    Test_AssertEq(catAlt.rentalById["RD_01"].titles["en_US"], "Deck Bravo", "BattleCatalog_Load invalidates cache when BattleCatalog_Path changes even with identical mtime/size")
+    g_TestBaseDir := savedBase
+    cat := BattleCatalog_Load(true)
+
+    ; --- 3. Expiry, Freshness, Date Formatting & 9-Locale Mapping ---
+    Test_AssertTrue(BattleCatalog_IsGroupExpired(cat.eventGroups[1], "20261215120000"), "Old event group expired in 2026")
+    Test_AssertTrue(!BattleCatalog_IsGroupExpired(cat.eventGroups[2], "20261215120000"), "Future event group active in 2026")
+    Test_AssertTrue(!BattleCatalog_IsGroupExpired(cat.stepUpGroups[1], "20991231055958"), "One second before closeAt is not expired")
+    Test_AssertTrue(BattleCatalog_IsGroupExpired(cat.stepUpGroups[1], "20991231055959"), "Exact closeAt boundary (>= closeTs) is expired")
+
+    fresh := BattleCatalog_GetFreshness(cat, "20261215120000")
+    Test_AssertEq(fresh.activeGroups, 3, "Freshness activeGroups=3")
+    Test_AssertEq(fresh.expiredGroups, 1, "Freshness expiredGroups=1")
+    Test_AssertTrue(!fresh.allExpired, "Freshness allExpired=false when active groups remain")
+    Test_AssertTrue(!BattleCatalog_IsAllExpired(cat, "20261215120000"), "IsAllExpired=false in 2026")
+    Test_AssertTrue(BattleCatalog_IsAllExpired(cat, "21000101000000"), "IsAllExpired=true in 2100")
+
+    Test_AssertEq(BattleCatalog_FormatDateEU("20270128"), "28/01/2027", "FormatDateEU converts YYYYMMDD to DD/MM/YYYY")
+    Test_AssertEq(BattleCatalog_FormatDateTimeEU("2027-01-28 05:59:00"), "28/01/2027 05:59 UTC", "FormatDateTimeEU converts YYYY-MM-DD HH:MM:SS")
+    Test_AssertEq(BattleCatalog_FormatDateTimeEU("20270128055959"), "28/01/2027 05:59 UTC", "FormatDateTimeEU converts compact UTC timestamp")
+
+    localeCases := {"English": "en_US", "French": "fr_FR", "Spanish": "es_ES", "Deutsch": "de_DE", "Italian": "it_IT", "Portuguese": "pt_BR", "Japanese": "ja_JP", "Korean": "ko_KR", "Chinese": "zh_TW", "en": "en_US", "ja": "ja_JP", "zh_TW": "zh_TW"}
+    for langIn, wantLoc in localeCases
+        Test_AssertEq(BattleCatalog_MapLangToLocale(langIn), wantLoc, "MapLangToLocale maps " . langIn . " -> " . wantLoc)
+
+    ; --- 4. BattleConfig Load/Save Round-Trip, Prerequisite Blocking & Reward Summary ---
+    cfg := BattleConfig_Load()
+    Test_AssertEq(cfg.enableStepUp, 1, "Default enableStepUp=1")
+    Test_AssertEq(cfg.enableRandom, 1, "Default enableRandom=1")
+    Test_AssertEq(cfg.enableEvent, 0, "Default enableEvent=0")
+    Test_AssertEq(cfg.strategy["StepUp_1"], "auto", "Default StepUp_1=auto")
+    Test_AssertEq(cfg.strategy["StepUp_3"], "fast", "Default StepUp_3=fast")
+
+    cfg.enableEvent := 1
+    cfg.rentalDeckMode := "specific"
+    cfg.rentalDeckId := "RD_01"
+    cfg.strategy["StepUp_1"] := "auto"
+    cfg.strategy["StepUp_2"] := "auto"
+    cfg.strategy["StepUp_4"] := "fast"
+    cfg.overrides["SU_03"] := "auto"
+    Test_AssertTrue(BattleConfig_Save(cfg), "BattleConfig_Save writes BattleManager.ini")
+
+    cfg2 := BattleConfig_Load()
+    Test_AssertEq(cfg2.enableEvent, 1, "Reloaded enableEvent=1")
+    Test_AssertEq(cfg2.rentalDeckMode, "specific", "Reloaded rentalDeckMode=specific")
+    Test_AssertEq(cfg2.rentalDeckId, "RD_01", "Reloaded rentalDeckId=RD_01")
+    Test_AssertEq(cfg2.strategy["StepUp_1"], "auto", "Reloaded StepUp_1=auto")
+    Test_AssertEq(cfg2.overrides["SU_03"], "auto", "Reloaded override SU_03=auto")
+
+    sumStepUpOpen := BattleConfig_ComputeRewardSummary(cfg2, cat, "stepup", "20261215120000")
+    Test_AssertEq(sumStepUpOpen.enabledCount, 3, "StepUp open summary enabledCount=3")
+    Test_AssertEq(sumStepUpOpen.blockedCount, 0, "StepUp open summary blockedCount=0")
+    Test_AssertEq(sumStepUpOpen.packHg, 16, "StepUp open summary packHg=16 (4+12)")
+    Test_AssertEq(sumStepUpOpen.shinedust, 500, "StepUp open summary shinedust=500")
+    Test_AssertEq(sumStepUpOpen.exp, 100, "StepUp open summary exp=100")
+
+    sumAllOpen := BattleConfig_ComputeRewardSummary(cfg2, cat, "", "20261215120000")
+    Test_AssertEq(sumAllOpen.wonderHg, 3, "Global summary wonderHg=3 from Random")
+    Test_AssertEq(sumAllOpen.shopTickets, 2, "Global summary shopTickets=2 from Random")
+    Test_AssertEq(sumAllOpen.promoCount, 1, "Global summary promoCount=1 from Active Event")
+
+    ; Now skip SU_01 -> both SU_02 and SU_03 become blocked by SU_01
+    cfg2.strategy["StepUp_1"] := "skip"
+    blocked := BattleConfig_GetBlockedMap(cfg2, cat, "20261215120000")
+    Test_AssertTrue(!blocked.HasKey("SU_01"), "Skipped SU_01 is not marked blocked")
+    Test_AssertTrue(blocked.HasKey("SU_02") && blocked["SU_02"].battleId = "SU_01", "SU_02 blocked directly by SU_01")
+    Test_AssertTrue(blocked.HasKey("SU_03") && blocked["SU_03"].battleId = "SU_01", "SU_03 transitively blocked by SU_01")
+    missing := BattleConfig_FindMissingPrereqs(cfg2, cat, "20261215120000")
+    Test_AssertEq(missing.Length(), 2, "FindMissingPrereqs reports both blocked targets")
+
+    sumStepUpBlocked := BattleConfig_ComputeRewardSummary(cfg2, cat, "stepup", "20261215120000")
+    Test_AssertEq(sumStepUpBlocked.enabledCount, 0, "StepUp blocked summary enabledCount=0")
+    Test_AssertEq(sumStepUpBlocked.blockedCount, 2, "StepUp blocked summary blockedCount=2")
+
+    ; --- 5. Account Eligibility Reachability & Queue Stamps ---
+    targets := BattleConfig_GetTargetBattles(cfg2, cat, "20261215120000")
+    metaNoBT := {"flags": {"bt": {"value": false}}, "clearedSoloBattles": []}
+    Test_AssertTrue(!AccountEligibility_SoloBattlesEligibleWithContext(metaNoBT, cfg2, cat, targets), "Account without BT is ineligible")
+
+    metaNone := {"flags": {"bt": {"value": true}}, "clearedSoloBattles": ["RND_01"]}
+    ; Remaining targets are SU_02 (needs SU_01), SU_03 (needs SU_02), and EV_01 (event skipped in eligibility) -> FALSE
+    Test_AssertTrue(!AccountEligibility_SoloBattlesEligibleWithContext(metaNone, cfg2, cat, targets), "Skipped prerequisite makes SU_02/SU_03 unreachable and EV_01 is ignored")
+
+    metaSu1 := {"flags": {"bt": {"value": true}}, "clearedSoloBattles": ["RND_01", "SU_01"]}
+    Test_AssertTrue(AccountEligibility_SoloBattlesEligibleWithContext(metaSu1, cfg2, cat, targets), "Account with SU_01 cleared can reach SU_02")
+
+    metaAllCleared := {"flags": {"bt": {"value": true}}, "clearedSoloBattles": ["RND_01", "SU_01", "SU_02", "SU_03"]}
+    Test_AssertTrue(!AccountEligibility_SoloBattlesEligibleWithContext(metaAllCleared, cfg2, cat, targets), "All reachable targets cleared -> ineligible even with active event")
+
+    expiredCat := {"ok": true, "stepUpGroups": [cat.eventGroups[1]], "randomGroups": [], "eventGroups": []}
+    Test_AssertTrue(AccountEligibility_SoloBattlesEligibleWithContext(metaAllCleared, cfg2, expiredCat, []), "Expired catalog stays eligible to trigger runtime auto-refresh")
+
+    stamp1 := CreateAccountList_SoloBattleStamp()
+    Sleep, 1100
+    WriteUtf8NoBom(catPath, BuildSampleCatalogJson("20991231", "20261201060000", "20991231055959", "Deck Charlie"))
+    stamp2 := CreateAccountList_SoloBattleStamp()
+    Test_AssertTrue(stamp1 != stamp2, "SoloBattleStamp changes when BattleCatalog file changes")
+    cat := BattleCatalog_Load(true)
+
+    ; --- 6. BotSoloBattles Pure Helpers & Multi-Locale OCR Logic ---
+    Test_AssertTrue(SB_ShouldAutoRefreshCatalog("", 100000, 900000), "ShouldAutoRefresh handles empty string without AHK '' + 0 trap")
+    Test_AssertTrue(SB_ShouldAutoRefreshCatalog(0, 100000, 900000), "ShouldAutoRefresh refreshes when lastTick=0")
+    Test_AssertTrue(!SB_ShouldAutoRefreshCatalog(500000, 600000, 900000), "ShouldAutoRefresh skips within 900s interval")
+    Test_AssertTrue(SB_ShouldAutoRefreshCatalog(100000, 1000000, 900000), "ShouldAutoRefresh refreshes at >=900s")
+
+    words := [{text: "ex", x: 180, y: 103, w: 30, h: 18}
+        , {text: "Mega", x: 40, y: 100, w: 50, h: 18}
+        , {text: "Bottom", x: 40, y: 140, w: 70, h: 18}
+        , {text: "Delphox", x: 100, y: 101, w: 70, h: 18}]
+    SB_SortOcrWordsReadingOrder(words)
+    Test_AssertEq(words[1].text . " " . words[2].text . " " . words[3].text . " " . words[4].text, "Mega Delphox ex Bottom", "SortOcrWordsReadingOrder sorts by 10px row bucket then X")
+
+    ; Verify SB_FoldLatinDiacritics directly using Chr()
+    folded := SB_NormOcrText("M" . Chr(0x00E9) . "ga Avan" . Chr(0x00E7) . "ado / " . Chr(0x00DF) . Chr(0x0153) . "!")
+    Test_AssertEq(folded, "megaavancadossoe", "SB_FoldLatinDiacritics + SB_NormOcrText folds diacritics and ligatures")
+
+    ; Word-boundary check for short Italian label "Pro": must match "Pro" standalone, NOT "Promo" or "Profilo"
+    Test_AssertTrue(SB_TextMatchesDiff("Pro Mazzo Mega Delphox ex", 4, cat, "it_IT"), "TextMatchesDiff matches standalone Italian 'Pro'")
+    Test_AssertTrue(!SB_TextMatchesDiff("Promo Mazzo Mega Delphox ex", 4, cat, "it_IT"), "TextMatchesDiff rejects 'Promo' as false positive for 'Pro'")
+    Test_AssertTrue(!SB_TextMatchesDiff("Profilo Deck", 4, cat, "it_IT"), "TextMatchesDiff rejects 'Profilo' as false positive for 'Pro'")
+    Test_AssertTrue(SB_TextMatchesDiff("Master Pro! Deck", 4, cat, "it_IT"), "TextMatchesDiff matches 'Pro!' with punctuation boundary")
+
+    ; Multi-locale defaults across 9 locales
+    Test_AssertEq(SB_DefaultDiffLabel(3, "de_DE"), "Profi", "SB_DefaultDiffLabel de_DE tier 3 = Profi")
+    Test_AssertEq(SB_DefaultDiffLabel(4, "de_DE"), "Meister", "SB_DefaultDiffLabel de_DE tier 4 = Meister")
+    Test_AssertTrue(SB_TextMatchesDiff(Chr(0x30A8) . Chr(0x30AD) . Chr(0x30B9) . Chr(0x30D1) . Chr(0x30FC) . Chr(0x30C8), 4, "", "ja_JP"), "SB_TextMatchesDiff matches ja_JP Expert katakana")
+
+    session.set("setSpeed", 3)
+    Test_AssertEq(SB_BattleSpeed(), 3, "SB_BattleSpeed returns configured 3x speed")
+    session.set("setSpeed", "")
+    Test_AssertEq(SB_BattleSpeed(), 1, "SB_BattleSpeed defaults empty speed to 1")
+
+    ; --- 7. BattleManager Pure Helpers ---
+    g_bmCat := cat
+    primEv := BattleMgr_FindPrimaryGroupForKind("event")
+    Test_AssertTrue(IsObject(primEv) && primEv.groupId = "GRP_EV", "FindPrimaryGroupForKind('event') skips expired group and selects active GRP_EV")
+
+    Test_AssertEq(BattleMgr_FormatMethodDisplay("auto", false, true), "Auto", "FormatMethodDisplay auto")
+    Test_AssertEq(BattleMgr_FormatMethodDisplay("fast", true, true), "Fast *", "FormatMethodDisplay fast override")
+    Test_AssertEq(BattleMgr_FormatMethodDisplay("auto", false, false), "(Cat Off)", "FormatMethodDisplay disabled category")
+    Test_AssertEq(BattleMgr_MethodIdxFromStr("fast"), 2, "MethodIdxFromStr fast=2")
+    Test_AssertEq(BattleMgr_MethodStrFromIdx(3), "skip", "MethodStrFromIdx 3=skip")
+
+    bSample := cat.byId["SU_03"]
+    Test_AssertEq(BattleMgr_FormatRewardListShort(bSample.clearRewards), "Pack Hourglass x12, EXP x100", "FormatRewardListShort joins clear rewards")
+    Test_AssertEq(BattleMgr_FormatBattleName(bSample), "Expert - Mega Delphox ex Deck", "FormatBattleName prepends difficulty label")
+
+    FileRemoveDir, %g_TestBaseDir%, 1
+    FileRemoveDir, %altBaseDir%, 1
+}
+
+; --- Minimal Test Environment & Dependency Stubs ---
+class BMTestSessionStub {
+    data := {}
+    get(k) {
+        return this.data.HasKey(k) ? this.data[k] : ""
+    }
+    set(k, v) {
+        this.data[k] := v
+    }
+}
+
+class BMTestBotConfigStub {
+    data := {"deleteMethod": "Solo Battles", "folderPath": "", "setSpeed": 3}
+    get(k) {
+        return this.data.HasKey(k) ? this.data[k] : ""
+    }
+    set(k, v) {
+        this.data[k] := v
+    }
+}
+
+getScriptBaseFolder() {
+    global g_TestBaseDir
+    return g_TestBaseDir
+}
+
+Prof_Scope(p*) {
+    return ""
+}
+LogInfo(p*) {
+    return
+}
+LogWarn(p*) {
+    return
+}
+LogError(p*) {
+    return
+}
+LogDebug(p*) {
+    return
+}
+LogTrace(p*) {
+    return
+}
+ShouldLog(p*) {
+    return false
+}
+CreateStatusMessage(p*) {
+    return
+}
+writeLastActivityEpoch(p*) {
+    return
+}
+adbWriteRaw(p*) {
+    return ""
+}
+adbSwipe(p*) {
+    return
+}
+SetGameSpeed(p*) {
+    return
+}
+SetConfiguredGameSpeed(p*) {
+    return
+}
+closePTCGPApp() {
+    return
+}
+startPTCGPApp() {
+    return
+}
+waitForAppBootScreen() {
+    return
+}
+getPTCGPAppPid() {
+    return "1234"
+}
+FixPTCGPAppUserPreferencesOwnership() {
+    return
+}
+IsTitleWelcomeScreen() {
+    return false
+}
+TapToStartFromWelcome() {
+    return
+}
+FindOrLoseImage(p*) {
+    return false
+}
+FindImageAndClick(p*) {
+    return false
+}
+RapidOcr_TagFromClientLang() {
+    return "en"
+}
+RapidOcr_Run(p*) {
+    return []
+}
+AdbAddress() {
+    return "127.0.0.1:16641"
+}
+RefreshPtcgpbBattleCatalog(p*) {
+    return false
+}
+GetPtcgpbSoloBattleStatus(p*) {
+    return {ok: false}
+}
+RunPtcgpbBattleFast(p*) {
+    return {ok: false}
+}
+BTT_GrabWindowBitmap() {
+    return ""
+}
+BTT_DevShot() {
+    return ""
+}
+BTT_DevRgb(cap, x, y, ByRef r, ByRef g, ByRef b) {
+    r := 0, g := 0, b := 0
+    return false
+}
+BTT_DevTap(p*) {
+    return
+}
+BTT_Tap(p*) {
+    return
+}
+BTT_BlindTap(p*) {
+    return
+}
+BTT_Match(p*) {
+    return false
+}
+BTT_StableMatch(p*) {
+    return false
+}
+BTT_PrepScreenOpen(p*) {
+    return false
+}
+BTT_DeckModalOpen(p*) {
+    return false
+}
+BTT_DeckEditorOpen(p*) {
+    return false
+}
+BTT_RentalTabActive() {
+    return false
+}
+BTT_BattleMenuButtonVisible() {
+    return false
+}
+BTT_PostDefeatToastOpen(p*) {
+    return false
+}
+BTT_DefeatScreenOpen(p*) {
+    return false
+}
+BTT_DismissCommunityTut() {
+    return true
+}
+BTT_ReturnHomeFromBattle() {
+    return false
+}
+BTT_SelectFirstRentalDeck() {
+    return false
+}
+getMuMuFolder(p*) {
+    return ""
+}
+MuMuFindAdbPath(p*) {
+    return ""
+}
+MuMuResolveFolder(p*) {
+    return ""
+}
+EnsurePTCGPBHelperInstalled() {
+    return false
+}
+ExtractAllAccountMetadataFromDirectory(p*) {
+    return {}
+}
+RunCardDB(p*) {
+    return false
+}
+ReadAccountPackCount(p*) {
+    return 0
+}
+ReadAccountLastLogin(p*) {
+    return ""
+}
+ReadAccountShinedust(p*) {
+    return 0
+}
+AccountInject(p*) {
+    return false
+}
+CheckPack(p*) {
+    return 0
+}
+DoWonderPickOnly(p*) {
+    return {picked: 0, exhausted: false}
+}
+InjectAccountFromFile(p*) {
+    return false
+}
+getAccountFromFile(p*) {
+    return ""
+}
+getMuMuHwnd(p*) {
+    return 0
+}
+MuMuBias() {
+    return 0
+}
+ImageFrameCache_Invalidate() {
+    return
+}
+ImageFrameCache_Get(p*) {
+    return 0
+}
+ImageSearchClient(p*) {
+    return 0
+}
+Gdip_GetImageDimensions(p, ByRef w, ByRef h) {
+    w := 0, h := 0
+}
+Gdip_LockBits(p, x, y, w, h, ByRef s, ByRef sc, ByRef bd) {
+    return 1
+}
+Gdip_UnlockBits(p, bd) {
+    return
+}
+Gdip_DisposeImage(p) {
+    return
+}
+Gdip_CreateBitmapFromHBITMAP(hbm) {
+    return 0
+}
+Gdip_CreateHBITMAPFromBitmap(pBitmap) {
+    return 0
+}
+DeleteObject(hObject) {
+    return 1
+}
+adbClick(p*) {
+    return
+}
+adbClick_wbb(p*) {
+    return
+}
+adbSwipe_wbb(p*) {
+    return
+}
+adbInputEvent(p*) {
+    return
+}
+adbTakeScreenshot(p*) {
+    return
+}
+Coordinate(p*) {
+    return {x: 0, y: 0}
+}
+Delay(p*) {
+    return
+}
+DelayH(p*) {
+    return
+}
+GoToMain() {
+    return
+}
+TerminateHelper() {
+    return
+}
+StartPTCGP() {
+    return
+}
+LogUserAction(p*) {
+    return
+}
+AutoSizeListViewColumns(p*) {
+    return
+}
+
+clearMissionCache(p*) {
+    return
+}
+DeviceAccountCache_Invalidate(p*) {
+    return
+}
+generateStatusText(p*) {
+    return ""
+}
+GetDeviceAccountFromXML(p*) {
+    return ""
+}
+GetVRAMByScriptName(p*) {
+    return 0
+}
+LogToDiscord(p*) {
+    return
+}
+Screenshot(p*) {
+    return ""
+}
+SetPackFavorite(p*) {
+    return
+}
+startPTCGPApp_ApplyMetadataLanguage(p*) {
+    return
+}
+updateTotalTime(p*) {
+    return
+}
+waitadb(p*) {
+    return
+}
+
+RunAllTests()
+
+if (g_TestFailures > 0) {
+    Test_WriteErr("Test-BattleManager FAILED: " . g_TestFailures . "/" . g_TestTotal . " assertions failed`n")
+    ExitApp, 1
+}
+Test_WriteOut("Test-BattleManager PASS: " . g_TestTotal . "/" . g_TestTotal . " assertions passed`n")
+ExitApp, 0
+
+#Include %A_ScriptDir%\..\Scripts\Include\UiTheme.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\BattleManager.ahk
