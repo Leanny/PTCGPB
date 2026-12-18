@@ -27,9 +27,10 @@ ResetStatusMessage() {
 }
 
 CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debugOnly := true, Persist := false) {
-    global session
+    global session, isController
 
     static hwnds := {}
+    static dotHwnds := {}
     static resetStatusFunc := Func("ResetStatusMessage")
     static timerReposition
     if (!timerReposition)
@@ -40,61 +41,107 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
 
     Cockpit_WriteLiveMetrics(Message)
 
-    guiWidth := 275
-    guiheight := 40
-    if(GuiName = "AvgRuns" || GuiName = "AutoGPTest" || GuiName = "AccountInfo")
-        guiheight := 30
+    winTitle := IsObject(session) ? session.get("winTitle") : ""
+    if (isController || winTitle = "")
+        return
 
-    if(GuiName = "AccountInfo"){
-        guiWidth := 260
-        guiheight := 25
+    baseGuiName := GuiName
+    guiWidth := 275
+    guiheight := 56
+    bgHex := "0B0C0E"
+    txtHex := "E7ECEF"
+    borderHex := "22262E"
+
+    if (baseGuiName = "AvgRuns") {
+        guiheight := 42
+        bgHex := "111318"
+        txtHex := "B8C4D0"
+        Y := 621
+    } else if (baseGuiName = "AutoGPTest") {
+        guiheight := 32
+        bgHex := "111318"
+        txtHex := "38BDF8"
+        Y := 621
+    } else if (baseGuiName = "AccountInfo") {
+        guiWidth := 275
+        guiheight := 42
+        borderHex := "272B35"
     }
 
     try {
+        GuiName := baseGuiName . session.get("scriptName")
 
-        ; Check if GUI with this name already exists.
-        GuiName := GuiName . session.get("scriptName")
-
-        if !hwnds.HasKey(GuiName) {
-            WinGetPos, xpos, ypos, Width, Height, % session.get("winTitle") . " ahk_class Qt5156QWindowIcon"
-            X := X + xpos + 5 -1
+        if (!hwnds.HasKey(GuiName) || !DllCall("IsWindow", "Ptr", hwnds[GuiName])) {
+            WinGetPos, xpos, ypos, Width, Height, % winTitle . " ahk_class Qt5156QWindowIcon"
+            X := X + xpos + 5 - 1
             Y := Y + ypos + 5 - 11
             if (!X)
                 X := 0
             if (!Y)
                 Y := 0
 
-            ; Create a new GUI with the given name, position, and message
             Gui, %GuiName%:New, -AlwaysOnTop +ToolWindow -Caption -DPIScale
-            Gui, %GuiName%:Margin, 2, 2  ; Set margin for the GUI
-            Gui, %GuiName%:Font, s8  ; Set the font size to 8 (adjust as needed)
-            Gui, %GuiName%:Add, Text, hwndhCtrl,
-            hwnds[GuiName] := hCtrl
-            OwnerWND := WinExist(session.get("winTitle") . " ahk_class Qt5156QWindowIcon")
-            if(OwnerWND){
-                Gui, %GuiName%:+Owner%OwnerWND% +LastFound
-                DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1  ; HWND_BOTTOM
-                    , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)  ; SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE
+            Gui, %GuiName%:Margin, 0, 0
+            Gui, %GuiName%:Color, %bgHex%
 
+            Gui, %GuiName%:Add, Progress, x0 y0 w%guiWidth% h1 Background%borderHex% c%borderHex% Disabled, 100
+            if (baseGuiName = "AccountInfo") {
+                bY := guiheight - 1
+                Gui, %GuiName%:Add, Progress, x0 y%bY% w%guiWidth% h1 Background%borderHex% c%borderHex% Disabled, 100
+            }
+
+            if (baseGuiName = "StatusMessage") {
+                Gui, %GuiName%:Font, s10 Norm c4ADE80, Segoe UI
+                Gui, %GuiName%:Add, Text, x6 y3 w12 h18 Center BackgroundTrans +HwndhDot, % Chr(0x25CF)
+                dotHwnds[GuiName] := hDot
+                Gui, %GuiName%:Font, s8 Norm c%txtHex%, Segoe UI
+                Gui, %GuiName%:Add, Text, x20 y5 w249 h46 +0x80 BackgroundTrans hwndhCtrl,
+            } else if (baseGuiName = "AvgRuns") {
+                Gui, %GuiName%:Font, s8 Norm c%txtHex%, Segoe UI
+                Gui, %GuiName%:Add, Text, x8 y6 w259 h32 +0x80 BackgroundTrans hwndhCtrl,
+            } else if (baseGuiName = "AutoGPTest") {
+                Gui, %GuiName%:Font, s8 Bold c%txtHex%, Segoe UI
+                Gui, %GuiName%:Add, Text, x8 y7 w259 h18 +0x80 BackgroundTrans hwndhCtrl,
+            } else if (baseGuiName = "AccountInfo") {
+                Gui, %GuiName%:Font, s8 Norm c%txtHex%, Segoe UI
+                Gui, %GuiName%:Add, Text, x8 y5 w259 h32 +0x80 BackgroundTrans hwndhCtrl,
+            } else {
+                Gui, %GuiName%:Font, s8 Norm c%txtHex%, Segoe UI
+                Gui, %GuiName%:Add, Text, x8 y5 w259 h46 +0x80 BackgroundTrans hwndhCtrl,
+            }
+
+            hwnds[GuiName] := hCtrl
+            OwnerWND := WinExist(winTitle . " ahk_class Qt5156QWindowIcon")
+            if (OwnerWND) {
+                Gui, %GuiName%:+Owner%OwnerWND% +LastFound
+                DllCall("SetWindowPos", "Ptr", WinExist(), "Ptr", 1 ; HWND_BOTTOM
+                    , "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13) ; SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE
                 Gui, %GuiName%:Show, NoActivate x%X% y%Y% w%guiWidth% h%guiheight%
             }
-            if (!isController)
-                SetTimer, % timerReposition, 2000
+            SetTimer, % timerReposition, 2000
         }
-        if (isController) {
-            ; Force the window to exist (hidden) so SendMessage can find it.
-            Gui, %GuiName%:Show, Hide
-            return
+        GuiControl, %GuiName%:, % hwnds[GuiName], %Message%
+        if (baseGuiName = "StatusMessage" && dotHwnds.HasKey(GuiName) && DllCall("IsWindow", "Ptr", dotHwnds[GuiName])) {
+            msgLow := Message
+            StringLower, msgLow, msgLow
+            dotCol := InStr(session.get("scriptName"), "Main") ? "38BDF8" : "4ADE80"
+            if (InStr(msgLow, "paus"))
+                dotCol := "F59E0B"
+            else if (InStr(msgLow, "error") || InStr(msgLow, "stuck") || InStr(msgLow, "fail") || InStr(msgLow, "stopping"))
+                dotCol := "EF476F"
+            else if (InStr(msgLow, "wait") || InStr(msgLow, "idle") || InStr(msgLow, "no eligible") || Message = DEFAULT_STATUS_MESSAGE)
+                dotCol := "95A1A8"
+            Gui, %GuiName%:Font, s10 Norm c%dotCol%, Segoe UI
+            GuiControl, %GuiName%:Font, % dotHwnds[GuiName]
         }
-        SetTextAndResize(hwnds[GuiName], Message)
-        Gui, %GuiName%:Show, NoActivate  w%guiWidth% h%guiheight%
+        Gui, %GuiName%:Show, NoActivate w%guiWidth% h%guiheight%
 
-        ; Clear any previous timers.
-        SetTimer, % resetStatusFunc, Off
+        if (baseGuiName = "StatusMessage") {
+            SetTimer, % resetStatusFunc, Off
 
-        if (!Debug && !Persist) {
-            ; Reset status message to default after 2 seconds.
-            SetTimer, % resetStatusFunc, -2000
+            if (!Debug && !Persist) {
+                SetTimer, % resetStatusFunc, -2000
+            }
         }
     }
 }
@@ -117,33 +164,43 @@ Cockpit_WriteLiveMetrics(message) {
 SetReposition(){
     global session
 
-    PosOption := ""
-    GuiName := "StatusMessage" . session.get("scriptName")
-    instanceHwnd := WinExist(session.get("winTitle") . " ahk_class Qt5156QWindowIcon")
-
-    if(instanceHwnd){
-        WinGetPos, xpos, ypos, Width, Height, % session.get("winTitle") . " ahk_class Qt5156QWindowIcon"
-        X := xpos + 5 -1
-        Y := ypos + 5 + 565 - 11
-
-        if (!X)
-            X := 0
-        if (!Y)
-            Y := 0
-
-        Gui, %GuiName%:+LastFound
-        CurrentHwnd := WinExist()
-        WinGetPos, CurX, CurY,,, ahk_id %CurrentHwnd%
-
-        if(CurX == X && CurY == Y)
-            return
-
-        PosOption := "x" . X . " y" . Y
-    }
-    else
+    scriptName := session.get("scriptName")
+    winTitle := IsObject(session) ? session.get("winTitle") : ""
+    if (winTitle = "")
+        return
+    instanceHwnd := WinExist(winTitle . " ahk_class Qt5156QWindowIcon")
+    if (!instanceHwnd)
         return
 
-    Gui, %GuiName%:Show, NoActivate %PosOption%
+    WinGetPos, xpos, ypos, Width, Height, ahk_id %instanceHwnd%
+    baseX := xpos + 4
+    if (!baseX)
+        baseX := 0
+    statusY := ypos + 559
+    if (!statusY)
+        statusY := 0
+    metricsY := ypos + 615
+    if (!metricsY)
+        metricsY := 0
+
+    GuiName := "StatusMessage" . scriptName
+    Gui, %GuiName%:+LastFoundExist
+    CurrentHwnd := WinExist()
+    if (CurrentHwnd) {
+        WinGetPos, CurX, CurY,,, ahk_id %CurrentHwnd%
+        if (CurX != baseX || CurY != statusY)
+            Gui, %GuiName%:Show, NoActivate x%baseX% y%statusY%
+    }
+
+    for _, subName in ["AvgRuns" . scriptName, "AutoGPTest" . scriptName] {
+        Gui, %subName%:+LastFoundExist
+        subHwnd := WinExist()
+        if (subHwnd) {
+            WinGetPos, sCurX, sCurY,,, ahk_id %subHwnd%
+            if (sCurX != baseX || sCurY != metricsY)
+                Gui, %subName%:Show, NoActivate x%baseX% y%metricsY%
+        }
+    }
 }
 
 ;Modified from https://stackoverflow.com/a/49354127
