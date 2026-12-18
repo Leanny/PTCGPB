@@ -611,7 +611,7 @@ PackOpening(tenPackOpening := false) {
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
-    packAfterOpenNeedles := ["Pack_SkipButtonAfterOpenPack", "Pack_SkipButtonAfterOpenPack2", "Pack_NextButtonAfterOpenPack", "Next2", "Pack_BackButtonInSelectPackScreen", "Create_TutorialUseResourceForOpenPack"]
+    packAfterOpenNeedles := ["Pack_SkipButtonAfterOpenPack", "Pack_SkipButtonAfterOpenPack2", "Pack_NextButtonAfterOpenPack", "Next2", "NextPromo", "Pack_BackButtonInSelectPackScreen", "Create_TutorialUseResourceForOpenPack"]
     lastClicked := ""
     lastClickTick := 0
     Loop {
@@ -634,6 +634,11 @@ PackOpening(tenPackOpening := false) {
         } else if (matched = "Next2") {
             adbClick_wbb(146, 489) ;146, 494
             lastClicked := "Next2"
+            lastClickTick := A_TickCount
+            Delay(1)
+        } else if (matched = "NextPromo") {
+            adbClick_wbb(146, 489) ;146, 494
+            lastClicked := "NextPromo"
             lastClickTick := A_TickCount
             Delay(1)
         } else if (matched = "Pack_BackButtonInSelectPackScreen") {
@@ -826,7 +831,7 @@ HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
-    hourglassAfterOpenNeedles := ["Pack_SkipButtonAfterOpenPack", "Pack_NextButtonAfterOpenPack", "Next2", "Pack_BackButtonInSelectPackScreen"]
+    hourglassAfterOpenNeedles := ["Pack_SkipButtonAfterOpenPack", "Pack_NextButtonAfterOpenPack", "Next2", "NextPromo", "Pack_BackButtonInSelectPackScreen"]
     lastClicked := ""
     lastClickTick := 0
     Loop {
@@ -844,6 +849,11 @@ HourglassOpening(HG := false, NEIRestart := true, tenPackOpening := false) {
         } else if (matched = "Next2") {
             adbClick_wbb(146, 494)
             lastClicked := "Next2"
+            lastClickTick := A_TickCount
+            Delay(1)
+        } else if (matched = "NextPromo") {
+            adbClick_wbb(146, 494)
+            lastClicked := "NextPromo"
             lastClickTick := A_TickCount
             Delay(1)
         } else if (matched = "Pack_BackButtonInSelectPackScreen") {
@@ -899,87 +909,213 @@ WaitForPostPackScreen(needles, lastClicked, lastClickTick, failSafeTime, logCont
     return found
 }
 
-ReceiveGiftExtended() {
+ReceiveGift_AnalyzePresents(presentInfo) {
+    res := {hasClaimable: false, packCount: 0, packTotal: 0, otherClaimableCount: 0, emptyCount: 0, distinctPackIdCount: 0, maxPerPackId: 0, missingPackId: false, totalClaimableEntries: 0, singleBatchPacks: false}
+    if (!IsObject(presentInfo) || !presentInfo.ok)
+        return res
+
+    distinctPackIds := {}
+    perPackId := {}
+    itemsList := IsObject(presentInfo.items) ? presentInfo.items : []
+    for _, item in itemsList {
+        if (item.empty) {
+            res.emptyCount++
+            continue
+        }
+        kind := item.kind
+        if (kind = "pack") {
+            res.packCount++
+            amt := (item.amount + 0) > 0 ? (item.amount + 0) : 1
+            res.packTotal += amt
+            if (item.id != "") {
+                if (!distinctPackIds.HasKey(item.id)) {
+                    distinctPackIds[item.id] := true
+                    res.distinctPackIdCount++
+                    perPackId[item.id] := amt
+                } else {
+                    perPackId[item.id] += amt
+                }
+                if (perPackId[item.id] > res.maxPerPackId)
+                    res.maxPerPackId := perPackId[item.id]
+            } else {
+                res.missingPackId := true
+            }
+        } else if (kind != "" && kind != "theme_deck_recipe") {
+            res.otherClaimableCount++
+        }
+    }
+
+    res.totalClaimableEntries := res.packCount + res.otherClaimableCount
+    res.hasClaimable := (presentInfo.partial || res.totalClaimableEntries > 0)
+    withinPackCaps := res.missingPackId ? (res.packTotal <= 10) : (res.maxPerPackId <= 10 && res.packTotal <= 20)
+    res.singleBatchPacks := (!presentInfo.partial && res.packTotal >= 1 && withinPackCaps && res.totalClaimableEntries <= 100)
+    return res
+}
+
+ReceiveGiftExtended(ignoreRFlag := false) {
     global session, receivedGiftOnly
 
-    if (HasFlagInMetadata(session.get("accountFileName"), "R"))
+    if (!ignoreRFlag && HasFlagInMetadata(session.get("accountFileName"), "R"))
         return false
 
-    ; Reach gift screen with a timeout to avoid endless loops on UI desync.
+    session.set("giftMoreLikely", true)
+    session.set("receiveGiftVerifiedEmpty", false)
+
     foundClaimable := false
-    foundClaimedAll := false
-    minClaimableWaitSeconds := 5
+    clickedGiftBtn := false
+    leftHome := false
+    settledGiftScreen := false
+    hasPresentInfo := false
+    analysis := {hasClaimable: false, packCount: 0, packTotal: 0, otherClaimableCount: 0, emptyCount: 0, distinctPackIdCount: 0, maxPerPackId: 0, missingPackId: false, totalClaimableEntries: 0, singleBatchPacks: false}
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
+    elapsedSeconds := 0
     Loop {
-        if(FindOrLoseImage("Common_ShopButtonInMain", 0)) {
+        if (FindOrLoseImage("Common_ShopButtonInMain", 0)) {
             adbClick_wbb(247, 93)
-            Delay(4)
+            clickedGiftBtn := true
+            Delay(1.0)
+            elapsedSeconds := (A_TickCount - session.get("failSafe")) // 1000
+            if (elapsedSeconds > 30)
+                break
+            continue
         }
 
-        if(FindOrLoseImage("Gift_Claimable", 0, 0, 5)) {
-            foundClaimable := true
-            break
+        if (clickedGiftBtn && !leftHome) {
+            leftHome := true
+            if (!settledGiftScreen) {
+                settledGiftScreen := true
+                Sleep, 500
+            }
         }
 
         elapsedSeconds := (A_TickCount - session.get("failSafe")) // 1000
-        if(elapsedSeconds >= minClaimableWaitSeconds && FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25)) {
-            foundClaimedAll := true
+        pi := GetPtcgpbPresentsInfo(1, 200)
+        if (IsObject(pi) && pi.ok) {
+            hasPresentInfo := true
+            analysis := ReceiveGift_AnalyzePresents(pi)
+            foundClaimable := analysis.hasClaimable
+            if (!foundClaimable)
+                session.set("receiveGiftVerifiedEmpty", true)
+            session.set("giftMoreLikely", (foundClaimable && !analysis.singleBatchPacks) ? true : false)
+            LogInfo("ReceiveGiftExtended: RAM inbox | packs=" . analysis.packCount . " (total=" . analysis.packTotal . ", distinct=" . analysis.distinctPackIdCount . ", maxPerId=" . analysis.maxPerPackId . (analysis.missingPackId ? ", missingId=1" : "") . ") | other=" . analysis.otherClaimableCount . (analysis.emptyCount > 0 ? " | empty=" . analysis.emptyCount : "") . " | partial=" . (pi.partial ? 1 : 0) . " | giftMoreLikely=" . (session.get("giftMoreLikely") ? 1 : 0))
             break
+        }
+
+        if (elapsedSeconds >= 4) {
+            if (FindOrLoseImage("Gift_Claimable", 0, 0, 15)) {
+                foundClaimable := true
+                break
+            }
+            if (elapsedSeconds >= 5 && FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25)) {
+                foundClaimable := false
+                session.set("giftMoreLikely", false)
+                session.set("receiveGiftVerifiedEmpty", true)
+                break
+            }
         }
 
         failSafeTime := elapsedSeconds
-        if(failSafeTime > 45)
+        if (failSafeTime > 30)
             break
+        Delay(0.3)
     }
 
-    ; Double-check with the helper: a claimable badge for only a theme deck recipe is not worth claiming.
-    ; If the helper fails, keep the image-based result.
-    if (foundClaimable) {
-        presents := GetPtcgpbPresents()
-        if (IsObject(presents)) {
-            if (presents.Length() = 0 || (presents.Length() = 1 && presents[1] = "theme_deck_recipe")) {
-                LogDebug("ReceiveGiftExtended: nothing worth claiming (presents=" . presents.Length() . ")")
-                foundClaimable := false
-            }
+    if (!foundClaimable) {
+        session.set("giftMoreLikely", false)
+        if (leftHome) {
+            adbInputEvent("111")
+            Delay(0.4)
         }
+        return false
     }
 
     failSafeTime := 0
-    if(!foundClaimable) {
-        if(foundClaimedAll || (elapsedSeconds >= minClaimableWaitSeconds && FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25)))
-            return false
-        return false
-    }
-
     maxClaimAttempts := 12
     claimConfirmed := false
+    nonPackDone := false
+    sawNonPackPopup := false
     Loop, %maxClaimAttempts% {
-        ; Claim All is only pressed after Gift_Claimable (top "Claim" button) confirmed something is claimable.
         adbClick(212, 427)
-        Delay(3)
-        ; adbClick(216, 167)
-        ; Delay(3)
-        if (FindOrLoseImage("Gift_ReceivedWindowRightBorder", 0, 0, 25)) {
-            adbInputEvent("111")
-            Delay(2)
+        Delay(1.0)
+        dismissedPopup := false
+        Loop, 5 {
+            if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
+                adbClick_wbb(247, 500)
+                Delay(1)
+                continue
+            }
+            if (FindOrLoseImage("Pack_NextButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Next2", 0, 0, , true) || FindOrLoseImage("NextPromo", 0, 0, , true)) {
+                adbClick_wbb(146, 489)
+                Delay(1)
+                continue
+            }
+            if (!dismissedPopup && FindOrLoseImage("Gift_ReceivedWindowRightBorder", 0, 0, 25)) {
+                adbInputEvent("111")
+                Delay(0.8)
+                dismissedPopup := true
+                sawNonPackPopup := true
+                if (hasPresentInfo && analysis.packCount = 0) {
+                    reDone := FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25) ? true : false
+                    if (!reDone) {
+                        rePi := GetPtcgpbPresentsInfo(1, 200)
+                        if (IsObject(rePi) && rePi.ok && !ReceiveGift_AnalyzePresents(rePi).hasClaimable)
+                            reDone := true
+                    }
+                    if (reDone) {
+                        LogInfo("ReceiveGiftExtended: non-pack gift claimed and GiftBox now empty")
+                        session.set("giftMoreLikely", false)
+                        nonPackDone := true
+                        break
+                    }
+                }
+                continue
+            }
+            if (FindOrLoseImage("Pack_ReadyForOpenPack", 0, 0)) {
+                claimConfirmed := true
+                adbInputEvent("111")
+                Delay(1.0)
+                break
+            }
+            if (FindOrLoseImage("Pack_ReadyForOpenPack2", 0, 0)) {
+                claimConfirmed := true
+                adbInputEvent("111")
+                Delay(1.0)
+                break
+            }
+            if (A_Index < 5)
+                Delay(0.6)
         }
-        if(FindOrLoseImage("Pack_ReadyForOpenPack", 0, 0) ){
-            claimConfirmed := true
-            adbInputEvent("111")
-            Delay(2)
+        if (!claimConfirmed && !nonPackDone && hasPresentInfo && analysis.packCount = 0) {
+            if (FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25) || (sawNonPackPopup && !dismissedPopup)) {
+                LogInfo("ReceiveGiftExtended: non-pack gift claim complete (no further popup/packs)")
+                session.set("giftMoreLikely", false)
+                nonPackDone := true
+            }
+        }
+        if (claimConfirmed || nonPackDone)
             break
-        }
-        if(FindOrLoseImage("Pack_ReadyForOpenPack2", 0, 0)){
-            claimConfirmed := true
-            adbInputEvent("111")
-            Delay(2)
-            break
-        }
     }
 
-    if(!claimConfirmed)
+    if (!claimConfirmed) {
+        if (nonPackDone) {
+            session.set("receiveGiftVerifiedEmpty", true)
+            adbInputEvent("111")
+            Delay(0.4)
+        } else if (leftHome) {
+            adbInputEvent("111")
+            Delay(0.4)
+        }
         return false
+    }
+
+    if (!session.get("giftMoreLikely"))
+        session.set("receiveGiftVerifiedEmpty", true)
+
+    if (hasPresentInfo && analysis.packTotal > 1) {
+        expectedGiftPacks := analysis.packTotal > 20 ? 20 : analysis.packTotal
+        session.set("expectedPackOpenCount", expectedGiftPacks)
+    }
 
     Delay(1)
 

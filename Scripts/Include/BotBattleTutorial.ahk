@@ -1607,3 +1607,1174 @@ BotBattleTutorial_MarkDone() {
     AccountMetadata_SaveAccount(session.get("scriptName"), session.get("accountFileName"), accountMeta)
     BTT_Log("flags.BT=1 written for " . session.get("accountFileName"))
 }
+
+; ---- Step-Up Battle lobby navigation helper ----
+
+BTT_NavigateHomeToStepUpLobby() {
+    ; Home -> Battle tab
+    deadline := A_TickCount + 30000
+    nextTap := 0
+    while (!BTT_Match("BattleActivated")) {
+        if (A_TickCount > deadline) {
+            BTT_Log("Step-Up fail: BattleActivated never appeared")
+            return false
+        }
+        if (!BTT_DismissCommunityTut())
+            return false
+        if (A_TickCount >= nextTap) {
+            BTT_Tap(185, 512)
+            nextTap := A_TickCount + 900
+        }
+        Sleep, 150
+    }
+
+    ; Short settle on BattleActivated to catch delayed Community Decks tutorial hand
+    Loop, 3 {
+        if (!BTT_DismissCommunityTut())
+            return false
+        Sleep, 200
+    }
+
+    ; Battle tab -> Solo -> Step-Up Lobby
+    deadline := A_TickCount + 45000
+    nextTap := 0
+    Loop {
+        if (BTT_Match("AutoOn") || BTT_Match("AutoOff"))
+            return true
+        if (BTT_Match("BattleLobby") && !BTT_Match("BattleGuide"))
+            return true
+        if (!BTT_DismissCommunityTut())
+            return false
+        if (A_TickCount > deadline) {
+            BTT_Log("Step-Up fail: never reached Step-Up BattleLobby")
+            return false
+        }
+        if (A_TickCount >= nextTap) {
+            if (BTT_Match("StepUp")) {
+                BTT_Tap(204, 398)
+            } else if (BTT_Match("BattleGuide")) {
+                BTT_Tap(203, 400)
+            } else {
+                BTT_Tap(203, 400)
+                Sleep, 700
+                if (!(BTT_Match("AutoOn") || BTT_Match("AutoOff") || (BTT_Match("BattleLobby") && !BTT_Match("BattleGuide"))) && !BTT_Match("CommunityTut"))
+                    BTT_Tap(204, 398)
+            }
+            nextTap := A_TickCount + 900
+        }
+        Sleep, 150
+    }
+}
+
+BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins) {
+    global session
+
+    ; Run concede attempts at authentic 1x game speed so server-side anti-cheat
+    ; does not flag impossible 3x-accelerated concede timing.
+    SetGameSpeed(1)
+    Sleep, 250
+    if (BTT_Match("AutoOn")) {
+        BTT_Tap(254, 500)
+        Sleep, 500
+    }
+    BTT_Log("Step-Up battle #" . attempt . " (concede, speed 1x): tapping Battle!")
+    CreateStatusMessage("Step-Up concede " . attempt . " (P:" . playsDone . "/" . needPlays . " W:" . winsDone . "/" . needWins . ")",,,, false, true)
+    t0 := A_TickCount
+
+    ; Stage A: start battle and wait until prep screen is visually gone
+    BTT_Tap(136, 458)
+    startDeadline := A_TickCount + 15000
+    prepPolls := 0
+    while (A_TickCount <= startDeadline) {
+        writeLastActivityEpoch(session.get("scriptName"), 4000)
+        cap := BTT_GrabWindowBitmap()
+        if (IsObject(cap) && !BTT_PrepScreenOpen(cap))
+            break
+        prepPolls++
+        if (prepPolls >= 8) {
+            BTT_Tap(136, 458)
+            prepPolls := 0
+        }
+        Sleep, 150
+    }
+
+    ; Stage B: pure visual state loop to open menu, tap Concede, and confirm
+    concedeDone := false
+    exitReason := ""
+    tMenu := 0
+    endedFrames := 0
+    concedeDeadline := A_TickCount + 75000
+    while (A_TickCount <= concedeDeadline) {
+        writeLastActivityEpoch(session.get("scriptName"), 4000)
+        cap := BTT_GrabWindowBitmap()
+        if (!IsObject(cap)) {
+            Sleep, 150
+            continue
+        }
+        if (BTT_ConcedeConfirmOpen(cap)) {
+            endedFrames := 0
+            if (!tMenu)
+                tMenu := A_TickCount - t0
+            BTT_DevTap(270, 552)
+            closedCount := 0
+            Loop, 10 {
+                Sleep, 150
+                c2 := BTT_GrabWindowBitmap()
+                if (!IsObject(c2))
+                    continue
+                if ((!BTT_ConcedeConfirmOpen(c2) && !BTT_ConcedeMenuOpen(c2)) || BTT_DefeatScreenOpen(c2)) {
+                    closedCount++
+                    if (closedCount >= 2) {
+                        concedeDone := true
+                        exitReason := "menu"
+                        break
+                    }
+                } else {
+                    closedCount := 0
+                }
+            }
+            if (concedeDone)
+                break
+        } else if (BTT_ConcedeMenuOpen(cap)) {
+            endedFrames := 0
+            if (!tMenu)
+                tMenu := A_TickCount - t0
+            BTT_DevTap(233, 626)
+            Sleep, 250
+        } else if (BTT_BattleMenuButtonVisible(cap)) {
+            endedFrames := 0
+            BTT_DevTap(42, 796)
+            Sleep, 350
+        } else if ((A_TickCount - t0) >= 20000 && BTT_DefeatScreenOpen(cap)) {
+            endedFrames++
+            if (endedFrames >= 2) {
+                concedeDone := true
+                exitReason := "ended"
+                break
+            }
+            Sleep, 150
+        } else if (BTT_PrepScreenOpen(cap) && !tMenu) {
+            endedFrames := 0
+            BTT_Tap(136, 458)
+            Sleep, 300
+        } else {
+            endedFrames := 0
+            Sleep, 150
+        }
+    }
+    if (!concedeDone) {
+        SetGameSpeed(3)
+        BTT_Log("Step-Up concede fail: confirm dialog did not complete")
+        return false
+    }
+    tConfirm := A_TickCount - t0
+
+    ; Stage C: advance Defeat -> Next -> post-defeat modal back to clean prep/lobby
+    returned := false
+    toastDismissed := 0
+    cleanFrames := 0
+    endDeadline := A_TickCount + 45000
+    while (A_TickCount <= endDeadline) {
+        writeLastActivityEpoch(session.get("scriptName"), 4000)
+        cap := BTT_GrabWindowBitmap()
+        if (!IsObject(cap)) {
+            Sleep, 150
+            continue
+        }
+        if (BTT_PostDefeatToastOpen(cap) || BTT_Match("BattleToast")) {
+            cleanFrames := 0
+            toastDismissed++
+            BTT_DevTap(270, 770)
+            Sleep, 250
+        } else if (BTT_DefeatScreenOpen(cap) || BTT_Match("BattleLost") || BTT_Match("BattleTie")) {
+            cleanFrames := 0
+            BTT_DevTap(270, 902)
+            Sleep, 250
+        } else if (BTT_ConcedeConfirmOpen(cap)) {
+            cleanFrames := 0
+            BTT_DevTap(270, 552)
+            Sleep, 250
+        } else if ((BTT_PrepScreenOpen(cap) && (BTT_Match("AutoOn") || BTT_Match("AutoOff")))
+            || (BTT_Match("BattleLobby") && !BTT_PostDefeatToastOpen(cap))) {
+            cleanFrames++
+            if (cleanFrames >= 2) {
+                returned := true
+                break
+            }
+            Sleep, 200
+        } else {
+            cleanFrames := 0
+            Sleep, 150
+        }
+    }
+    SetGameSpeed(3)
+    tTotal := A_TickCount - t0
+    BTT_Log("Step-Up battle #" . attempt . " (concede) | speed=1x ok=" . (returned ? 1 : 0) . " src=" . exitReason . " toast=" . toastDismissed . " menu=" . tMenu . "ms confirm=" . tConfirm . "ms total=" . tTotal . "ms")
+    return returned
+}
+
+BTT_ComputeRemainingBattlePoints(helperClaims, pointMissionIds) {
+    if (!IsObject(helperClaims) || !helperClaims.ok || !helperClaims.hasStatus || !IsObject(helperClaims.incompleteByGroup))
+        return -1
+    if (!IsObject(pointMissionIds))
+        return 0
+    progById := IsObject(helperClaims.progressById) ? helperClaims.progressById : {}
+    maxRem := 0
+    for _, incArr in helperClaims.incompleteByGroup {
+        if (!IsObject(incArr))
+            continue
+        for _, incId in incArr {
+            if (!pointMissionIds.HasKey(incId))
+                continue
+            left := 1
+            if (progById.HasKey(incId)) {
+                left := (progById[incId].target + 0) - (progById[incId].current + 0)
+                if (left < 0)
+                    left := 0
+            }
+            if (left > maxRem)
+                maxRem := left
+        }
+    }
+    return maxRem
+}
+
+; Repeats Step-Up Battle #1 for BT=1 accounts until needPlays battles have
+; completed (any outcome), needWins battles have been won, and needPoints
+; solo battle points remain = 0. Returns {ok, plays, wins, attempts}.
+BotBattleTutorial_RunStepUpBattles(needPlays, needWins, forceRental := false, pointMissionIds := "", needPoints := 0) {
+    global session
+
+    needPlays := (needPlays + 0 > 0) ? (needPlays + 0) : 0
+    needWins := (needWins + 0 > 0) ? (needWins + 0) : 0
+    remPoints := (needPoints + 0 > 0) ? (needPoints + 0) : 0
+    forceRental := forceRental ? true : false
+    if (needPlays <= 0 && needWins <= 0 && remPoints <= 0)
+        return {ok: true, plays: 0, wins: 0, attempts: 0}
+
+    SetGameSpeed(3)
+    if (!FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true))
+        GoToMain()
+
+    BTT_Log("Step-Up battles start | needPlays=" . needPlays . " needWins=" . needWins . (forceRental ? " forceRental=1" : "") . (remPoints > 0 ? " needPts=" . remPoints : ""))
+    CreateStatusMessage("Entering Step-Up battles...",,,, false, true)
+
+    if (!BTT_NavigateHomeToStepUpLobby()) {
+        SetConfiguredGameSpeed()
+        BTT_ReturnHomeFromBattle()
+        return {ok: false, plays: 0, wins: 0, attempts: 0}
+    }
+
+    playsDone := 0
+    winsDone := 0
+    attempt := 0
+    rentalDeckAttempted := false
+    estWins := (remPoints > 0 && Ceil(remPoints / 2) > needWins) ? Ceil(remPoints / 2) : needWins
+    maxAttempts := (estWins > 0) ? Min(30, (needPlays > estWins ? needPlays : estWins) + estWins * 3 + 4) : (needPlays + 2)
+
+    while (playsDone < needPlays || winsDone < needWins || remPoints > 0) {
+        if (attempt >= maxAttempts) {
+            BTT_Log("Step-Up fail: reached max attempts (" . maxAttempts . ") | plays=" . playsDone . "/" . needPlays . " wins=" . winsDone . "/" . needWins . (remPoints > 0 ? " ptsRem=" . remPoints : ""))
+            break
+        }
+
+        ; If on BattleLobby (initial entry or after a win), open battle #1
+        if (!BTT_OpenStepUpBattle1()) {
+            SetConfiguredGameSpeed()
+            BTT_ReturnHomeFromBattle()
+            return {ok: false, plays: playsDone, wins: winsDone, attempts: attempt}
+        }
+
+        wantConcede := (winsDone >= needWins && remPoints <= 0)
+
+        if ((!wantConcede || forceRental) && !rentalDeckAttempted) {
+            rentalDeckAttempted := true
+            rentalOk := BTT_SelectFirstRentalDeck()
+            if (forceRental && !rentalOk) {
+                BTT_Log("Step-Up fail: rental deck required but none selectable")
+                SetConfiguredGameSpeed()
+                BTT_ReturnHomeFromBattle()
+                return {ok: false, plays: playsDone, wins: winsDone, attempts: attempt}
+            }
+        }
+
+        if (wantConcede) {
+            attempt++
+            if (BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins)) {
+                playsDone++
+                BTT_Log("Step-Up battle #" . attempt . ": CONCEDE (plays=" . playsDone . "/" . needPlays . ", wins=" . winsDone . "/" . needWins . ")")
+                continue
+            }
+            BTT_Log("Step-Up battle #" . attempt . ": concede battle failed (plays=" . playsDone . "/" . needPlays . ", wins=" . winsDone . "/" . needWins . ")")
+            SetConfiguredGameSpeed()
+            BTT_ReturnHomeFromBattle()
+            return {ok: false, plays: playsDone, wins: winsDone, attempts: attempt}
+        }
+
+        ; Ensure Auto is enabled
+        autoDeadline := A_TickCount + 30000
+        ready := false
+        while (!ready) {
+            if (BTT_Match("AutoOn")) {
+                ready := true
+            } else if (BTT_Match("AutoOff")) {
+                BTT_Tap(254, 500)
+                Sleep, 700
+            } else if (A_TickCount > autoDeadline) {
+                BTT_Log("Step-Up fail: pre-battle auto toggle never confirmed")
+                SetConfiguredGameSpeed()
+                BTT_ReturnHomeFromBattle()
+                return {ok: false, plays: playsDone, wins: winsDone, attempts: attempt}
+            } else {
+                Sleep, 200
+            }
+        }
+
+        attempt++
+        CreateStatusMessage("Step-Up battle " . attempt . " (P:" . playsDone . "/" . needPlays . " W:" . winsDone . "/" . needWins . ")",,,, false, true)
+        BTT_Tap(136, 458) ; start battle
+        Sleep, 1000
+
+        battleDeadline := A_TickCount + 360000
+        result := ""
+        while (result = "") {
+            if (BTT_Match("BattleWon") && BTT_StableMatch("BattleWon", 1500))
+                result := "win"
+            else if (BTT_Match("BattleLost") && BTT_StableMatch("BattleLost", 1500))
+                result := "loss"
+            else if (BTT_Match("BattleTie") && BTT_StableMatch("BattleTie", 1500))
+                result := "tie"
+            else if (A_TickCount > battleDeadline) {
+                BTT_Log("Step-Up fail: battle timed out after 360s")
+                SetConfiguredGameSpeed()
+                BTT_ReturnHomeFromBattle()
+                return {ok: false, plays: playsDone, wins: winsDone, attempts: attempt}
+            } else {
+                BTT_BlindTap(30, 360)
+                Sleep, 300
+            }
+        }
+
+        if (result = "win") {
+            winDeadline := A_TickCount + 45000
+            confirmed := false
+            while (!confirmed) {
+                if (BTT_Match("BattleLobby")) {
+                    confirmed := true
+                } else if (BTT_Match("BattleToast")) {
+                    result := "loss"
+                    break
+                } else if (A_TickCount > winDeadline) {
+                    BTT_Log("Step-Up fail: won battle but BattleLobby never returned")
+                    SetConfiguredGameSpeed()
+                    BTT_ReturnHomeFromBattle()
+                    return {ok: false, plays: playsDone, wins: winsDone, attempts: attempt}
+                } else {
+                    BTT_Tap(138, 504)
+                    Sleep, 300
+                }
+            }
+            if (result = "win") {
+                winsDone++
+                playsDone++
+                ptsSuffix := ""
+                if (remPoints > 0) {
+                    oldRem := remPoints
+                    hcPts := GetPtcgpbMissionClaims(1)
+                    ramRem := BTT_ComputeRemainingBattlePoints(hcPts, pointMissionIds)
+                    remPoints := (ramRem >= 0) ? ramRem : ((oldRem > 1) ? (oldRem - 1) : 0)
+                    ptsSuffix := ", ptsRem=" . oldRem . "->" . remPoints . (ramRem >= 0 ? " [RAM]" : " [fallback]")
+                }
+                BTT_Log("Step-Up battle #" . attempt . ": WIN (plays=" . playsDone . "/" . needPlays . ", wins=" . winsDone . "/" . needWins . ptsSuffix . ")")
+                continue
+            }
+        }
+
+        ; loss or tie
+        playsDone++
+        BTT_Log("Step-Up battle #" . attempt . ": " . (result = "tie" ? "TIE" : "LOSS") . " (plays=" . playsDone . "/" . needPlays . ", wins=" . winsDone . "/" . needWins . ")")
+        lossCleanFrames := 0
+        toastDeadline := A_TickCount + 25000
+        while (A_TickCount < toastDeadline) {
+            writeLastActivityEpoch(session.get("scriptName"), 4000)
+            cap := BTT_GrabWindowBitmap()
+            if (!IsObject(cap)) {
+                Sleep, 150
+                continue
+            }
+            if (BTT_PostDefeatToastOpen(cap) || BTT_Match("BattleToast")) {
+                lossCleanFrames := 0
+                BTT_DevTap(270, 770)
+                Sleep, 250
+            } else if (BTT_DefeatScreenOpen(cap) || BTT_Match("BattleLost") || BTT_Match("BattleTie")) {
+                lossCleanFrames := 0
+                BTT_DevTap(270, 902)
+                Sleep, 250
+            } else if ((BTT_PrepScreenOpen(cap) && (BTT_Match("AutoOn") || BTT_Match("AutoOff")))
+                || (BTT_Match("BattleLobby") && !BTT_PostDefeatToastOpen(cap))) {
+                lossCleanFrames++
+                if (lossCleanFrames >= 2)
+                    break
+                Sleep, 200
+            } else {
+                lossCleanFrames := 0
+                Sleep, 150
+            }
+        }
+        if (remPoints > 0) {
+            oldRem := remPoints
+            hcPts := GetPtcgpbMissionClaims(1)
+            ramRem := BTT_ComputeRemainingBattlePoints(hcPts, pointMissionIds)
+            if (ramRem >= 0) {
+                remPoints := ramRem
+                BTT_Log("Step-Up battle #" . attempt . ": post-" . (result = "tie" ? "TIE" : "LOSS") . " ptsRem=" . oldRem . "->" . remPoints . " [RAM]")
+            }
+        }
+    }
+
+    SetConfiguredGameSpeed()
+    BTT_ReturnHomeFromBattle()
+    allOk := (playsDone >= needPlays && winsDone >= needWins && remPoints <= 0)
+    BTT_Log("Step-Up battles done | ok=" . (allOk ? 1 : 0) . " plays=" . playsDone . "/" . needPlays . " wins=" . winsDone . "/" . needWins . (needPoints > 0 ? " ptsRem=" . remPoints : "") . " attempts=" . attempt)
+    return {ok: allOk, plays: playsDone, wins: winsDone, attempts: attempt}
+}
+
+BTT_GrabWindowBitmap() {
+    global session
+    hwnd := getMuMuHwnd(session.get("winTitle"))
+    if (!hwnd)
+        return ""
+    ImageFrameCache_Invalidate()
+    pBitmap := ImageFrameCache_Get(hwnd)
+    if (!pBitmap)
+        return ""
+    Gdip_GetImageDimensions(pBitmap, imgW, imgH)
+    if (imgW < 200 || imgH < 400)
+        return ""
+    return {bmp: pBitmap, w: imgW, h: imgH, yBias: MuMuBias()}
+}
+
+BTT_DeckModalOpen() {
+    cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    x := Max(0, Min(cap.w - 1, 173))
+    y := Max(0, Min(cap.h - 1, 502 + cap.yBias))
+    argb := Gdip_GetPixel(cap.bmp, x, y)
+    r := (argb >> 16) & 0xFF
+    g := (argb >> 8) & 0xFF
+    b := argb & 0xFF
+    if !(r < 135 && g > 195 && b > 215)
+        return false
+    tx := Max(0, Min(cap.w - 1, 141))
+    ty := Max(0, Min(cap.h - 1, 100 + cap.yBias))
+    targb := Gdip_GetPixel(cap.bmp, tx, ty)
+    tr := (targb >> 16) & 0xFF
+    tg := (targb >> 8) & 0xFF
+    tb := targb & 0xFF
+    return (tr > 220 && tg > 230 && tb > 235)
+}
+
+BTT_RentalTabActive() {
+    cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    lx := Max(0, Min(cap.w - 1, 73))
+    rx := Max(0, Min(cap.w - 1, 207))
+    leftSum := 0
+    rightSum := 0
+    Loop, 4 {
+        y := Max(0, Min(cap.h - 1, 446 + A_Index + cap.yBias))
+        al := Gdip_GetPixel(cap.bmp, lx, y)
+        ar := Gdip_GetPixel(cap.bmp, rx, y)
+        leftSum += ((al >> 16) & 0xFF) + ((al >> 8) & 0xFF) + (al & 0xFF)
+        rightSum += ((ar >> 16) & 0xFF) + ((ar >> 8) & 0xFF) + (ar & 0xFF)
+    }
+    return (leftSum > 2820 && (rightSum + 80 < leftSum))
+}
+
+BTT_FirstRentalDeckSelected() {
+    if (!BTT_RentalTabActive())
+        return false
+    cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    navyCnt := 0
+    yMin := 259 + cap.yBias
+    yMax := 350 + cap.yBias
+    y := yMin
+    while (y <= yMax) {
+        yy := Max(0, Min(cap.h - 1, y))
+        x := 11
+        while (x <= 16) {
+            xx := Max(0, Min(cap.w - 1, x))
+            argb := Gdip_GetPixel(cap.bmp, xx, yy)
+            r := (argb >> 16) & 0xFF
+            g := (argb >> 8) & 0xFF
+            b := argb & 0xFF
+            if (r < 110 && g < 125 && b < 150 && b >= (r + 12))
+                navyCnt++
+            x++
+        }
+        y += 2
+    }
+    return (navyCnt >= 35)
+}
+
+BTT_ConcedeIsWhite(cap, wx, wy) {
+    x := Max(0, Min(cap.w - 1, wx))
+    y := Max(0, Min(cap.h - 1, wy + cap.yBias))
+    argb := Gdip_GetPixel(cap.bmp, x, y)
+    r := (argb >> 16) & 0xFF
+    g := (argb >> 8) & 0xFF
+    b := argb & 0xFF
+    return (r > 225 && g > 230 && b > 235)
+}
+
+BTT_ConcedeCountRed(cap, x1, x2, y1, y2) {
+    cnt := 0
+    y := y1
+    while (y <= y2) {
+        yy := Max(0, Min(cap.h - 1, y + cap.yBias))
+        x := x1
+        while (x <= x2) {
+            xx := Max(0, Min(cap.w - 1, x))
+            argb := Gdip_GetPixel(cap.bmp, xx, yy)
+            r := (argb >> 16) & 0xFF
+            g := (argb >> 8) & 0xFF
+            b := argb & 0xFF
+            if (r > 170 && (r - g) >= 45 && (r - b) >= 45)
+                cnt++
+            x += 2
+        }
+        y++
+    }
+    return cnt
+}
+
+BTT_PrepScreenOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    cnt := 0
+    y := 450
+    while (y <= 470) {
+        yy := Max(0, Min(cap.h - 1, y + cap.yBias))
+        x := 100
+        while (x <= 182) {
+            xx := Max(0, Min(cap.w - 1, x))
+            argb := Gdip_GetPixel(cap.bmp, xx, yy)
+            r := (argb >> 16) & 0xFF
+            g := (argb >> 8) & 0xFF
+            b := argb & 0xFF
+            if (r < 135 && g > 195 && b > 215)
+                cnt++
+            x += 4
+        }
+        y += 2
+    }
+    return (cnt >= 80)
+}
+
+BTT_ConcedeMenuOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    if (BTT_PrepScreenOpen(cap))
+        return false
+    if (!(BTT_ConcedeIsWhite(cap, 31, 358) && BTT_ConcedeIsWhite(cap, 204, 358)))
+        return false
+    return (BTT_ConcedeCountRed(cap, 70, 174, 346, 353) >= 12
+        && BTT_ConcedeCountRed(cap, 70, 174, 364, 371) >= 12)
+}
+
+BTT_ConcedeConfirmOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    if (BTT_PrepScreenOpen(cap))
+        return false
+    if (!(BTT_ConcedeIsWhite(cap, 141, 220) && BTT_ConcedeIsWhite(cap, 50, 320)))
+        return false
+    return (BTT_ConcedeCountRed(cap, 82, 200, 304, 312) >= 10
+        && BTT_ConcedeCountRed(cap, 82, 200, 330, 338) >= 10)
+}
+
+BTT_BattleMenuButtonVisible(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    slate := 0
+    bars := 0
+    y := 434
+    while (y <= 456) {
+        yy := Max(0, Min(cap.h - 1, y + cap.yBias))
+        x := 17
+        while (x <= 35) {
+            xx := Max(0, Min(cap.w - 1, x))
+            argb := Gdip_GetPixel(cap.bmp, xx, yy)
+            r := (argb >> 16) & 0xFF
+            g := (argb >> 8) & 0xFF
+            b := argb & 0xFF
+            if (r >= 60 && r <= 105 && g >= 72 && g <= 120 && b >= 90 && b <= 142 && (b - r) >= 20)
+                slate++
+            else if (r > 175 && g > 180 && b > 185)
+                bars++
+            x += 2
+        }
+        y += 2
+    }
+    return (slate >= 40 && bars >= 8)
+}
+
+BTT_DefeatScreenOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    if (!(BTT_ConcedeIsWhite(cap, 34, 141) && BTT_ConcedeIsWhite(cap, 248, 141)))
+        return false
+    warm := 0
+    y := 46
+    while (y <= 68) {
+        yy := Max(0, Min(cap.h - 1, y + cap.yBias))
+        x := 55
+        while (x <= 106) {
+            xx := Max(0, Min(cap.w - 1, x))
+            argb := Gdip_GetPixel(cap.bmp, xx, yy)
+            r := (argb >> 16) & 0xFF
+            g := (argb >> 8) & 0xFF
+            b := argb & 0xFF
+            if (r > 215 && g >= 110 && g <= 195 && (r - b) >= 55)
+                warm++
+            x += 3
+        }
+        x := 177
+        while (x <= 258) {
+            xx := Max(0, Min(cap.w - 1, x))
+            argb := Gdip_GetPixel(cap.bmp, xx, yy)
+            r := (argb >> 16) & 0xFF
+            g := (argb >> 8) & 0xFF
+            b := argb & 0xFF
+            if (r > 215 && g >= 110 && g <= 195 && (r - b) >= 55)
+                warm++
+            x += 3
+        }
+        y += 2
+    }
+    return (warm >= 220)
+}
+
+BTT_PostDefeatToastOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap))
+        return false
+    if (!(BTT_ConcedeIsWhite(cap, 34, 141) && BTT_ConcedeIsWhite(cap, 248, 141)
+        && BTT_ConcedeIsWhite(cap, 34, 432) && BTT_ConcedeIsWhite(cap, 248, 432)))
+        return false
+    if (BTT_PrepScreenOpen(cap) || BTT_DefeatScreenOpen(cap) || BTT_ConcedeConfirmOpen(cap))
+        return false
+    xDark := 0
+    xWhite := 0
+    y := 425
+    while (y <= 439) {
+        yy := Max(0, Min(cap.h - 1, y + cap.yBias))
+        x := 134
+        while (x <= 148) {
+            xx := Max(0, Min(cap.w - 1, x))
+            argb := Gdip_GetPixel(cap.bmp, xx, yy)
+            r := (argb >> 16) & 0xFF
+            g := (argb >> 8) & 0xFF
+            b := argb & 0xFF
+            if (r < 165 && g < 175 && b < 190 && (b - r) >= 12)
+                xDark++
+            else if (r > 225 && g > 230 && b > 235)
+                xWhite++
+            x++
+        }
+        y++
+    }
+    return (xDark >= 16 && xWhite >= 60)
+}
+
+BTT_SelectFirstRentalDeck() {
+    BTT_Log("Step-Up: selecting first Rental Deck (speed 1x)")
+    SetGameSpeed(1)
+    Sleep, 400
+    t0 := A_TickCount
+
+    ; 1) Open Select a Deck modal by tapping the deck card at center
+    deadline := A_TickCount + 8000
+    nextTap := 0
+    modalOpen := false
+    while (A_TickCount <= deadline) {
+        if (!(BTT_Match("AutoOn") || BTT_Match("AutoOff")) && BTT_DeckModalOpen()) {
+            modalOpen := true
+            break
+        }
+        if (A_TickCount >= nextTap) {
+            BTT_DevTap(270, 620)
+            nextTap := A_TickCount + 1400
+        }
+        Sleep, 150
+    }
+    if (!modalOpen) {
+        BTT_Log("Step-Up: deck modal did not open, keeping current deck")
+        SetGameSpeed(3)
+        return false
+    }
+    Sleep, 500
+    tModal := A_TickCount - t0
+
+    ; 2) Switch to Rental Decks tab
+    deadline := A_TickCount + 6000
+    nextTap := 0
+    rentalTab := false
+    while (A_TickCount <= deadline) {
+        if (BTT_RentalTabActive()) {
+            rentalTab := true
+            break
+        }
+        if (A_TickCount >= nextTap) {
+            BTT_DevTap(395, 822)
+            nextTap := A_TickCount + 1400
+        }
+        Sleep, 150
+    }
+    if (!rentalTab) {
+        BTT_Log("Step-Up: Rental Decks tab did not activate, keeping current deck")
+        BTT_DevTap(140, 908)
+        cancelDeadline := A_TickCount + 5000
+        while (A_TickCount <= cancelDeadline && !(BTT_Match("AutoOn") || BTT_Match("AutoOff")))
+            Sleep, 200
+        SetGameSpeed(3)
+        return false
+    }
+    Sleep, 500
+    tTab := A_TickCount - t0
+
+    ; 3) Select the first Rental Deck (top-left slot)
+    deadline := A_TickCount + 7000
+    nextTap := 0
+    deckSelected := false
+    while (A_TickCount <= deadline) {
+        if (BTT_FirstRentalDeckSelected()) {
+            Sleep, 250
+            if (BTT_FirstRentalDeckSelected()) {
+                deckSelected := true
+                break
+            }
+        }
+        if (A_TickCount >= nextTap) {
+            BTT_DevTap(144, 520)
+            nextTap := A_TickCount + 1400
+        }
+        Sleep, 150
+    }
+    if (!deckSelected) {
+        BTT_Log("Step-Up: no Rental Deck selectable, keeping current deck")
+        BTT_DevTap(140, 908)
+        cancelDeadline := A_TickCount + 5000
+        while (A_TickCount <= cancelDeadline && !(BTT_Match("AutoOn") || BTT_Match("AutoOff")))
+            Sleep, 200
+        SetGameSpeed(3)
+        return false
+    }
+    tPick := A_TickCount - t0
+
+    ; 4) Confirm OK back to battle prep screen
+    Sleep, 200
+    deadline := A_TickCount + 10000
+    nextTap := 0
+    confirmed := false
+    while (A_TickCount <= deadline) {
+        if ((BTT_Match("AutoOn") || BTT_Match("AutoOff")) && !BTT_DeckModalOpen()) {
+            confirmed := true
+            break
+        }
+        if (A_TickCount >= nextTap) {
+            BTT_DevTap(395, 908)
+            nextTap := A_TickCount + 1500
+        }
+        Sleep, 150
+    }
+    tOk := A_TickCount - t0
+
+    Sleep, 400
+    SetGameSpeed(3)
+    Sleep, 300
+    BTT_Log("Step-Up: first Rental Deck " . (confirmed ? "selected" : "confirm timeout") . " (modal=" . tModal . "ms, tab=" . tTab . "ms, pick=" . tPick . "ms, ok=" . tOk . "ms, speed 3x)")
+    return confirmed
+}
+
+BTT_ReturnHomeFromBattle() {
+    global session
+    deadline := A_TickCount + 30000
+    Loop {
+        writeLastActivityEpoch(session.get("scriptName"), 4000)
+        if (FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true)
+            || FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, 0, , true))
+            break
+        cap := BTT_GrabWindowBitmap()
+        if (BTT_Match("BattleActivated")) {
+            adbClick_wbb(35, 511)
+            DelayH(700)
+        } else if ((IsObject(cap) && BTT_PostDefeatToastOpen(cap)) || BTT_Match("BattleToast")) {
+            BTT_DevTap(270, 770)
+            Sleep, 350
+        } else if ((IsObject(cap) && BTT_PrepScreenOpen(cap)) || BTT_Match("AutoOn") || BTT_Match("AutoOff")) {
+            BTT_DevTap(270, 905)
+            Sleep, 450
+        } else if (IsObject(cap) && BTT_ConcedeConfirmOpen(cap)) {
+            BTT_DevTap(270, 552)
+            Sleep, 350
+        } else if (IsObject(cap) && BTT_ConcedeMenuOpen(cap)) {
+            BTT_DevTap(233, 626)
+            Sleep, 350
+        } else if (IsObject(cap) && BTT_BattleMenuButtonVisible(cap)) {
+            BTT_DevTap(42, 796)
+            Sleep, 350
+        } else if (IsObject(cap) && BTT_DefeatScreenOpen(cap)) {
+            BTT_DevTap(270, 902)
+            Sleep, 350
+        } else if (BTT_DeckModalOpen()) {
+            BTT_DevTap(142, 905)
+            Sleep, 450
+        } else {
+            BTT_Tap(137, 467)
+            Sleep, 500
+        }
+        if (A_TickCount > deadline) {
+            BTT_Log("Step-Up warn: timed out returning to Home via icon; falling back to GoToMain")
+            GoToMain()
+            break
+        }
+    }
+    DelayH(600)
+    session.set("failSafe", A_TickCount)
+}
+
+BTT_DevRgb(cap, dx, dy, ByRef r, ByRef g, ByRef b) {
+    if (!IsObject(cap) || !cap.bmp)
+        return false
+    wx := Max(0, Min(cap.w - 1, Round(dx * 283.0 / 540.0)))
+    wy := Max(0, Min(cap.h - 1, Round(dy * 488.0 / 960.0) + 40 + cap.yBias))
+    argb := Gdip_GetPixel(cap.bmp, wx, wy)
+    r := (argb >> 16) & 0xFF
+    g := (argb >> 8) & 0xFF
+    b := argb & 0xFF
+    return true
+}
+
+BTT_DevHasRedArc(cap, dx, y1, y2) {
+    y := y1
+    while (y <= y2) {
+        if (BTT_DevRgb(cap, dx, y, r, g, b) && r > 175 && g < 90 && b < 90)
+            return true
+        y += 2
+    }
+    return false
+}
+
+BTT_DeckEditorOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap) || BTT_DeckModalOpen())
+        return false
+    if (!BTT_DevHasRedArc(cap, 270, 372, 382))
+        return false
+    if (!BTT_DevRgb(cap, 270, 405, br, bg, bb) || !(br > 215 && bg > 215 && bb > 215))
+        return false
+    return (BTT_DevRgb(cap, 100, 905, cr, cg, cb) && cr > 215 && cg > 225 && cb > 230)
+}
+
+BTT_DeckEditorSaveEnabled(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!BTT_DeckEditorOpen(cap))
+        return false
+    return (BTT_DevRgb(cap, 330, 905, r, g, b) && r < 150 && g > 195 && b > 235)
+}
+
+BTT_AccessoriesSummaryOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!BTT_DevRgb(cap, 270, 376, tr, tg, tb) || !(tr > 215 && tg > 225 && tb > 230))
+        return false
+    if (!BTT_DevHasRedArc(cap, 270, 560, 574))
+        return false
+    return (BTT_DevRgb(cap, 270, 608, br, bg, bb) && br > 215 && bg > 215 && bb > 215)
+}
+
+BTT_AccPickerOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap) || BTT_DeckModalOpen())
+        return false
+    if (!BTT_DevRgb(cap, 270, 760, sr, sg, sb) || !(sr > 210 && sg > 225 && sb > 235))
+        return false
+    if (!BTT_DevRgb(cap, 120, 907, lr, lg, lb) || !(lr > 215 && lg > 225 && lb > 235))
+        return false
+    return (BTT_DevRgb(cap, 330, 905, br, bg, bb) && br > 205 && bg > 218 && bb > 228)
+}
+
+BTT_AccPickerTabActive(tabName, cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!BTT_AccPickerOpen(cap))
+        return false
+    lSum := 0, rSum := 0
+    for _, py in [812, 833] {
+        if (!BTT_DevRgb(cap, 60, py, lr, lg, lb) || !BTT_DevRgb(cap, 480, py, rr, rg, rb))
+            return false
+        lSum += lr + lg + lb
+        rSum += rr + rg + rb
+    }
+    if (tabName = "sleeves")
+        return (rSum - lSum >= 12)
+    if (tabName = "playmats")
+        return (lSum - rSum >= 12)
+    return false
+}
+
+BTT_AccPickerSlotHasItem(slotIdx, cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap) || !cap.bmp)
+        return false
+    x1 := (slotIdx = 3) ? 403 : 235
+    x2 := (slotIdx = 3) ? 473 : 305
+    nonBg := 0
+    y := 195
+    while (y <= 280) {
+        x := x1
+        while (x <= x2) {
+            if (BTT_DevRgb(cap, x, y, r, g, b) && (r < 210 || g < 218 || b < 224)) {
+                nonBg++
+                if (nonBg >= 15)
+                    return true
+            }
+            x += 6
+        }
+        y += 6
+    }
+    return false
+}
+
+BTT_AccPickerSlot2Selected(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap) || !cap.bmp)
+        return false
+    dark := 0
+    x := 258
+    while (x <= 282) {
+        y := 151
+        while (y <= 157) {
+            if (BTT_DevRgb(cap, x, y, r, g, b) && r < 140 && g < 150 && b < 170) {
+                dark++
+                if (dark >= 3)
+                    return true
+            }
+            y += 2
+        }
+        x += 4
+    }
+    return false
+}
+
+BTT_AccTapUntil(checkFn, checkArg, tapX, tapY, timeoutMs := 6000, tapEveryMs := 1100) {
+    deadline := A_TickCount + timeoutMs
+    nextTap := 0
+    fn := Func(checkFn)
+    while (A_TickCount <= deadline) {
+        ok := (checkArg != "") ? fn.Call(checkArg) : fn.Call()
+        if (ok)
+            return true
+        if (A_TickCount >= nextTap) {
+            BTT_DevTap(tapX, tapY)
+            nextTap := A_TickCount + tapEveryMs
+        }
+        Sleep, 150
+    }
+    return false
+}
+
+BTT_AccApplyTabSlot(tabName, label, ByRef applied) {
+    tabX := (tabName = "playmats") ? 436 : 104
+    if (!BTT_AccPickerTabActive(tabName)) {
+        if (!BTT_AccTapUntil("BTT_AccPickerTabActive", tabName, tabX, 822, 5000, 900)) {
+            BTT_Log("Step-Up: could not switch to " . label . " tab")
+            return false
+        }
+        Sleep, 300
+    }
+    if (!BTT_AccPickerSlotHasItem(2)) {
+        BTT_Log("Step-Up: no owned " . label . " available")
+        return false
+    }
+    if (BTT_AccPickerSlot2Selected() && BTT_AccPickerSlotHasItem(3))
+        BTT_DevTap(438, 240)
+    else
+        BTT_DevTap(270, 240)
+    Sleep, 450
+    applied := true
+    return true
+}
+
+BTT_OpenStepUpBattle1() {
+    if (BTT_Match("AutoOn") || BTT_Match("AutoOff"))
+        return true
+    Loop, 2 {
+        if (BTT_Match("BattleTutorialComplete"))
+            break
+        adbSwipe("8 400 8 800 400")
+        Sleep, 500
+    }
+    lobbyDeadline := A_TickCount + 45000
+    nextCardTap := 0
+    while (!(BTT_Match("AutoOn") || BTT_Match("AutoOff"))) {
+        if (A_TickCount > lobbyDeadline) {
+            BTT_Log("Step-Up fail: battle prep screen never opened from BattleLobby")
+            return false
+        }
+        if (A_TickCount >= nextCardTap) {
+            BTT_Tap(135, 282)
+            nextCardTap := A_TickCount + 1500
+        }
+        Sleep, 200
+    }
+    return true
+}
+
+BotBattleTutorial_ApplyDeckAccessories(needSleeves := true, needPlaymat := true) {
+    if (!needSleeves && !needPlaymat)
+        return false
+
+    BTT_Log("Step-Up: applying deck accessories (sleeves=" . (needSleeves ? 1 : 0) . ", playmat=" . (needPlaymat ? 1 : 0) . ")")
+    if (!BTT_DeckModalOpen()) {
+        SetGameSpeed(3)
+        if (!FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true))
+            GoToMain()
+    }
+    if (!BTT_DeckModalOpen() && (!BTT_NavigateHomeToStepUpLobby() || !BTT_OpenStepUpBattle1())) {
+        BTT_Log("Step-Up: could not reach Step-Up battle #1 for deck accessories")
+        SetConfiguredGameSpeed()
+        BTT_ReturnHomeFromBattle()
+        return false
+    }
+
+    SetGameSpeed(1)
+    Sleep, 400
+    appliedSleeves := false
+    appliedPlaymat := false
+    saved := false
+
+    if (!BTT_AccTapUntil("BTT_DeckModalOpen", "", 270, 620, 8000, 1400)) {
+        BTT_Log("Step-Up: deck modal did not open for accessories")
+        SetConfiguredGameSpeed()
+        BTT_ReturnHomeFromBattle()
+        return false
+    }
+    Sleep, 400
+
+    if (BTT_RentalTabActive()) {
+        deadline := A_TickCount + 5000
+        nextTap := 0
+        while (A_TickCount <= deadline && BTT_RentalTabActive()) {
+            if (A_TickCount >= nextTap) {
+                BTT_DevTap(140, 822)
+                nextTap := A_TickCount + 1100
+            }
+            Sleep, 150
+        }
+        if (BTT_RentalTabActive()) {
+            BTT_Log("Step-Up: My Decks tab did not activate")
+            BTT_DevTap(142, 905)
+            SetConfiguredGameSpeed()
+            BTT_ReturnHomeFromBattle()
+            return false
+        }
+        Sleep, 350
+    }
+
+    ; Open slot 01 Deck Editor via 900ms long-press
+    editorOpen := false
+    deadline := A_TickCount + 9000
+    nextHold := 0
+    while (A_TickCount <= deadline) {
+        if (BTT_DeckEditorOpen()) {
+            editorOpen := true
+            break
+        }
+        if (A_TickCount >= nextHold) {
+            adbSwipe("398 370 398 370 900")
+            ImageFrameCache_Invalidate()
+            nextHold := A_TickCount + 2200
+        }
+        Sleep, 180
+    }
+    if (!editorOpen) {
+        BTT_Log("Step-Up: Deck Editor did not open via hold")
+        BTT_DevTap(142, 905)
+        SetConfiguredGameSpeed()
+        BTT_ReturnHomeFromBattle()
+        return false
+    }
+    Sleep, 350
+
+    if (BTT_AccTapUntil("BTT_AccessoriesSummaryOpen", "", 270, 395, 6000, 1200)) {
+        Sleep, 300
+        if (BTT_AccTapUntil("BTT_AccPickerOpen", "", 102, 615, 6000, 1200)) {
+            Sleep, 350
+            if (needSleeves)
+                BTT_AccApplyTabSlot("sleeves", "card sleeves", appliedSleeves)
+            if (needPlaymat)
+                BTT_AccApplyTabSlot("playmats", "playmats", appliedPlaymat)
+            BTT_AccTapUntil("BTT_AccessoriesSummaryOpen", "", 270, 907, 5000, 900)
+            Sleep, 250
+        } else {
+            BTT_Log("Step-Up: Select Accessories picker did not open")
+        }
+        BTT_AccTapUntil("BTT_DeckEditorOpen", "", 270, 760, 5000, 900)
+        Sleep, 300
+    } else {
+        BTT_Log("Step-Up: Accessories summary modal did not open")
+    }
+
+    if (BTT_DeckEditorOpen()) {
+        if ((appliedSleeves || appliedPlaymat) && BTT_DeckEditorSaveEnabled()) {
+            if (BTT_AccTapUntil("BTT_DeckModalOpen", "", 398, 905, 6000, 1200))
+                saved := true
+        }
+        if (!saved) {
+            BTT_AccTapUntil("BTT_DeckModalOpen", "", 142, 905, 4000, 1100)
+            if (!BTT_DeckModalOpen()) {
+                BTT_DevTap(398, 666)
+                BTT_AccTapUntil("BTT_DeckModalOpen", "", 142, 905, 3000, 1100)
+            }
+        }
+    }
+
+    if (BTT_DeckModalOpen()) {
+        deadline := A_TickCount + 5000
+        nextTap := 0
+        while (A_TickCount <= deadline && BTT_DeckModalOpen()) {
+            if (A_TickCount >= nextTap) {
+                BTT_DevTap(142, 905)
+                nextTap := A_TickCount + 1100
+            }
+            Sleep, 150
+        }
+    }
+
+    SetConfiguredGameSpeed()
+    BTT_ReturnHomeFromBattle()
+    BTT_Log("Step-Up: deck accessories done | sleeves=" . (appliedSleeves ? 1 : 0) . " playmat=" . (appliedPlaymat ? 1 : 0) . " saved=" . (saved ? 1 : 0))
+    return saved
+}
