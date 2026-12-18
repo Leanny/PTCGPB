@@ -75,12 +75,17 @@ Collection_PromptPickExisting(profiles, deviceAccount := "") {
 
     collectionImportChoice := ""
     Gui, CollectionPick:New, +AlwaysOnTop +ToolWindow
-    Gui, CollectionPick:Font, s10, Segoe UI
+    Gui, CollectionPick:Color, 0B0C0E, 15171B
+    Gui, CollectionPick:Font, s9 Norm cWhite, Segoe UI
     Gui, CollectionPick:Margin, 16, 14
-    Gui, CollectionPick:Add, Text, w360, Select the collection to update:
-    Gui, CollectionPick:Add, DropDownList, w360 vCollectionImportExisting Choose%choiceIndex%, %profileList%
-    Gui, CollectionPick:Add, Button, w90 h28 Default gCollectionPickOk, OK
-    Gui, CollectionPick:Add, Button, x+10 w90 h28 gCollectionPickCancel, Cancel
+    Gui, CollectionPick:Add, Text, w360 cD8DEE9, Select the collection to update:
+    Gui, CollectionPick:Add, DropDownList, w360 vCollectionImportExisting Choose%choiceIndex% Background15171B cWhite, %profileList%
+    Gui, CollectionPick:Font, s9 Bold cWhite, Segoe UI
+    Gui, CollectionPick:Add, Button, w90 h28 Default gCollectionPickOk BackgroundTrans, OK
+    Gui, CollectionPick:Font, s9 Norm cWhite, Segoe UI
+    Gui, CollectionPick:Add, Button, x+10 w90 h28 gCollectionPickCancel BackgroundTrans, Cancel
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("CollectionPick")
     Gui, CollectionPick:Show, AutoSize Center, Select collection
     WinWaitClose, Select collection
     return collectionImportChoice
@@ -90,10 +95,13 @@ Collection_PromptImportMode(profiles, deviceAccount, defaultName) {
     global collectionModeChoice
     collectionModeChoice := ""
     Gui, CollectionMode:New, +AlwaysOnTop +ToolWindow
-    Gui, CollectionMode:Font, s10, Segoe UI
+    Gui, CollectionMode:Color, 0B0C0E, 15171B
+    Gui, CollectionMode:Font, s9 Norm cWhite, Segoe UI
     Gui, CollectionMode:Margin, 12, 12
-    Gui, CollectionMode:Add, Button, w148 h30 gCollectionModeExisting, Update existing
-    Gui, CollectionMode:Add, Button, x+10 w148 h30 gCollectionModeNew, Create new
+    Gui, CollectionMode:Add, Button, w148 h30 gCollectionModeExisting BackgroundTrans, Update existing
+    Gui, CollectionMode:Add, Button, x+10 w148 h30 gCollectionModeNew BackgroundTrans, Create new
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("CollectionMode")
     Gui, CollectionMode:Show, AutoSize Center, Import My Collection
     WinWaitClose, Import My Collection
     if (collectionModeChoice = "existing")

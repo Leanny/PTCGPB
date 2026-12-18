@@ -9,6 +9,7 @@ SetBatchLines, -1
 SetTitleMatchMode, 3
 
 #Include %A_ScriptDir%\..\Scripts\Include\MumuHelper.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\UiTheme.ahk
 
 global adbShell, adbPath, adbPorts, adbHost, winTitle, folderPath, mumuFolder, extractInProgress
 
@@ -19,13 +20,13 @@ IniRead, folderPath, %settingsIniFriend%, ToolsAndSystem, folderPath, C:\Program
 
 ; Match Inject visual style
 Gui, Font, s10, Segoe UI
-Gui, Color, 1E1E1E
+Gui, Color, 0B0C0E, 15171B
 Gui, Font, cDCDCDC
 
 Gui, Add, Text, x10 y10 w450 cWhite, This tool is to EXTRACT the account from the selected instance.
 Gui, Add, Text, x10 y+5 w450 cRed, It will OVERWRITE any file named the same.
 Gui, Add, Text, x10 y+5 w450 cWhite, Ensure the file name is unique before continuing.
-Gui, Add, Text, x10 y+15 w450 h1 0x10 c3F3F3F
+Gui, Add, Progress, x10 y+15 w450 h1 Background22262E c22262E, 100
 
 Gui, Add, Text, x10 y+15 w450, Instance Name:
 instanceList := GetInstanceList(folderPath)
@@ -40,19 +41,20 @@ if (instanceList != "") {
         }
     }
 }
-Gui, Add, DropDownList, x10 y+5 vwinTitle w340 Choose%selectedIndex%, %instanceList%
+Gui, Add, DropDownList, x10 y+5 vwinTitle w340 Choose%selectedIndex% Background15171B cWhite, %instanceList%
 Gui, Add, Button, x+10 yp w100 gRefreshInstances, Refresh
 
 Gui, Add, Text, x10 y+15 w450 cDCDCDC, File Name (without spaces and without .xml):
-Gui, Add, Edit, x10 y+5 vfileName w450 c000000 BackgroundFFFFFF, %fileName%
+Gui, Add, Edit, x10 y+5 vfileName w450 cE8E8E8 Background15171B, %fileName%
 
 Gui, Add, Text, x10 y+15 w450 cDCDCDC, MuMu Folder same as main script (C:\Program Files\Netease)
-Gui, Add, Edit, x10 y+5 vfolderPath w450 c000000 BackgroundFFFFFF, %folderPath%
+Gui, Add, Edit, x10 y+5 vfolderPath w450 cE8E8E8 Background15171B, %folderPath%
 
-Gui, Add, Text, x10 y+15 w450 h1 0x10 c3F3F3F
+Gui, Add, Progress, x10 y+15 w450 h1 Background22262E c22262E, 100
 Gui, Add, Text, x10 y+12 w450 vExtractStatusText c8FD18A, Ready.
-Gui, Add, Progress, x10 y+6 w450 h8 vExtractProgress c4AAE3A Background303030, 0
-Gui, Add, Button, x185 y+16 w100 h40 vExtractSubmitBtn gSaveSettings cBlue, Submit
+Gui, Add, Progress, x10 y+6 w450 h8 vExtractProgress c4AAE3A Background15171B, 0
+Gui, Add, Button, x185 y+16 w100 h40 vExtractSubmitBtn gSaveSettings Default, Submit
+Ui_ApplyDarkTheme("1")
 Gui, Show, w470 h420, Account Extraction Tool ;'
 Return
 
