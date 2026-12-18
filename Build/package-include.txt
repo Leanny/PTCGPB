@@ -19,5 +19,4 @@ Scripts/Main.ahk
 Scripts/Include/**
 Scripts/Mask/**
 Scripts/Needles/**
-SpecialEvents/SpecialEventExtractor.ahk
 SpecialEvents/Events/**

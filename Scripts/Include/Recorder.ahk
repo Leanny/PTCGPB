@@ -69,6 +69,8 @@ ReviewRecording() {
     rec_ReturnToReview := false
 
     Gui, RecReview:New, +LastFound -DPIScale
+    Gui, RecReview:Color, 0B0C0E, 15171B
+    Gui, RecReview:Font, s9 cWhite, Segoe UI
     WinGet, rec_ReviewHwnd, ID
     Gui, RecReview:Add, Picture, x10  y10  w277 h489 vRecPreview,
     Gui, RecReview:Add, Text,    x300 y10  w280 vRecTitle,
@@ -83,6 +85,8 @@ ReviewRecording() {
     Gui, RecReview:Add, Button,  x370 y405 w65 h25 vRecNext gRecReviewNext, Next
     Gui, RecReview:Add, Button,  x440 y405 w65 h25 gRecReviewDone, Done
     Gui, RecReview:Add, Button,  x300 y435 w135 h25 gRecGrabScreenshot, Screen Grab
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("RecReview")
 
     i := 1
     loop {
@@ -321,10 +325,14 @@ ShowRecordingScript(script) {
     global rec_OutputDone
     rec_OutputDone := false
     Gui, RecOutput:New, +LastFound -DPIScale
+    Gui, RecOutput:Color, 0B0C0E, 15171B
+    Gui, RecOutput:Font, s9 cWhite, Segoe UI
     Gui, RecOutput:Add, Edit, x10 y10 w580 h360 ReadOnly HScroll VScroll, %script%
     Gui, RecOutput:Add, Button, x10 y380 w120 h25 gRecOutputCopy, Copy to Clipboard
     Gui, RecOutput:Add, Button, x140 y380 w120 h25 gRecOutputSave, Save As...
     Gui, RecOutput:Add, Button, x270 y380 w120 h25 gRecOutputBack, Back to Review
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("RecOutput")
     Gui, RecOutput:Show, w600 h420, Recording Output
     while (!rec_OutputDone) {
         Delay(1)

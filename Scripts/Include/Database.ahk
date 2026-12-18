@@ -335,8 +335,14 @@ SendMetadataToPTCGPB(valueToSend) {
     NumPut(SizeInBytes, CopyDataStruct, A_PtrSize)
     NumPut(&payload, CopyDataStruct, 2*A_PtrSize)
 
-    SendMessage, 0x4A, 0, &CopyDataStruct,, PTCGPB.ahk
+    prevDHW := A_DetectHiddenWindows
+    prevTMM := A_TitleMatchMode
+    DetectHiddenWindows, On
+    SetTitleMatchMode, 2
+    SendMessage, 0x4A, 0, &CopyDataStruct,, PTCGPB.ahk ahk_class AutoHotkey
     response := ErrorLevel
+    SetTitleMatchMode, %prevTMM%
+    DetectHiddenWindows, %prevDHW%
 
     if (response == "FAIL") {
         return 0

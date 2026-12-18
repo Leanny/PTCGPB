@@ -594,6 +594,10 @@ startPTCGPApp(isMain := false) {
             FixPTCGPAppUserPreferencesOwnership()
             adbWriteRaw("am start -W -n jp.pokemon.pokemontcgp/com.unity3d.player.UnityPlayerActivity -f 0x10018000")
             DelayH(100)
+        } else if (retryCount > 0) {
+            ADB_LogTrace("startPTCGPApp retry with active pid; re-issuing am start")
+            adbWriteRaw("am start -W -n jp.pokemon.pokemontcgp/com.unity3d.player.UnityPlayerActivity -f 0x10018000")
+            DelayH(100)
         }
         if(waitUntilActivatePTCGPApp())
             break
@@ -645,6 +649,11 @@ closePTCGPApp(){
     prof := Prof_Scope(A_ThisFunc)
     adbWriteRaw("am force-stop jp.pokemon.pokemontcgp")
     adbWriteRaw("rm -f /data/data/jp.pokemon.pokemontcgp/files/UserPreferences/v1/MissionUserPrefs")
+    Loop, 6 {
+        if (isTerminatePTCGPApp())
+            break
+        Sleep, 250
+    }
     DelayH(100)
 }
 

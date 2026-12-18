@@ -11,6 +11,7 @@ getScriptBaseFolder() {
 }
 
 #Include %A_ScriptDir%\..\Scripts\Include\AccountMetadata.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\UiTheme.ahk
 
 global XM_Root := getScriptBaseFolder()
 global XM_SavedDir := XM_Root . "\Accounts\Saved"
@@ -37,159 +38,210 @@ return
 
 XM_BuildGui() {
     global
-    bg := "161A1D"
-    bg2 := "20262B"
-    inputBg := "2A2F35"
+    bg := "0B0C0E"
+    bg2 := "15171B"
+    inputBg := "15171B"
     text := "E7ECEF"
     muted := "95A1A8"
-    accent := "4CC9F0"
-    border := "2A3136"
+    accent := "38BDF8"
+    border := "22262E"
 
     Gui, Destroy
     Gui, Color, %bg%, %bg2%
     Gui, Margin, 10, 8
 
-    ; Content column x32..x828 (w796) = equal 32px side margins.
+    ; Main tab container x16..x844 (w828), inner content x30..x830 (w800).
     Gui, Font, s9 c%text%, Segoe UI
-    Gui, Add, Tab3, x12 y12 w836 h320 vMainTab gMainTabChanged, Overview|Batch Rename|Separate/Copy
+    Gui, Add, Tab3, x16 y12 w828 h348 vMainTab gMainTabChanged Background%bg%, Overview|Batch Rename|Separate/Copy
 
     ; --- Overview ---
     Gui, Tab, 1
-    Gui, Font, s9 c%text%, Segoe UI
-    Gui, Add, Text, x32 y44 w280 h18, Account Library
-    Gui, Font, s7 c%muted%, Segoe UI
-    Gui, Add, Text, x32 y62 w420 h14, JSON metadata and matching XML in Saved.
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Button, x602 y48 w110 h24 gLastPullReport, Last pull report
-    Gui, Add, Button, x722 y48 w106 h24 gScanNow, Refresh
+    Gui, Font, s11 Bold cWhite, Segoe UI
+    Gui, Add, Text, x30 y46 w280 h22 BackgroundTrans, Account Library
+    Gui, Font, s8 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x30 y68 w420 h16 BackgroundTrans, JSON metadata and matching XML in Saved.
+    Gui, Font, s9 Norm c%text%, Segoe UI
+    Gui, Add, Button, x584 y50 w128 h26 gLastPullReport BackgroundTrans, Last pull report
+    Gui, Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Button, x720 y50 w110 h26 gScanNow BackgroundTrans, Refresh
 
-    Gui, Font, s7 c%muted%, Segoe UI
-    Gui, Add, Text, x32 y96 w133 h12 Center, JSON accounts
-    Gui, Add, Text, x165 y96 w133 h12 Center, XML in Saved
-    Gui, Add, Text, x298 y96 w133 h12 Center, Missing XML
-    Gui, Add, Text, x431 y96 w133 h12 Center, 96+ packs
-    Gui, Add, Text, x564 y96 w132 h12 Center, 0-13 packs
-    Gui, Add, Text, x696 y96 w132 h12 Center, 14-95 packs
-    Gui, Font, s13 c%text%, Segoe UI
-    Gui, Add, Text, x32 y112 w133 h24 Center vMetricJson, -
-    Gui, Add, Text, x165 y112 w133 h24 Center vMetricXml, -
-    Gui, Add, Text, x298 y112 w133 h24 Center vMetricMissing, -
-    Gui, Add, Text, x431 y112 w133 h24 Center vMetricReady, -
-    Gui, Add, Text, x564 y112 w132 h24 Center vMetricLow, -
-    Gui, Add, Text, x696 y112 w132 h24 Center vMetricMid, -
+    Gui, Add, Progress, x30 y92 w800 h1 c%border% Background%border% Disabled, 100
 
-    Gui, Add, Progress, x32 y144 w796 h1 c%border% Background%border% Disabled, 100
-    Gui, Font, s8 c%muted%, Segoe UI
-    Gui, Add, GroupBox, x32 y154 w258 h160 c%muted%, Pack ranges
-    Gui, Add, GroupBox, x301 y154 w258 h160 c%muted%, Languages
-    Gui, Add, GroupBox, x570 y154 w258 h160 c%muted%, Instances
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Text, x48 y176 w140 h124 vPackBreakdownLabels, -
-    Gui, Add, Text, x194 y176 w76 h124 Right vPackBreakdownValues,
-    Gui, Add, Text, x317 y176 w170 h124 vLanguageBreakdownLabels, -
-    Gui, Add, Text, x493 y176 w46 h124 Right vLanguageBreakdownValues,
-    Gui, Add, Text, x586 y176 w80 h124 vInstanceLeftLabels, -
-    Gui, Add, Text, x668 y176 w45 h124 Right vInstanceLeftValues,
-    Gui, Add, Text, x726 y176 w60 h124 vInstanceRightLabels,
-    Gui, Add, Text, x788 y176 w28 h124 Right vInstanceRightValues,
+    Gui, Add, Progress, x163 y104 w1 h46 c%border% Background%border% Disabled, 100
+    Gui, Add, Progress, x296 y104 w1 h46 c%border% Background%border% Disabled, 100
+    Gui, Add, Progress, x430 y104 w1 h46 c%border% Background%border% Disabled, 100
+    Gui, Add, Progress, x563 y104 w1 h46 c%border% Background%border% Disabled, 100
+    Gui, Add, Progress, x696 y104 w1 h46 c%border% Background%border% Disabled, 100
+
+    Gui, Font, s8 Bold c%muted%, Segoe UI
+    Gui, Add, Text, x30  y104 w132 h16 Center BackgroundTrans, JSON ACCOUNTS
+    Gui, Add, Text, x164 y104 w132 h16 Center BackgroundTrans, XML IN SAVED
+    Gui, Add, Text, x297 y104 w132 h16 Center BackgroundTrans, MISSING XML
+    Gui, Add, Text, x431 y104 w132 h16 Center BackgroundTrans, 96+ PACKS
+    Gui, Add, Text, x564 y104 w132 h16 Center BackgroundTrans, 0-13 PACKS
+    Gui, Add, Text, x697 y104 w133 h16 Center BackgroundTrans, 14-95 PACKS
+
+    Gui, Font, s15 Bold cWhite, Segoe UI
+    Gui, Add, Text, x30  y122 w132 h26 Center BackgroundTrans vMetricJson, -
+    Gui, Font, s15 Bold c38BDF8, Segoe UI
+    Gui, Add, Text, x164 y122 w132 h26 Center BackgroundTrans vMetricXml, -
+    Gui, Font, s15 Bold c95A1A8, Segoe UI
+    Gui, Add, Text, x297 y122 w132 h26 Center BackgroundTrans vMetricMissing, -
+    Gui, Font, s15 Bold c4ADE80, Segoe UI
+    Gui, Add, Text, x431 y122 w132 h26 Center BackgroundTrans vMetricReady, -
+    Gui, Font, s15 Bold cB088F9, Segoe UI
+    Gui, Add, Text, x564 y122 w132 h26 Center BackgroundTrans vMetricLow, -
+    Gui, Font, s15 Bold cFFD700, Segoe UI
+    Gui, Add, Text, x697 y122 w133 h26 Center BackgroundTrans vMetricMid, -
+
+    Gui, Add, Progress, x30 y162 w800 h1 c%border% Background%border% Disabled, 100
+
+    Gui, Add, Progress, x292 y174 w1 h168 c%border% Background%border% Disabled, 100
+    Gui, Add, Progress, x568 y174 w1 h168 c%border% Background%border% Disabled, 100
+
+    Ui_AddSectionHeader("1", 30, 174, 248, "PACK RANGES", "FFD700")
+    Ui_AddSectionHeader("1", 306, 174, 248, "LANGUAGES", "38BDF8")
+    Ui_AddSectionHeader("1", 582, 174, 248, "INSTANCES", "4ADE80")
+
+    Gui, Font, s9 Norm cD8DEE9, Segoe UI
+    Gui, Add, Text, x30  y198 w150 h144 BackgroundTrans vPackBreakdownLabels, -
+    Gui, Add, Text, x306 y198 w180 h146 BackgroundTrans vLanguageBreakdownLabels, -
+    Gui, Add, Text, x582 y198 w78  h146 BackgroundTrans vInstanceLeftLabels, -
+    Gui, Add, Text, x712 y198 w78  h146 BackgroundTrans vInstanceRightLabels,
+
+    Gui, Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Text, x184 y198 w94 h144 Right BackgroundTrans vPackBreakdownValues,
+    Gui, Add, Text, x490 y198 w64 h146 Right BackgroundTrans vLanguageBreakdownValues,
+    Gui, Add, Text, x662 y198 w38 h146 Right BackgroundTrans vInstanceLeftValues,
+    Gui, Add, Text, x792 y198 w38 h146 Right BackgroundTrans vInstanceRightValues,
 
     ; --- Batch Rename ---
     Gui, Tab, 2
-    Gui, Font, s9 c%text%, Segoe UI
-    Gui, Add, Text, x32 y44 w280 h18, Batch Rename
-    Gui, Font, s7 c%muted%, Segoe UI
-    Gui, Add, Text, x32 y62 w560 h14, Click pieces, reorder, then preview or apply.
+    Ui_AddSectionHeader("1", 30, 48, 800, "ADD FIELD", "7AA2F7")
 
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Button, x32 y88 w152 h24 gAddChip_packCount, Pack count
-    Gui, Add, Button, x193 y88 w152 h24 gAddChip_createdAt, Created date
-    Gui, Add, Button, x354 y88 w152 h24 gAddChip_instance, Instance
-    Gui, Add, Button, x515 y88 w152 h24 gAddChip_language, Language
-    Gui, Add, Button, x676 y88 w152 h24 gAddChip_accountName, Account name
-    Gui, Add, Button, x32 y116 w152 h24 gAddChip_friendCode, Friend code
-    Gui, Add, Button, x193 y116 w152 h24 gAddChip_deviceAccount, Device ID
-    Gui, Add, Button, x354 y116 w152 h24 gAddChip_lastPackPulled, Last pack pull
-    Gui, Add, Button, x515 y116 w152 h24 gAddChip_shinedust, Shinedust
-    Gui, Add, Button, x676 y116 w152 h24 gAddChip_fileName, Current filename
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, Button, x30  y68 w154 h25 gAddChip_packCount BackgroundTrans, Pack count
+    Gui, Add, Button, x192 y68 w154 h25 gAddChip_createdAt BackgroundTrans, Created date
+    Gui, Add, Button, x353 y68 w154 h25 gAddChip_instance BackgroundTrans, Instance
+    Gui, Add, Button, x515 y68 w154 h25 gAddChip_language BackgroundTrans, Language
+    Gui, Add, Button, x676 y68 w154 h25 gAddChip_accountName BackgroundTrans, Account name
+    Gui, Add, Button, x30  y98 w154 h25 gAddChip_friendCode BackgroundTrans, Friend code
+    Gui, Add, Button, x192 y98 w154 h25 gAddChip_deviceAccount BackgroundTrans, Device ID
+    Gui, Add, Button, x353 y98 w154 h25 gAddChip_lastPackPulled BackgroundTrans, Last pack pull
+    Gui, Add, Button, x515 y98 w154 h25 gAddChip_shinedust BackgroundTrans, Shinedust
+    Gui, Add, Button, x676 y98 w154 h25 gAddChip_fileName BackgroundTrans, Current filename
 
-    Gui, Add, Button, x32 y148 w30 h22 gAddChip_Underscore, _
-    Gui, Add, Button, x66 y148 w30 h22 gAddChip_Dash, -
-    Gui, Add, Button, x100 y148 w30 h22 gAddChip_OpenParen, (
-    Gui, Add, Button, x134 y148 w30 h22 gAddChip_CloseParen, )
-    Gui, Add, Edit, x170 y148 w140 h22 vChipLiteral Background%inputBg% c%text%
-    Gui, Add, Button, x316 y146 w50 h26 gAddChip_Literal, Add
+    Ui_AddSectionHeader("1", 30, 134, 800, "SEPARATORS && CUSTOM TEXT", "E5E9F0")
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, Button, x30  y154 w34 h24 gAddChip_Underscore BackgroundTrans, _
+    Gui, Add, Button, x70  y154 w34 h24 gAddChip_Dash BackgroundTrans, -
+    Gui, Add, Button, x110 y154 w34 h24 gAddChip_OpenParen BackgroundTrans, (
+    Gui, Add, Button, x150 y154 w34 h24 gAddChip_CloseParen BackgroundTrans, )
+    Gui, Add, Edit, x198 y154 w180 h24 -E0x200 +HwndhXM_ChipLit vChipLiteral Background%inputBg% c%text%
+    Ui_AddInputFrame("1", 198, 154, 180, 24)
+    Ui_PadEdit(hXM_ChipLit, 6)
+    cueChipLit := "Custom text..."
+    SendMessage, 0x1501, 0, &cueChipLit,, ahk_id %hXM_ChipLit%
+    Gui, Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Button, x386 y154 w66 h24 gAddChip_Literal BackgroundTrans, Add
+    Gui, Font, s8 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x466 y158 w364 h16 Right BackgroundTrans, Click fields or separators to build the filename sequence.
 
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, ListBox, x32 y180 w796 h90 vChipSequence Background%inputBg% c%text%
-    Gui, Font, s8 c%muted%, Segoe UI
-    Gui, Add, Text, x32 y278 w46 h14, Result
-    Gui, Font, s8 c%accent%, Segoe UI
-    Gui, Add, Edit, x78 y274 w750 h20 vRenameTemplatePreview ReadOnly -Wrap Background%inputBg% c%accent%, (empty)
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Button, x32 y302 w64 h22 gChipMoveUp, Up
-    Gui, Add, Button, x100 y302 w64 h22 gChipMoveDown, Down
-    Gui, Add, Button, x168 y302 w64 h22 gChipRemove, Remove
-    Gui, Add, Button, x236 y302 w64 h22 gChipClear, Clear
-    Gui, Add, Button, x660 y300 w78 h24 gPreviewRename, Preview
-    Gui, Add, Button, x746 y300 w82 h24 gApplyRename, Apply
+    Ui_AddSectionHeader("1", 30, 188, 800, "TEMPLATE SEQUENCE", "5C85FF")
+    Gui, Font, s9 Norm c%text%, Segoe UI
+    Gui, Add, ListBox, x30 y208 w800 h72 -E0x200 vChipSequence Background%inputBg% c%text%
+    Ui_AddInputFrame("1", 30, 208, 800, 72)
+
+    Gui, Font, s9 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x30 y292 w54 h20 BackgroundTrans, Preview
+    Gui, Font, s9 Norm c%accent%, Consolas
+    Gui, Add, Edit, x88 y290 w742 h22 -E0x200 +HwndhXM_TplPreview vRenameTemplatePreview ReadOnly -Wrap Background%inputBg% c%accent%, (empty)
+    Ui_AddInputFrame("1", 88, 290, 742, 22)
+    Ui_PadEdit(hXM_TplPreview, 6)
+
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, Button, x30  y322 w68 h26 gChipMoveUp BackgroundTrans, Up
+    Gui, Add, Button, x104 y322 w68 h26 gChipMoveDown BackgroundTrans, Down
+    Gui, Add, Button, x178 y322 w78 h26 gChipRemove BackgroundTrans, Remove
+    Gui, Add, Button, x262 y322 w68 h26 gChipClear BackgroundTrans, Clear
+    Gui, Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Button, x644 y322 w88 h26 gPreviewRename BackgroundTrans, Preview
+    Gui, Add, Button, x740 y322 w90 h26 vApplyRenameBtn gApplyRename BackgroundTrans, Apply
 
     ; --- Separate/Copy ---
     Gui, Tab, 3
-    Gui, Font, s9 c%text%, Segoe UI
-    Gui, Add, Text, x32 y44 w280 h18, Separate/Copy
-    Gui, Font, s7 c%muted%, Segoe UI
-    Gui, Add, Text, x32 y62 w560 h14, Copy for export, or move accounts out of active folders.
+    Ui_AddSectionHeader("1", 30, 48, 424, "SELECTION FILTER", "5C85FF")
+    Gui, Font, s9 Norm cD8DEE9, Segoe UI
+    Gui, Add, Text, x30 y74 w64 h20 BackgroundTrans, Filter
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, DropDownList, x98 y70 w356 vSortFilter AltSubmit Choose3 gSortFilterChanged Background%inputBg% cWhite, 0-13 packs|14-95 packs|96+ packs|Missing XML or JSON pair|Claim completed|Receive gift completed|Language Japanese|Language English|Language French|Language Italian|Language German|Language Spanish|Language Portuguese|Language Traditional Chinese|Language Korean|Custom pack range|%XM_PullFilterOptions%
+    Gui, Font, s9 Norm cD8DEE9, Segoe UI
+    Gui, Add, Text, x30 y106 w64 h20 BackgroundTrans vRangeLabel, Range
+    Gui, Add, Edit, x98 y103 w64 h24 -E0x200 +HwndhXM_MinP Number vMinPacks Center Disabled Background%inputBg% cWhite, 96
+    Ui_AddInputFrame("1", 98, 103, 64, 24)
+    Ui_PadEdit(hXM_MinP, 4)
+    Gui, Font, s9 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x170 y106 w20 h20 Center BackgroundTrans vRangeToLabel, to
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, Edit, x196 y103 w64 h24 -E0x200 +HwndhXM_MaxP Number vMaxPacks Center Disabled Background%inputBg% cWhite, 999
+    Ui_AddInputFrame("1", 196, 103, 64, 24)
+    Ui_PadEdit(hXM_MaxP, 4)
+    Gui, Font, s9 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x98 y106 w200 h18 BackgroundTrans Hidden vRangeHint,
 
-    Gui, Font, s8 c%muted%, Segoe UI
-    Gui, Add, GroupBox, x32 y84 w392 h168 c%muted%, Selection
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Text, x48 y106 w70 h18, Filter
-    Gui, Add, DropDownList, x118 y102 w288 vSortFilter AltSubmit Choose3 gSortFilterChanged Background%inputBg% c%text%, 0-13 packs|14-95 packs|96+ packs|Missing XML or JSON pair|Claim completed|Receive gift completed|Language Japanese|Language English|Language French|Language Italian|Language German|Language Spanish|Language Portuguese|Language Traditional Chinese|Language Korean|Custom pack range|%XM_PullFilterOptions%
-    Gui, Add, Text, x48 y134 w70 h18 vRangeLabel, Range
-    Gui, Add, Edit, x118 y130 w60 h22 Number vMinPacks Center Disabled Background%inputBg% c%text%, 96
-    Gui, Add, Text, x186 y134 w18 h18 vRangeToLabel, to
-    Gui, Add, Edit, x208 y130 w60 h22 Number vMaxPacks Center Disabled Background%inputBg% c%text%, 999
-    Gui, Add, Text, x118 y134 w200 h18 vRangeHint c%muted%,
+    Ui_AddSectionHeader("1", 30, 150, 424, "OUTPUT FOLDERS", "38BDF8")
+    Gui, Font, s9 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x30 y174 w64 h18 BackgroundTrans, XML out
+    Gui, Font, s9 Norm c%accent%, Consolas
+    Gui, Add, Text, x98 y175 w356 h18 BackgroundTrans, Accounts\Sorted\{group}\XML
+    Gui, Font, s9 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x30 y200 w64 h18 BackgroundTrans, JSON out
+    Gui, Font, s9 Norm c%accent%, Consolas
+    Gui, Add, Text, x98 y201 w356 h18 BackgroundTrans, Accounts\Sorted\{group}\JSON
 
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Text, x48 y166 w70 h16, XML out
-    Gui, Font, s8 c%accent%, Segoe UI
-    Gui, Add, Text, x118 y166 w288 h16, Accounts\Sorted\{group}\XML
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Text, x48 y188 w70 h16, JSON out
-    Gui, Font, s8 c%accent%, Segoe UI
-    Gui, Add, Text, x118 y188 w288 h16, Accounts\Sorted\{group}\JSON
-    Gui, Font, s8 c%muted%, Segoe UI
-    Gui, Add, Text, x48 y216 w360 h24, Preview first if unsure. Move permanently removes files from Saved.
+    Gui, Add, Progress, x30 y236 w424 h1 c%border% Background%border% Disabled, 100
+    Gui, Font, s8 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x30 y248 w424 h40 BackgroundTrans, Run Preview first if unsure. Copy keeps original files in Saved; Move permanently removes matched XML and JSON files from active folders.
 
-    Gui, Font, s8 c%muted%, Segoe UI
-    Gui, Add, GroupBox, x436 y84 w392 h168 c%muted%, Actions
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Button, x542 y110 w180 h24 gPreviewSort, Preview
-    Gui, Add, Button, x542 y146 w180 h24 gApplySort, Copy
-    Gui, Font, s7 c%muted%, Segoe UI
-    Gui, Add, Text, x542 y172 w180 h14 Center, Keeps originals in Saved
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Button, x542 y194 w180 h24 gMoveSort, Move
-    Gui, Font, s7 c%muted%, Segoe UI
-    Gui, Add, Text, x542 y220 w180 h14 Center, Removes from Saved
+    Gui, Add, Progress, x472 y48 w1 h292 c%border% Background%border% Disabled, 100
+
+    Ui_AddSectionHeader("1", 490, 48, 340, "ACTIONS", "4ADE80")
+    Gui, Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Button, x540 y78 w240 h30 gPreviewSort BackgroundTrans, Preview
+    Gui, Font, s8 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x500 y112 w320 h16 Center BackgroundTrans, Dry-run - checks matches without modifying files
+    Gui, Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Button, x540 y142 w240 h30 vApplySortBtn gApplySort BackgroundTrans, Copy
+    Gui, Font, s8 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x500 y176 w320 h16 Center BackgroundTrans, Keeps originals in Accounts\Saved
+    Gui, Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Button, x540 y206 w240 h30 vMoveSortBtn gMoveSort BackgroundTrans, Move
+    Gui, Font, s8 Norm cE5A0A0, Segoe UI
+    Gui, Add, Text, x500 y240 w320 h16 Center BackgroundTrans, Permanently removes originals from Saved
 
     ; Shared bottom chrome
     Gui, Tab
-    Gui, Font, s9 c%text%, Segoe UI
-    Gui, Add, Text, x12 y344 w200 h18 vPreviewTitle, Results
-    Gui, Font, s7 c%muted%, Segoe UI
-    Gui, Add, Text, x580 y346 w268 h14 Right vPreviewHint,
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Edit, x12 y362 w836 h90 vLogBox ReadOnly -Wrap +VScroll Background%inputBg% c%text%, Ready.
+    Ui_AddSectionHeader("1", 16, 372, 828, "RESULTS", "E5E9F0")
+    Gui, Font, s8 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x580 y372 w264 h14 Right BackgroundTrans vPreviewHint,
+    Gui, Font, s9 Norm c%text%, Consolas
+    Gui, Add, Edit, x16 y392 w828 h100 -E0x200 vLogBox ReadOnly -Wrap +VScroll Background%inputBg% c%text%, Ready.
+    Ui_AddInputFrame("1", 16, 392, 828, 100)
 
-    Gui, Font, s8 c%text%, Segoe UI
-    Gui, Add, Text, x12 y462 w420 h14 vProgressText, Ready.
-    Gui, Add, Progress, x12 y480 w660 h8 vActionProgress Range0-100 c%accent% Background%border%, 0
-    Gui, Add, Button, x688 y462 w76 h26 vClearLogBtn gClearLog, Clear
-    Gui, Add, Button, x770 y462 w78 h26 vCloseGuiBtn gCloseGui, Close
+    Gui, Add, Progress, x16 y502 w828 h1 c%border% Background%border% Disabled, 100
+    Gui, Font, s8 Norm c%muted%, Segoe UI
+    Gui, Add, Text, x16 y512 w640 h16 BackgroundTrans vProgressText, Ready.
+    Gui, Add, Progress, x16 y532 w640 h6 vActionProgress Range0-100 c%accent% Background%inputBg%, 0
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, Button, x672 y512 w80 h28 vClearLogBtn gClearLog BackgroundTrans, Clear
+    Gui, Add, Button, x760 y512 w84 h28 vCloseGuiBtn gCloseGui BackgroundTrans, Close
 
-    Gui, Show, w860 h512, XML Account Manager
+    Gui, +HwndhXmlMain
+    Ui_ApplyDarkTheme("1")
+    Ui_SetButtonAccent("1", "ApplyRenameBtn", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
+    Ui_SetButtonAccent("1", "ApplySortBtn", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
+    Ui_SetButtonAccent("1", "MoveSortBtn", 0x6E2A2A, 0x873434, 0x572020, 0xA84646, 0xC45858)
+    Gui, Show, w860 h554, XML Account Manager
     XM_ChipSeq := []
     XM_RefreshChipList()
     XM_UpdateSortRangeControls()
@@ -550,6 +602,10 @@ XM_RefreshSummary(updateLog := true) {
     GuiControl,, MetricJson, % accounts.Length()
     GuiControl,, MetricXml, %xmlTotal%
     GuiControl,, MetricMissing, %missing%
+    missCol := (missing > 0) ? "FF5522" : "95A1A8"
+    Gui, Font, s15 Bold c%missCol%, Segoe UI
+    GuiControl, Font, MetricMissing
+    Gui, Font, s9 Norm cE7ECEF, Segoe UI
     GuiControl,, MetricReady, %ready96%
     GuiControl,, MetricLow, %p1_13%
     GuiControl,, MetricMid, %p14_95%
