@@ -30,6 +30,7 @@ SendMode Input
 #Include ChooseColors.ahk
 #Include DropDownColor.ahk
 #Include SpecialEvent.ahk
+#Include BattleCatalog.ahk
 #Include MumuHelper.ahk
 #Include Utils.ahk
 #Include AccountMetadata.ahk

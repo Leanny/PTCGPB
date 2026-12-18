@@ -662,6 +662,39 @@ AccountMetadata_ApplySpecialMissionXFlag(instance, fileName, accountMeta := "") 
     return AccountMetadata_SaveAccount(instance, fileName, accountMeta)
 }
 
+AccountMetadata_MarkSoloBattlesCleared(instance, fileName, clearedIds, filePath := "") {
+    if (!IsObject(clearedIds))
+        return true
+    accountMeta := AccountMetadata_Get(instance, fileName, filePath)
+    if (!IsObject(accountMeta))
+        return false
+
+    existing := IsObject(accountMeta["clearedSoloBattles"]) ? accountMeta["clearedSoloBattles"] : []
+    seen := {}
+    merged := []
+    for _, bid in existing {
+        bid := Trim(bid)
+        if (bid != "" && !seen.HasKey(bid)) {
+            seen[bid] := true
+            merged.Push(bid)
+        }
+    }
+    added := 0
+    for _, bid in clearedIds {
+        bid := Trim(bid)
+        if (bid != "" && !seen.HasKey(bid)) {
+            seen[bid] := true
+            merged.Push(bid)
+            added++
+        }
+    }
+    if (added = 0 && IsObject(accountMeta["clearedSoloBattles"]))
+        return true
+
+    accountMeta["clearedSoloBattles"] := merged
+    return AccountMetadata_SaveAccount(instance, fileName, accountMeta)
+}
+
 AccountMetadata_ClearSpecialEventsEverywhere() {
     changed := 0
     accountDir := AccountMetadata_AccountDir()
@@ -959,6 +992,7 @@ AccountMetadata_NewAccount(instance, fileName) {
     account["createdAt"] := "0"
     account["lastRenamedAt"] := "0"
     account["claimedShopPacks"] := []
+    account["clearedSoloBattles"] := []
     account["lastShopClaimAttempt"] := "0"
     account["lastPackPulled"] := 0
     account["lastSpecialPackPulled"] := "0"
@@ -1283,6 +1317,7 @@ AccountMetadata_ParseAccount(accountJson) {
     account["createdAt"] := AccountMetadata_NormalizeCreatedAt(AccountMetadata_ParseString(accountJson, "createdAt", AccountMetadata_ParseNumber(accountJson, "createdAt", account["createdAt"])))
     account["lastRenamedAt"] := AccountMetadata_NormalizeCreatedAt(AccountMetadata_ParseString(accountJson, "lastRenamedAt", AccountMetadata_ParseNumber(accountJson, "lastRenamedAt", account["lastRenamedAt"])))
     account["claimedShopPacks"] := AccountMetadata_ParseStringArray(accountJson, "claimedShopPacks")
+    account["clearedSoloBattles"] := AccountMetadata_ParseStringArray(accountJson, "clearedSoloBattles")
     account["lastShopClaimAttempt"] := AccountMetadata_ParseString(accountJson, "lastShopClaimAttempt", AccountMetadata_ParseNumber(accountJson, "lastShopClaimAttempt", 0))
     account["lastPackPulled"] := AccountMetadata_ParseString(accountJson, "lastPackPulled", AccountMetadata_ParseNumber(accountJson, "lastPackPulled", 0))
     if (account["lastPackPulled"] = "" || account["lastPackPulled"] = "0")
@@ -1405,6 +1440,17 @@ AccountMetadata_SerializeAccount(account, indent := "") {
             if (A_Index > 1)
                 json .= ", "
             json .= """" . AccountMetadata_Escape(claimedShopPacks[A_Index]) . """"
+        }
+        json .= "]"
+    }
+    clearedSoloBattles := account["clearedSoloBattles"]
+    if (IsObject(clearedSoloBattles) && clearedSoloBattles.MaxIndex() != "") {
+        AccountMetadata_AppendComma(json, firstField)
+        json .= "      ""clearedSoloBattles"": ["
+        Loop, % clearedSoloBattles.MaxIndex() {
+            if (A_Index > 1)
+                json .= ", "
+            json .= """" . AccountMetadata_Escape(clearedSoloBattles[A_Index]) . """"
         }
         json .= "]"
     }
@@ -1606,6 +1652,25 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount) {
         baseAccount["lastRenamedAt"] := patchAccount["lastRenamedAt"]
     if (IsObject(patchAccount["claimedShopPacks"]) && patchAccount["claimedShopPacks"].MaxIndex() != "")
         baseAccount["claimedShopPacks"] := patchAccount["claimedShopPacks"]
+    if (IsObject(patchAccount["clearedSoloBattles"]) && patchAccount["clearedSoloBattles"].MaxIndex() != "") {
+        mergedSolo := []
+        seenSolo := {}
+        if (IsObject(baseAccount["clearedSoloBattles"])) {
+            for _, bid in baseAccount["clearedSoloBattles"] {
+                if (bid != "" && !seenSolo.HasKey(bid)) {
+                    seenSolo[bid] := true
+                    mergedSolo.Push(bid)
+                }
+            }
+        }
+        for _, bid in patchAccount["clearedSoloBattles"] {
+            if (bid != "" && !seenSolo.HasKey(bid)) {
+                seenSolo[bid] := true
+                mergedSolo.Push(bid)
+            }
+        }
+        baseAccount["clearedSoloBattles"] := mergedSolo
+    }
     if (patchAccount["lastShopClaimAttempt"] != "" && patchAccount["lastShopClaimAttempt"] != "0")
         baseAccount["lastShopClaimAttempt"] := patchAccount["lastShopClaimAttempt"]
     if (patchAccount["lastPackPulled"] != "" && patchAccount["lastPackPulled"] != "0")
