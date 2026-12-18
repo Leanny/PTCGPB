@@ -149,17 +149,11 @@ TerminateHelper() {
 
 ParsePackResultOutput(output) {
     output := StrReplace(output, "`r")
-    output := Trim(output, "`n ")
-    lines := StrSplit(output, "`n")
-    parsedLines := []
-    for _, line in lines {
-        line := Trim(line)
-        if (line != "")
-            parsedLines.Push(line)
-    }
-    lines := parsedLines
-
-    if (lines.Length() < 4)
+    output := Trim(output, "`n")
+    if (Trim(output) = "")
+        return false
+    rawLines := StrSplit(output, "`n")
+    if (rawLines.Length() < 4)
         return false
 
     pulls := []
@@ -170,30 +164,41 @@ ParsePackResultOutput(output) {
     raw_msg := ""
 
     idx := 1
-    while (idx + 2 <= lines.Length()) {
+    while (idx <= rawLines.Length()) {
+        while (idx <= rawLines.Length() && Trim(rawLines[idx]) = "")
+            idx++
+        if (idx + 3 > rawLines.Length())
+            break
+
+        cardsLine := Trim(rawLines[idx])
+        pullPack := Trim(rawLines[idx + 1])
+        rarityLine := Trim(rawLines[idx + 2])
+        shinedustLine := Trim(rawLines[idx + 3])
+
         pullCards := []
-        for _, val in StrSplit(lines[idx], ",") {
+        for _, val in StrSplit(cardsLine, ",") {
             card := Trim(val)
             if (card != "")
                 pullCards.Push(card)
         }
 
-        pullPack := Trim(lines[idx + 1])
-
         pullRarity := []
-        for _, val in StrSplit(lines[idx + 2], ",") {
-            pullRarity.Push(Trim(val) + 0)
+        for _, val in StrSplit(rarityLine, ",") {
+            rTok := Trim(val)
+            if (rTok != "")
+                pullRarity.Push(rTok + 0)
         }
 
         if (pullCards.Length() = 0 || pullRarity.Length() = 0)
             break
 
-        pullShinedust := lines[idx + 3] + 0
+        pullShinedust := shinedustLine + 0
         shinedust += pullShinedust
 
-        pullRaw := lines[idx] . "`n" . lines[idx + 1] . "`n" . lines[idx + 2] . "`n" . lines[idx + 3]
+        pullRaw := cardsLine . "`n" . pullPack . "`n" . rarityLine . "`n" . shinedustLine
         pulls.Push({ cards: pullCards, pack: pullPack, rarity: pullRarity, shinedust: pullShinedust, raw: pullRaw })
-        packNames.Push(pullPack)
+        if (pullPack != "")
+            packNames.Push(pullPack)
 
         for _, card in pullCards
             cards.Push(card)
@@ -247,7 +252,7 @@ UpdatePackCountAfterOpening(defaultOpenedPacks := 1) {
     global session
 
     expectedOpenedPacks := session.get("expectedPackOpenCount") + 0
-    if (expectedOpenedPacks >= 1 && expectedOpenedPacks <= 10)
+    if (expectedOpenedPacks >= 1 && expectedOpenedPacks <= 20)
         defaultOpenedPacks := expectedOpenedPacks
     session.set("expectedPackOpenCount", 1)
 
@@ -259,7 +264,7 @@ UpdatePackCountAfterOpening(defaultOpenedPacks := 1) {
         session.set("accountOpenPacks", oldPackCount + defaultOpenedPacks)
     } else {
         packDelta := newPackCount - oldPackCount
-        if (packDelta >= 1 && packDelta <= 10)
+        if (packDelta >= 1 && packDelta <= 20)
             openedPackCount := packDelta
 
         session.set("accountOpenPacks", newPackCount)

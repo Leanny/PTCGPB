@@ -189,6 +189,7 @@ needlesDict.Add(new Needle("Pack_ReadyForOpenPack", "Pack", new Coordinate(198, 
 needlesDict.Add(new Needle("Pack_ReadyForOpenPack2", "Trace", new Coordinate(127, 276, 140, 284)))
 needlesDict.Add(new Needle("Pack_NextButtonAfterOpenPack", "Next", new Coordinate(131, 74, 140, 84)))
 needlesDict.Add(new Needle("Next2", "Next2", new Coordinate(131, 74, 140, 84)))  ; ------------------------------ Finding
+needlesDict.Add(new Needle("NextPromo", "NextPromo", new Coordinate(131, 74, 140, 84)))
 needlesDict.Add(new Needle("Pack_BackButtonInSelectPackScreen", "ConfirmPack", new Coordinate(127, 462, 137, 475)))
 needlesDict.Add(new Needle("Pack_AnimationToReadyOpenPack", "Skip2", new Coordinate(235, 492, 250, 510)))
 needlesDict.Add(new Needle("Pack_NotEnoughItemsForOpenPack", "notenoughitems", new Coordinate(92, 294, 115, 312)))
