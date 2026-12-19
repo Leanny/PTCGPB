@@ -948,6 +948,64 @@ AccountEligibility_InjectPackEligible(accountMeta, method) {
     return AccountEligibility_HoursSince(lastPackPulled) >= 24
 }
 
+AccountEligibility_SoloBattlesEligibleWithContext(accountMeta, cfg, cat, targets) {
+    if (IsObject(cfg) && cfg.requireBT && !AccountMetadata_HasBT(accountMeta))
+        return false
+
+    if (!IsObject(cat) || !cat.ok || BattleCatalog_IsAllExpired(cat))
+        return true
+
+    if (!IsObject(targets) || targets.Length() = 0)
+        return false
+
+    clearedSet := {}
+    if (IsObject(accountMeta) && IsObject(accountMeta["clearedSoloBattles"])) {
+        for _, bid in accountMeta["clearedSoloBattles"] {
+            bid := Trim(bid)
+            if (bid != "")
+                clearedSet[bid] := true
+        }
+    }
+
+    expiredIds := BattleConfig_GetExpiredBattleMap(cat)
+    reachable := clearedSet.Clone()
+    changed := true
+    while (changed) {
+        changed := false
+        for _, t in targets {
+            b := IsObject(t) ? t.battle : ""
+            if (!IsObject(b) || b.kind = "event")
+                continue
+            bid := b.battleId
+            if (bid = "" || reachable.HasKey(bid))
+                continue
+            prereqsOk := true
+            if (IsObject(b.openConditions)) {
+                for _, reqId in b.openConditions {
+                    if (cat.byId.HasKey(reqId) && !expiredIds.HasKey(reqId) && !reachable.HasKey(reqId)) {
+                        prereqsOk := false
+                        break
+                    }
+                }
+            }
+            if (prereqsOk) {
+                if (!clearedSet.HasKey(bid))
+                    return true
+                reachable[bid] := true
+                changed := true
+            }
+        }
+    }
+    return false
+}
+
+AccountEligibility_SoloBattlesEligible(accountMeta) {
+    cfg := BattleConfig_Load()
+    cat := BattleCatalog_Load()
+    targets := (IsObject(cat) && cat.ok) ? BattleConfig_GetTargetBattles(cfg, cat) : ""
+    return AccountEligibility_SoloBattlesEligibleWithContext(accountMeta, cfg, cat, targets)
+}
+
 AccountEligibility_IsEligible(instance, fileName, filePath, accountMeta := "") {
     global botConfig
 
@@ -974,6 +1032,9 @@ AccountEligibility_IsEligible(instance, fileName, filePath, accountMeta := "") {
 
     if (method = "Battle Tutorial")
         return !AccountEligibility_FlagIsSet(accountMeta, "BT")
+
+    if (method = "Solo Battles")
+        return AccountEligibility_SoloBattlesEligible(accountMeta)
 
     packCount := accountMeta["packCount"] + 0
     if (method = "Inject Wonderpick 96P+" && packCount > 0 && packCount < (botConfig.get("injectWonderpickMinPacks") + 0))
@@ -1050,22 +1111,128 @@ AccountManager_CarddbSupportsClaimSpecialPack(helperPath) {
 ; CreateAccountList - Create account queue list for injection
 ; Note: This is a large function (300+ lines) included in full for completeness
 ;-------------------------------------------------------------------------------
+CreateAccountList_SoloBattleStamp() {
+    iniPath := BattleConfig_Path()
+    iniSig := "none"
+    if (iniPath != "" && FileExist(iniPath)) {
+        FileGetTime, mtime, %iniPath%, M
+        FileGetSize, fsize, %iniPath%
+        iniSig := mtime . "|" . fsize
+    }
+    catPath := BattleCatalog_Path()
+    catSig := "none"
+    if (catPath != "" && FileExist(catPath)) {
+        FileGetTime, cmtime, %catPath%, M
+        FileGetSize, cfsize, %catPath%
+        catSig := cmtime . "|" . cfsize
+    }
+    return "Solo Battles|" . iniSig . "|" . catSig
+}
+
+CreateAccountList_WriteText(path, content) {
+    f := FileOpen(path, "w")
+    if (!IsObject(f))
+        return false
+    f.Write(content)
+    f.Close()
+    return true
+}
+
+CreateAccountList_BuildSoloBattles(instance, saveDir, outputTxt, outputTxt_current, lastGeneratedFile) {
+    global botConfig
+
+    hScheduleLock := CreateAccountListSchedule_AcquireLock(0, instance)
+    if (!hScheduleLock) {
+        LogError("Could not acquire schedule lock for instance " . instance)
+        return false
+    }
+
+    cfg := BattleConfig_Load()
+    cat := BattleCatalog_Load()
+    targets := (IsObject(cat) && cat.ok) ? BattleConfig_GetTargetBattles(cfg, cat) : ""
+    sortMethod := botConfig.get("injectSortMethod")
+
+    totalCount := 0
+    eligibleCount := 0
+    sortBuf := ""
+
+    Loop, Files, %saveDir%\*.xml, F
+    {
+        totalCount++
+        meta := AccountMetadata_Get(instance, A_LoopFileName, A_LoopFileFullPath)
+        if (!AccountEligibility_SoloBattlesEligibleWithContext(meta, cfg, cat, targets))
+            continue
+
+        eligibleCount++
+        if (sortMethod = "PacksAsc" || sortMethod = "PacksDesc") {
+            packs := IsObject(meta) ? (meta["packCount"] + 0) : 0
+            sortKey := Format("{:08d}", packs)
+        } else if (sortMethod = "LastLoginAsc") {
+            ll := IsObject(meta) ? meta["lastLoggedIn"] : ""
+            sortKey := (ll != "" && ll != "0") ? ll : "00000000000000"
+        } else {
+            sortKey := A_LoopFileTimeModified
+        }
+        sortBuf .= (sortBuf != "" ? "`n" : "") . sortKey . "|" . A_LoopFileName
+    }
+
+    if (sortBuf != "") {
+        if (sortMethod = "ModifiedDesc" || sortMethod = "PacksDesc")
+            Sort, sortBuf, R
+        else
+            Sort, sortBuf
+    }
+
+    outContent := ""
+    if (sortBuf != "") {
+        Loop, Parse, sortBuf, `n, `r
+        {
+            line := A_LoopField
+            if (line = "")
+                continue
+            pipePos := InStr(line, "|")
+            if (pipePos > 0)
+                outContent .= SubStr(line, pipePos + 1) . "`r`n"
+        }
+    }
+
+    CreateAccountList_WriteText(outputTxt, outContent)
+    CreateAccountList_WriteText(outputTxt_current, outContent)
+    CreateAccountList_WriteText(lastGeneratedFile, A_Now)
+    CreateAccountListSchedule_ReleaseLock(hScheduleLock)
+
+    LogInfo("Solo Battles schedule built | instance=" . instance . " | eligible=" . eligibleCount . " | total=" . totalCount)
+    return true
+}
+
 CreateAccountList(instance) {
     prof := Prof_Scope(A_ThisFunc)
     global botConfig
 
-    ; Clean up stale used accounts first (skipped for Rename — used accounts stay eligible)
-    if (botConfig.get("deleteMethod") != "Rename Account" && botConfig.get("deleteMethod") != "Claim Shop Packs" && botConfig.get("deleteMethod") != "Battle Tutorial")
+    ; Clean up stale used accounts first (skipped for maintenance/solo modes - used accounts stay eligible)
+    if (botConfig.get("deleteMethod") != "Rename Account" && botConfig.get("deleteMethod") != "Claim Shop Packs" && botConfig.get("deleteMethod") != "Battle Tutorial" && botConfig.get("deleteMethod") != "Solo Battles")
         CleanupUsedAccounts()
 
     saveDir := A_ScriptDir "\..\Accounts\Saved\" . instance
     outputTxt := saveDir . "\list.txt"
     outputTxt_current := saveDir . "\list_current.txt"
     lastGeneratedFile := saveDir . "\list_last_generated.txt"
+    methodStampFile := saveDir . "\list_method.txt"
+
+    curStamp := (botConfig.get("deleteMethod") = "Solo Battles") ? CreateAccountList_SoloBattleStamp() : botConfig.get("deleteMethod")
+    savedStamp := ""
+    if (FileExist(methodStampFile)) {
+        FileRead, savedStamp, %methodStampFile%
+        savedStamp := Trim(savedStamp, "`r`n`t ")
+    }
+    methodChanged := (savedStamp != curStamp)
 
     ; Check if we need to regenerate the lists
     needRegeneration := false
     forceRegeneration := false
+
+    if (methodChanged)
+        needRegeneration := true
 
     ; First check: Do list files exist and are they not empty?
     if (!FileExist(outputTxt) || !FileExist(outputTxt_current)) {
@@ -1102,13 +1269,19 @@ CreateAccountList(instance) {
             regenerationInterval := 60  ; in minutes
             if (timeDiff > regenerationInterval || !lastGenTime) {
                 needRegeneration := true
-            } else {
+            } else if (!methodChanged && !needRegeneration) {
                 return
             }
         }
     }
 
     if (!needRegeneration) {
+        return
+    }
+
+    if (botConfig.get("deleteMethod") = "Solo Battles") {
+        if (CreateAccountList_BuildSoloBattles(instance, saveDir, outputTxt, outputTxt_current, lastGeneratedFile))
+            CreateAccountList_WriteText(methodStampFile, curStamp)
         return
     }
 
@@ -1142,7 +1315,7 @@ CreateAccountList(instance) {
         command .= " --spend-hourglass"
     if (botConfig.get("forceInjectAccounts") && InStr(botConfig.get("deleteMethod"), "Inject"))
         command .= " --force-inject"
-    if (forceRegeneration && botConfig.get("deleteMethod") != "Rename Account" && botConfig.get("deleteMethod") != "Claim Shop Packs" && botConfig.get("deleteMethod") != "Battle Tutorial")
+    if (forceRegeneration && botConfig.get("deleteMethod") != "Rename Account" && botConfig.get("deleteMethod") != "Claim Shop Packs" && botConfig.get("deleteMethod") != "Battle Tutorial" && botConfig.get("deleteMethod") != "Solo Battles")
         command .= " --force-clear-used"
 
     hScheduleLock := CreateAccountListSchedule_AcquireLock(0, instance)
@@ -1154,4 +1327,6 @@ CreateAccountList(instance) {
     CreateAccountListSchedule_ReleaseLock(hScheduleLock)
     if (ErrorLevel)
         LogError("carddb schedule-accounts failed for instance " . instance)
+    else
+        CreateAccountList_WriteText(methodStampFile, curStamp)
 }

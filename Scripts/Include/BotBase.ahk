@@ -14,7 +14,6 @@ pToken := Gdip_Startup()
 ;#Include %A_ScriptDir%\Include\Recorder.ahk
 #Include Packs.ahk
 #Include RarityBorder.ahk
-#Include SpecialEvent.ahk
 #Include HourglassSpend.ahk
 #Include BotAccountMeta.ahk
 #Include BotAccountRename.ahk
