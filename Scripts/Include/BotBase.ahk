@@ -25,6 +25,7 @@ pToken := Gdip_Startup()
 #Include BotWonderPick.ahk
 #Include BotShopPackPurchase.ahk
 #Include BotBattleTutorial.ahk
+#Include BotSoloBattles.ahk
 #Include RapidOcrSetup.ahk
 #Include MaskMatch.ahk
 #Include BotTutorial.ahk
@@ -119,7 +120,7 @@ if (stopAfterRunPending = 1) {
 
 originalDeleteMethod := botConfig.get("deleteMethod")
 if (MigrateDeleteMethod(originalDeleteMethod) != originalDeleteMethod) {
-    validMethods := "Create Bots (13P)|Inject 13P+|Inject Wonderpick 96P+|Inject Rewards|Rename Account|Claim Shop Packs|Battle Tutorial"
+    validMethods := "Create Bots (13P)|Inject 13P+|Inject Wonderpick 96P+|Inject Rewards|Rename Account|Claim Shop Packs|Battle Tutorial|Solo Battles"
     if (!InStr(validMethods, originalDeleteMethod)) {
         botConfig.set("deleteMethod", "Create Bots (13P)", "General")
         botConfig.saveConfigToSettings("General")
@@ -247,7 +248,7 @@ if(botConfig.get("slowMotion")) {
 } else {
     session.set("setSpeed", 3) ;always 1x/3x
 }
-if(InStr(botConfig.get("deleteMethod"), "Inject") || botConfig.get("deleteMethod") = "Rename Account" || botConfig.get("deleteMethod") = "Claim Shop Packs" || botConfig.get("deleteMethod") = "Battle Tutorial")
+if(InStr(botConfig.get("deleteMethod"), "Inject") || botConfig.get("deleteMethod") = "Rename Account" || botConfig.get("deleteMethod") = "Claim Shop Packs" || botConfig.get("deleteMethod") = "Battle Tutorial" || botConfig.get("deleteMethod") = "Solo Battles")
     session.set("injectMethod", true)
 
 startPackList := ""
@@ -602,6 +603,39 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             session.set("VRAMUsage", GetVRAMByScriptName(session.get("scriptName")))
             CreateStatusMessage(generateStatusText(), "AvgRuns", 0, 605, false, true)
             LogInfo("Run finished | battle tutorial | account=" . session.get("accountFileName"))
+            SendMetadataToPTCGPB(session.get("packsThisRun"))
+            continue
+        }
+        if(botConfig.get("deleteMethod") = "Solo Battles") {
+            soloBattlesDone := BotSoloBattles_Run()
+            if (soloBattlesDone) {
+                LogInfo("Solo Battles completed | account=" . session.get("accountFileName"))
+                if (session.get("injectMethod") && session.get("loadedAccount")) {
+                    MarkAccountAsClaimed()
+                    session.set("loadedAccount", false)
+                }
+            } else {
+                LogWarn("Solo Battles incomplete - account remains eligible | account=" . session.get("accountFileName"))
+                session.set("loadedAccount", false)
+                ClearLoadedAccountRecovery()
+            }
+            clearLastActivityEpoch(session.get("scriptName"))
+            now := A_NowUTC
+            IniWrite, %now%, % session.get("scriptIniFile"), Metrics, LastEndTimeUTC
+            EnvSub, now, 1970, seconds
+            IniWrite, %now%, % session.get("scriptIniFile"), Metrics, LastEndEpoch
+            session.set("rerolls", session.get("rerolls") + 1)
+            session.set("rerolls_local", session.get("rerolls_local") + 1)
+            IniWrite, % session.get("rerolls"), % session.get("scriptIniFile"), Metrics, rerolls
+            totalSeconds := Round((A_TickCount - session.get("rerollStartTime")) / 1000)
+            totalSeconds_local := Round((A_TickCount - session.get("rerollStartTime_local")) / 1000)
+            session.set("avgtotalSeconds", Round(totalSeconds_local / session.get("rerolls_local")))
+            session.set("aminutes", Floor(session.get("avgtotalSeconds") / 60))
+            session.set("aseconds", Mod(session.get("avgtotalSeconds"), 60))
+            updateTotalTime()
+            session.set("VRAMUsage", GetVRAMByScriptName(session.get("scriptName")))
+            CreateStatusMessage(generateStatusText(), "AvgRuns", 0, 605, false, true)
+            LogInfo("Run finished | solo battles | account=" . session.get("accountFileName"))
             SendMetadataToPTCGPB(session.get("packsThisRun"))
             continue
         }
@@ -1887,7 +1921,9 @@ Gdip_ImageSearch_wbb(pBitmapHaystack,pNeedle,ByRef OutputList=""
 }
 
 PopulateMetadata() {
-    GetHistoryOfAccount()
+    global botConfig
+    if (botConfig.get("deleteMethod") != "Solo Battles")
+        GetHistoryOfAccount()
     EnsureAccountLanguageMetadata()
     GetAccountCreationDate()
     GetAccountInfo()

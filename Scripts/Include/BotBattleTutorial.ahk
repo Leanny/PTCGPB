@@ -141,7 +141,7 @@ BTT_Drag(wx1, wy1, wx2, wy2, durMs) {
 ; ErrorCheckInScreen minus Common_Error_NoBackground_1Button. That needle
 ; is a flat blue patch and matches tutorial UI that is not an error.
 BTT_ErrorCheck(pBitmap) {
-    global needlesDict, errorImageList, errorFuncList, interceptProc
+    global needlesDict, errorImageList, errorFuncList, interceptProc, g_lastErrorPopupTick, g_lastErrorPopupName
     if (interceptProc)
         return
     imagePath := A_ScriptDir . "\Needles\"
@@ -161,6 +161,8 @@ BTT_ErrorCheck(pBitmap) {
             vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
                 , needleObj.coords.endX, needleObj.coords.endY, 20, vPosXY)
         if (vRet = 1) {
+            g_lastErrorPopupTick := A_TickCount
+            g_lastErrorPopupName := value
             LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
             errorFuncList[value].Call()
         }
