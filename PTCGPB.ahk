@@ -238,7 +238,7 @@ UpdateHourglassPackCountVisibility(deleteMethod := "") {
     }
 
     GuiControlGet, spendHourGlassChecked, , ui_spendHourGlass
-    packCountVisibleBool := (spendHourGlassChecked && deleteMethod != "Create Bots (13P)" && deleteMethod != "Inject Rewards" && deleteMethod != "Rename Account" && deleteMethod != "Claim Shop Packs" && deleteMethod != "Battle Tutorial")
+    packCountVisibleBool := (spendHourGlassChecked && deleteMethod != "Create Bots (13P)" && deleteMethod != "Inject Rewards" && deleteMethod != "Rename Account" && deleteMethod != "Claim Shop Packs" && deleteMethod != "Battle Tutorial" && deleteMethod != "Solo Battles")
     packCountVisible := packCountVisibleBool ? "Show" : "Hide"
     tenPackVisible := (spendHourGlassChecked && deleteMethod = "Inject 13P+") ? "Show" : "Hide"
     GuiControl, %tenPackVisible%, ui_hourglassTenPackOpening
@@ -391,7 +391,9 @@ NextStep:
         defaultDelete := 5
     else if (botMethod = "Battle Tutorial")
         defaultDelete := 6
-    Gui, Add, DropDownList, vui_deleteMethod gdeleteSettings choose%defaultDelete% x16 y236 w238 Background15171B cWhite, Create Bots (13P)|Inject 13P+|Inject Wonderpick 96P+|Inject Rewards|Rename Account|Battle Tutorial
+    else if (botMethod = "Solo Battles")
+        defaultDelete := 7
+    Gui, Add, DropDownList, vui_deleteMethod gdeleteSettings choose%defaultDelete% x16 y236 w238 Background15171B cWhite, Create Bots (13P)|Inject 13P+|Inject Wonderpick 96P+|Inject Rewards|Rename Account|Battle Tutorial|Solo Battles
 
     botY_minPacks := 268
     botY_pack := 296
@@ -418,7 +420,7 @@ NextStep:
 
     Gui, Add, Checkbox, % (botConfig.get("packMethod") ? "Checked" : "") " vui_packMethod x16 y" . botY_pack . " w238 h20 cD8DEE9" . (minPacksVisible ? "" : " Hidden"), % dict["Txt_packMethod"]
     Gui, Add, Checkbox, % (botConfig.get("openExtraPack") ? "Checked" : "") " vui_openExtraPack gopenExtraPackSettings x16 y" . botY_open . " w238 h20 cD8DEE9" . ((botMethod = "Inject Wonderpick 96P+" || botMethod = "Inject 13P+") ? "" : " Hidden"), % dict["Txt_openExtraPack"]
-    hourglassSpendUiHidden := (botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial") ? " Hidden" : ""
+    hourglassSpendUiHidden := (botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial" || botMethod = "Solo Battles") ? " Hidden" : ""
     hourglassPackCountVisible := (hourglassSpendUiHidden = "" && botConfig.get("spendHourGlass"))
     hourglassPackCountUiHidden := hourglassPackCountVisible ? "" : " Hidden"
     hourglassTenPackUiHidden := (botMethod != "Inject 13P+" || !botConfig.get("spendHourGlass")) ? " Hidden" : ""
@@ -449,6 +451,11 @@ NextStep:
     Gui, Add, Text, % "vui_ShopPackText x16 y271 w86 cD0D0D0" . shopPackUiHidden, Select Pack
     Gui, Add, Button, % "vui_ShopPackButton gShowShopPackSelection x106 y267 w148 h24 BackgroundTrans" . shopPackUiHidden, Loading...
     UpdateShopPackButtonText()
+
+    soloBattleUiHidden := (botMethod = "Solo Battles") ? "" : " Hidden"
+    Gui, Add, Text, % "vui_BattleMgrText x16 y271 w86 cD0D0D0" . soloBattleUiHidden, Battle Plan
+    Gui, Add, Button, % "vui_BattleMgrButton gOpenBattleManager x106 y267 w148 h24 BackgroundTrans" . soloBattleUiHidden, Loading...
+    UpdateBattleMgrButtonText()
 
     Gui, Add, Text, x16 y271 w112 cD0D0D0 vui_AccountNameText, % GuiLabel(dict["Txt_AccountName"])
     Gui, Add, Edit, vui_AccountName x134 y268 w120 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainAccName cWhite Center, % botConfig.get("AccountName")
@@ -747,7 +754,7 @@ deleteSettings:
         Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
         Ui_SetHwndsVisible("1", g_frameWaitTime, false)
-    } else if (curDeleteMethod = "Battle Tutorial") {
+    } else if (curDeleteMethod = "Battle Tutorial" || curDeleteMethod = "Solo Battles") {
         GuiControl, Hide, ui_FriendID
         Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
@@ -772,6 +779,12 @@ deleteSettings:
     shopPackVisible := (curDeleteMethod = "Claim Shop Packs") ? "Show" : "Hide"
     GuiControl, %shopPackVisible%, ui_ShopPackText
     GuiControl, %shopPackVisible%, ui_ShopPackButton
+
+    soloBattleVisible := (curDeleteMethod = "Solo Battles") ? "Show" : "Hide"
+    GuiControl, %soloBattleVisible%, ui_BattleMgrText
+    GuiControl, %soloBattleVisible%, ui_BattleMgrButton
+    if (curDeleteMethod = "Solo Battles")
+        UpdateBattleMgrButtonText()
 
     if (curDeleteMethod != "Inject Wonderpick 96P+") {
         GuiControl,, ui_runMain, 0
@@ -1305,6 +1318,15 @@ CancelPackSelection:
 return
 
 ; =================== UI - Shop Pack Selection(Claim Shop Packs, New Window) ===================
+
+UpdateBattleMgrButtonText() {
+    buttonText := BattleConfig_GetSummaryLabel()
+    if (StrLen(buttonText) > 22)
+        buttonText := SubStr(buttonText, 1, 19) . "..."
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    GuiControl, 1:, ui_BattleMgrButton, %buttonText%
+    GuiControl, 1:Font, ui_BattleMgrButton
+}
 
 UpdateShopPackButtonText() {
     global botConfig, dict, session
@@ -1976,6 +1998,8 @@ ShowToolsAndSystemSettings:
     Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("wonderpickForEventMissions") ? "Checked" : "") " vui_wonderpickForEventMissions_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Wonderpick
     yPos += 25
     Gui, ToolsAndSystemSelect:Add, Button, x%col1X% y%yPos% w%col1W% h24 gOpenSpecialEventManager BackgroundTrans, Manage Special Events
+    yPos += 28
+    Gui, ToolsAndSystemSelect:Add, Button, x%col1X% y%yPos% w%col1W% h24 gOpenBattleManager BackgroundTrans, Manage Solo Battles
     yPos += 31
     yPos += 10
 
@@ -2224,6 +2248,16 @@ OpenSpecialEventManager:
     LogUserAction("Open special event manager")
     PTCGPB_PopupRightOfCtl("ui_ToolsPicture", 980, 12, popupX, popupY, 634)
     SpecialEventMgr_Open(popupX, popupY)
+return
+
+OpenBattleManager:
+    HelpTT_DismissForClick()
+    LogUserAction("Open battle manager")
+    if (A_GuiControl = "ui_BattleMgrButton")
+        PTCGPB_PopupRightOfCtl("ui_BattleMgrButton", 980, 12, popupX, popupY)
+    else
+        PTCGPB_PopupRightOfCtl("ui_ToolsPicture", 980, 12, popupX, popupY)
+    BattleMgr_Open(popupX, popupY)
 return
 
 
@@ -2634,6 +2668,7 @@ ShowStartBotConfirmDialog() {
     isCreateBots := (method = "Create Bots (13P)")
     isShopPacks := (method = "Claim Shop Packs")
     isBattleTut := (method = "Battle Tutorial")
+    isSoloBattles := (method = "Solo Battles")
     isRename := (method = "Rename Account")
     usesSavedAccounts := !isCreateBots
     opensPacks := (isInjectWP || isInject13P || isCreateBots)
@@ -2644,6 +2679,8 @@ ShowStartBotConfirmDialog() {
     actionText := ""
     if (isBattleTut)
         actionText := "Complete Battle Tutorial on accounts without BT flag"
+    else if (isSoloBattles)
+        actionText := "Clear configured Solo Battles (" . BattleConfig_GetSummaryLabel() . ")"
     else if (isRename)
         actionText := "Rename eligible accounts (age & cooldown checked)"
     else if (isShopPacks)
@@ -2665,6 +2702,22 @@ ShowStartBotConfirmDialog() {
             if (shopSelMap.HasKey(pId))
                 packChips.Push({text: (dict["Txt_ShopPack_" . pId] ? dict["Txt_ShopPack_" . pId] : pId), bg: 0x2A2822, border: 0x5A5038, fg: 0xEDE6D6})
         }
+    } else if (isSoloBattles) {
+        packHeader := "SOLO BATTLES"
+        bmCfg := BattleConfig_Load()
+        bmSum := BattleConfig_ComputeRewardSummary(bmCfg)
+        if (bmCfg.enableStepUp)
+            packChips.Push({text: "Step-Up", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+        if (bmCfg.enableRandom)
+            packChips.Push({text: "Random", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+        if (bmCfg.enableEvent)
+            packChips.Push({text: "Drop Events", bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+        if (bmSum.enabledCount > 0)
+            packChips.Push({text: bmSum.autoCount . " Auto / " . bmSum.fastCount . " Fast", bg: 0x162B22, border: 0x2D6A4F, fg: 0x6CC644})
+        if (bmSum.packHg > 0)
+            packChips.Push({text: "Pack Hourglass x" . bmSum.packHg, bg: 0x2A2822, border: 0x5A5038, fg: 0xEDE6D6})
+        if (bmSum.shinedust > 0)
+            packChips.Push({text: "Shinedust x" . bmSum.shinedust, bg: 0x241B30, border: 0x5A3F7A, fg: 0xE0B8FF})
     } else if (opensPacks) {
         for pId, val in botConfig.packSettings {
             if (val)
@@ -3479,7 +3532,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_Mains", "Mains", "Number of Main instances to run.`nName their MuMu instances exactly 'Main', 'Main2', 'Main3', ...")
 
     ; --- Main window: Bot Settings
-    HelpTT_Add("ui_deleteMethod", "deleteMethod", "Bot mode:`n• Create Bots (13P): creates brand-new accounts, opens their packs and saves them as XML.`n• Inject 13P+: loads saved accounts, opens their available packs, then marks them as used.`n• Inject Wonderpick 96P+: loads accounts with at least 'Min Packs' packs, friends your Main(s) and opens packs for God Pack testing; unfriends at the end.`n• Inject Rewards: loads saved accounts only to run selected non-pack actions (missions, gifts, special pack, wonderpick, shinedust, friend info); accounts stay available for the other modes.`n• Rename Account: loads saved accounts, opens the profile and renames them using AccountName / usernames list; accounts stay available for the other modes.`n• Claim Shop Packs: loads saved accounts to claim the packs chosen under 'Select Pack' from the shop.`n• Battle Tutorial: loads saved accounts missing the BT flag, completes the Battle Tutorial, and marks them done; accounts stay available for the other modes.")
+    HelpTT_Add("ui_deleteMethod", "deleteMethod", "Bot mode:`n• Create Bots (13P): creates brand-new accounts, opens their packs and saves them as XML.`n• Inject 13P+: loads saved accounts, opens their available packs, then marks them as used.`n• Inject Wonderpick 96P+: loads accounts with at least 'Min Packs' packs, friends your Main(s) and opens packs for God Pack testing; unfriends at the end.`n• Inject Rewards: loads saved accounts only to run selected non-pack actions (missions, gifts, special pack, wonderpick, shinedust, friend info); accounts stay available for the other modes.`n• Rename Account: loads saved accounts, opens the profile and renames them using AccountName / usernames list; accounts stay available for the other modes.`n• Claim Shop Packs: loads saved accounts to claim the packs chosen under 'Select Pack' from the shop.`n• Battle Tutorial: loads saved accounts missing the BT flag, completes the Battle Tutorial, and marks them done; accounts stay available for the other modes.`n• Solo Battles: runs Battle Manager's hybrid Solo Battle plan (Auto-Battle / Fast) to farm First-Clear rewards.")
     HelpTT_Add("ui_forceInjectAccounts", "forceInjectAccounts", "Overrides all normal injection conditions for each account once.`nAfter an account is injected, its FI metadata flag prevents another forced injection until you clear the force inject flags.")
     HelpTT_Add("ui_injectWonderpickMinPacks", "injectWonderpickMinPacks", "Minimum number of packs a saved account must have to be injected in Wonderpick mode (70-999, default 96).")
     HelpTT_Add("ui_packMethod", "packMethod", "When enabled, the bot opens packs one at a time, removing and re-adding friends between each pack.")
@@ -3504,6 +3557,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_GroupRerollButton", "GroupReroll", "Opens group reroll settings: shared ids.txt URLs and automatic God Pack testing.")
     HelpTT_Add("ui_DiscordSettingsButton", "DiscordSettings", "Opens Discord settings: webhooks, user IDs and heartbeat used for notifications.")
     HelpTT_Add("ui_ShopPackButton", "shopPackSelection", "Choose which shop booster pack(s) to buy in Claim Shop Packs mode.")
+    HelpTT_Add("ui_BattleMgrButton", "battleManager", "Opens Battle Manager to configure Step-Up, Random, and Drop Event solo battle automation.")
     HelpTT_Add("Clear force inject flags", "clearForceInject", "Clears the FI flag from all saved accounts so 'Force inject accounts' can force-inject them again.")
     HelpTT_Add("ui_StartBotButton", "btn_start", "Saves all settings and starts the instance scripts.")
     HelpTT_Add(dict["btn_balance"], "btn_balance", "Redistributes saved account XML files evenly across the instance folders,`nso every instance has accounts to work on.")
@@ -3590,6 +3644,7 @@ HelpTT_Init() {
 
     ; --- Popup: Tools & System buttons (no v-variable, keyed by their text)
     HelpTT_Add("Manage Special Events", "specialEventManager", "Opens the Special Event Manager to pick game events from the catalog,`nchoose when to claim them, and configure auto Wonder Pick and Thanks.")
+    HelpTT_Add("Manage Solo Battles", "battleManager", "Opens the Battle Manager to configure Step-Up, Random Battles, and Drop Events`nwith Auto-Battle or Fast execution per tier or battle.")
     HelpTT_Add("Reset Claim Status", "resetClaimStatus", "Resets the special-mission claim history in account metadata,`nso the bot claims special missions again on every account.")
     HelpTT_Add("Reset Receive Gift Status", "resetReceiveGiftStatus", "Resets the Receive Gift history in account metadata,`nso the bot opens gifts again on every account.")
     HelpTT_Add("Clear Pull History", "clearPullHistory", "Opens reset options for pull history.`nYou can clear pulls and reset the history flag, or reset only the history flag while keeping existing pulls.`nOnly remove pulls when cards are missing in the card database; traded cards and shared cards are always kept.")
@@ -3664,6 +3719,7 @@ HelpTT_Add(ctrlId, helpKey, fallbackText) {
 
 #Include %A_ScriptDir%\Scripts\Include\HelpTooltip.ahk
 #Include %A_ScriptDir%\Scripts\Include\SpecialEventManager.ahk
+#Include %A_ScriptDir%\Scripts\Include\BattleManager.ahk
 
 ; =================== Logic - Save all settings - LEGACY ===================
 SaveAllSettings() {
