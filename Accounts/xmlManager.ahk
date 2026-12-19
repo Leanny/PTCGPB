@@ -141,7 +141,7 @@ XM_BuildGui() {
     Ui_AddInputFrame("1", 198, 154, 180, 24)
     Ui_PadEdit(hXM_ChipLit, 6)
     cueChipLit := "Custom text..."
-    SendMessage, 0x1501, 0, &cueChipLit,, ahk_id %hXM_ChipLit%
+    DllCall("SendMessageW", "Ptr", hXM_ChipLit, "UInt", 0x1501, "Ptr", 0, "WStr", cueChipLit, "Ptr")
     Gui, Font, s9 Bold cWhite, Segoe UI
     Gui, Add, Button, x386 y154 w66 h24 gAddChip_Literal BackgroundTrans, Add
     Gui, Font, s8 Norm c%muted%, Segoe UI
@@ -562,6 +562,7 @@ XM_UpdateSortRangeControls() {
 }
 
 XM_ValidateSortInputs() {
+    global MinPacks, MaxPacks
     GuiControlGet, filter,, SortFilter
     filter += 0
     if (filter = 16)

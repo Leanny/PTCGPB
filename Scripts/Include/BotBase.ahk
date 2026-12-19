@@ -526,11 +526,6 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                     LogInfo("Claimed shop pack " . ShopPack_Name(shopPackID) . " | account=" . session.get("accountFileName") . " | total claimed=" . accountMeta["claimedShopPacks"].MaxIndex(), "ShopClaim.txt")
                 }
             }
-            if (session.get("injectMethod") && session.get("loadedAccount")) {
-                MarkAccountAsClaimed()
-                LogInfo("Marked account as claimed (reusable): " . session.get("accountFileName"))
-                session.set("loadedAccount", false)
-            }
             ; claim gift packs
             if(claimed && botConfig.get("receiveGift")) {
                 GoToMain()
@@ -560,6 +555,11 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
                         TerminateHelper()
                     }
                 }
+            }
+            if (session.get("injectMethod") && session.get("loadedAccount")) {
+                MarkAccountAsClaimed()
+                LogInfo("Marked account as claimed (reusable): " . session.get("accountFileName"))
+                session.set("loadedAccount", false)
             }
             now := A_NowUTC
             IniWrite, %now%, % session.get("scriptIniFile"), Metrics, LastEndTimeUTC
@@ -744,7 +744,9 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         ; Daily Mission 4hg collection and/or extra 3rd pack opening
         if((botConfig.get("deleteMethod") = "Inject Wonderpick 96P+" || botConfig.get("deleteMethod") = "Inject 13P+") && (botConfig.get("claimDailyMission") || botConfig.get("openExtraPack"))) {
 
-            if(botConfig.get("deleteMethod") != "Create Bots (13P)" && botConfig.get("wonderpickForEventMissions") && (!IsObject(accountMeta) || AccountEligibility_FlagIsExpired(accountMeta, "W", 24))) {
+            if (!IsObject(accountMeta) && session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "")
+                accountMeta := AccountMetadata_Get(session.get("scriptName"), session.get("accountFileName"), A_ScriptDir . "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName"))
+            if(botConfig.get("deleteMethod") != "Create Bots (13P)" && botConfig.get("wonderpickForEventMissions") && !(botConfig.get("claimSpecialMissions") = 1 && Missions_HasAnyAutoWonderPickEvent(accountMeta)) && (!IsObject(accountMeta) || AccountEligibility_FlagIsExpired(accountMeta, "W", 24))) {
                 LogInfo("Doing Wonder Pick for event missions")
                 GoToMain()
                 FindImageAndClick("WonderPick_WonderPickButtonInHome", 59, 429) ;click until in wonderpick Screen
@@ -892,7 +894,9 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             session.set("OpenedSpecialPack", true)
         }
 
-        if(botConfig.get("deleteMethod") != "Create Bots (13P)" && botConfig.get("wonderpickForEventMissions") && (!IsObject(accountMeta) || AccountEligibility_FlagIsExpired(accountMeta, "W", 24))) {
+        if (!IsObject(accountMeta) && session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "")
+            accountMeta := AccountMetadata_Get(session.get("scriptName"), session.get("accountFileName"), A_ScriptDir . "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName"))
+        if(botConfig.get("deleteMethod") != "Create Bots (13P)" && botConfig.get("wonderpickForEventMissions") && !(botConfig.get("claimSpecialMissions") = 1 && Missions_HasAnyAutoWonderPickEvent(accountMeta)) && (!IsObject(accountMeta) || AccountEligibility_FlagIsExpired(accountMeta, "W", 24))) {
             LogInfo("Doing Wonder Pick for event missions")
             GoToMain()
             FindImageAndClick("WonderPick_WonderPickButtonInHome", 59, 429) ;click until in wonderpick Screen
@@ -997,11 +1001,6 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
             CountShinedust()
         }
 
-        if (willRunGifts && session.get("stopToggle")) {
-            CreateStatusMessage("Stopping...",,,, false)
-            ExitApp
-        }
-
         ; BallCity 2025.02.21 - Track monitor
         now := A_NowUTC
         IniWrite, %now%, % session.get("scriptIniFile"), Metrics, LastEndTimeUTC
@@ -1031,6 +1030,7 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
         SendMetadataToPTCGPB(session.get("packsThisRun"))
 
+        session.set("expectedPackOpenCount", 1)
         ; Check for 40 first to quit
         if (botConfig.get("deleteMethod") = "Inject 13P+" && session.get("accountOpenPacks") >= session.get("maxAccountPackNum")) {
             if (session.get("injectMethod") && session.get("loadedAccount")) {
@@ -1059,6 +1059,10 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
 
             ; Reset loadedAccount so it will be loaded fresh next iteration
             session.set("loadedAccount", false)
+            if (willRunGifts && session.get("stopToggle")) {
+                CreateStatusMessage("Stopping...",,,, false)
+                ExitApp
+            }
         } else if (!session.get("injectMethod")) {
             if ((!session.get("injectMethod") || !session.get("loadedAccount"))) {
                 ; Save account for Create Bots
@@ -1728,7 +1732,8 @@ return
 
 ; ===== TIMER FUNCTIONS =====
 RefreshAccountLists:
-    createAccountList(session.get("scriptName"))
+    if (!session.get("loadedAccount"))
+        createAccountList(session.get("scriptName"))
 Return
 
 CleanupUsedAccountsTimer:

@@ -478,6 +478,7 @@ CheckPack(stopEarly := false) {
         if (!stopEarly && expectedOpenedPacks <= 1) {
             CheckPackFallback()
         }
+        session.set("expectedPackOpenCount", 1)
         return
     }
     cards := result.cards
@@ -523,6 +524,7 @@ CheckPack(stopEarly := false) {
         if (!stopEarly && expectedOpenedPacks <= 1) {
             CheckPackFallback(cards.Length())
         }
+        session.set("expectedPackOpenCount", 1)
         return
     }
 

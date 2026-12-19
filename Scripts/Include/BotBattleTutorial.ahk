@@ -2021,21 +2021,21 @@ BotBattleTutorial_RunStepUpBattles(needPlays, needWins, forceRental := false, po
         toastDeadline := A_TickCount + 25000
         while (A_TickCount < toastDeadline) {
             writeLastActivityEpoch(session.get("scriptName"), 4000)
-            cap := BTT_GrabWindowBitmap()
-            if (!IsObject(cap)) {
+            lossBmp := BTT_GrabWindowBitmap()
+            if (!IsObject(lossBmp)) {
                 Sleep, 150
                 continue
             }
-            if (BTT_PostDefeatToastOpen(cap) || BTT_Match("BattleToast")) {
+            if (BTT_PostDefeatToastOpen(lossBmp) || BTT_Match("BattleToast")) {
                 lossCleanFrames := 0
                 BTT_DevTap(270, 770)
                 Sleep, 250
-            } else if (BTT_DefeatScreenOpen(cap) || BTT_Match("BattleLost") || BTT_Match("BattleTie")) {
+            } else if (BTT_DefeatScreenOpen(lossBmp) || BTT_Match("BattleLost") || BTT_Match("BattleTie")) {
                 lossCleanFrames := 0
                 BTT_DevTap(270, 902)
                 Sleep, 250
-            } else if ((BTT_PrepScreenOpen(cap) && (BTT_Match("AutoOn") || BTT_Match("AutoOff")))
-                || (BTT_Match("BattleLobby") && !BTT_PostDefeatToastOpen(cap))) {
+            } else if ((BTT_PrepScreenOpen(lossBmp) && (BTT_Match("AutoOn") || BTT_Match("AutoOff")))
+                || (BTT_Match("BattleLobby") && !BTT_PostDefeatToastOpen(lossBmp))) {
                 lossCleanFrames++
                 if (lossCleanFrames >= 2)
                     break
@@ -2514,6 +2514,7 @@ BTT_ReturnHomeFromBattle() {
     }
     DelayH(600)
     session.set("failSafe", A_TickCount)
+    return true
 }
 
 BTT_DevRgb(cap, dx, dy, ByRef r, ByRef g, ByRef b) {

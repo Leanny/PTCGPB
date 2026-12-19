@@ -200,11 +200,15 @@ AccountMetadata_NewFlag(value := 0, setAt := "", validUntil := "") {
 ;-------------------------------------------------------------------------------
 ; Special-event helpers (no Gdip). Shared by AccountManager / Cockpit / SpecialEvent.
 ;-------------------------------------------------------------------------------
+SpecialEvent_GetLocalUtcOffsetMinutes() {
+    diffSec := A_Now
+    utcNow := A_NowUTC
+    EnvSub, diffSec, %utcNow%, Seconds
+    return Round(diffSec / 60)
+}
+
 SpecialEvent_GetLocalUtcOffsetHours() {
-    offset := A_Now
-    currenttimeutc := A_NowUTC
-    EnvSub, offset, %currenttimeutc%, Hours
-    return offset
+    return Round(SpecialEvent_GetLocalUtcOffsetMinutes() / 60)
 }
 
 ; Game-day key (UTC YYYYMMDD of the cutoff that ends the current period).
@@ -214,11 +218,9 @@ SpecialEvent_GetGameDayKey(timestamp := "", expiryTime := "055959") {
     if (expiryTime = "" || expiryTime = "ERROR")
         expiryTime := "055959"
 
-    offset := SpecialEvent_GetLocalUtcOffsetHours()
+    offsetMin := SpecialEvent_GetLocalUtcOffsetMinutes()
     utcTs := timestamp
-    ; EnvSub,var,N,Hours treats N as a timestamp (difference mode) and clears var.
-    ; Use += to shift a YYYYMMDDHHMMSS stamp by local→UTC offset hours.
-    utcTs += -offset, Hours
+    utcTs += -offsetMin, Minutes
     utcDate := SubStr(utcTs, 1, 8)
     utcTime := SubStr(utcTs, 9, 6)
     if (utcTime >= expiryTime) {
@@ -233,7 +235,7 @@ SpecialEvent_GetNextDailyResetLocal(expiryTime := "055959") {
     if (expiryTime = "" || expiryTime = "ERROR")
         expiryTime := "055959"
 
-    offset := SpecialEvent_GetLocalUtcOffsetHours()
+    offsetMin := SpecialEvent_GetLocalUtcOffsetMinutes()
     utcNow := A_NowUTC
     utcDate := SubStr(utcNow, 1, 8)
     utcTime := SubStr(utcNow, 9, 6)
@@ -242,7 +244,7 @@ SpecialEvent_GetNextDailyResetLocal(expiryTime := "055959") {
         nextResetUtc += 1, Days
     }
     nextResetLocal := nextResetUtc
-    nextResetLocal += offset, Hours
+    nextResetLocal += offsetMin, Minutes
     return nextResetLocal
 }
 
@@ -264,9 +266,9 @@ SpecialEvent_GetNextDailyResetUtc(expiryTime := "055959") {
 SpecialEvent_UtcToLocal(utcTs) {
     if (!RegExMatch(utcTs, "^\d{14}$"))
         return ""
-    offset := SpecialEvent_GetLocalUtcOffsetHours()
+    offsetMin := SpecialEvent_GetLocalUtcOffsetMinutes()
     localTs := utcTs
-    localTs += offset, Hours
+    localTs += offsetMin, Minutes
     return localTs
 }
 
@@ -329,7 +331,7 @@ SpecialEvent_ListActiveEventInfos() {
         vClaimDays := SpecialEvent_ReadDayList(FilePath, "ClaimDays")
         vGiftDays := SpecialEvent_ReadDayList(FilePath, "GiftDays")
         vIsEliteDeck := SpecialEvent_ReadEliteDeck(FilePath)
-        isModern := (Trim(vMasterGroupId) != "" || Trim(vMissionGroupId) != "" || Trim(vClaimPolicy) != "") ? 1 : 0
+        isModern := (Trim(vMasterGroupId) != "" || Trim(vMissionGroupId) != "") ? 1 : 0
         isPerm := (vIsPermanent || (isModern && Trim(vDate) = "")) ? 1 : 0
         if (SpecialEvent_IsExpiredByDateTime(vDate, vTime, isPerm))
             continue
@@ -397,13 +399,9 @@ SpecialEvent_IsExpiredByDateTime(expiryDate, expiryTime, isPermanent := 0) {
         return false
     if (expiryDate = "" || expiryTime = "" || expiryDate = "ERROR" || expiryTime = "ERROR")
         return true
-    waitTime := -5
-    currentDateTime := A_Now
-    offset := SpecialEvent_GetLocalUtcOffsetHours()
-    expireEventTime := expiryDate . expiryTime
-    expireEventTime += offset, Hours
-    expireEventTime += waitTime, Minutes
-    return currentDateTime > expireEventTime
+    expireEventUtc := expiryDate . expiryTime
+    expireEventUtc += -5, Minutes
+    return A_NowUTC > expireEventUtc
 }
 
 AccountMetadata_NewSpecialEventProgress(claimCount := 0, lastClaimAt := "", done := 0, nextCheckAt := "", blockedBy := "") {
@@ -1312,7 +1310,10 @@ AccountMetadata_ParseAccount(accountJson) {
             flagBody := AccountMetadata_ExtractObjectBody(flagsBody, flagBrace)
             if (flagBody != "") {
                 flagJson := "{" . flagBody . "}"
-                account["flags"][flag] := AccountMetadata_NewFlag(AccountMetadata_ParseBool(flagJson, "value"), AccountMetadata_ParseString(flagJson, "setAt"), AccountMetadata_ParseString(flagJson, "validUntil"))
+                flagObj := AccountMetadata_NewFlag(AccountMetadata_ParseBool(flagJson, "value"), AccountMetadata_ParseString(flagJson, "setAt"), AccountMetadata_ParseString(flagJson, "validUntil"))
+                if (AccountMetadata_ParseBool(flagJson, "cleared"))
+                    flagObj["cleared"] := 1
+                account["flags"][flag] := flagObj
             }
         }
     }
@@ -1438,7 +1439,7 @@ AccountMetadata_SerializeAccount(account, indent := "") {
         if (!IsObject(flagObj))
             flagObj := AccountMetadata_NewFlag(0)
 
-        if (!flagObj["value"] && flagObj["setAt"] = "" && flagObj["validUntil"] = "")
+        if (!flagObj["value"] && flagObj["setAt"] = "" && flagObj["validUntil"] = "" && !flagObj["cleared"])
             continue
 
         if (!firstFlag)
@@ -1451,6 +1452,8 @@ AccountMetadata_SerializeAccount(account, indent := "") {
             AccountMetadata_AppendJsonString(flagsJson, firstFlagField, "setAt", flagObj["setAt"], "")
         if (flagObj["validUntil"] != "")
             AccountMetadata_AppendJsonString(flagsJson, firstFlagField, "validUntil", flagObj["validUntil"], "")
+        if (!flagObj["value"] && flagObj["cleared"])
+            AccountMetadata_AppendJsonNumber(flagsJson, firstFlagField, "cleared", 1, "")
         flagsJson .= "}"
         firstFlag := false
     }
@@ -1578,7 +1581,7 @@ AccountMetadata_EnsureAccount(ByRef store, instance, fileName, filePath := "", d
     return store["accounts"][key]
 }
 
-AccountMetadata_MergeAccount(baseAccount, patchAccount) {
+AccountMetadata_MergeAccount(baseAccount, patchAccount, preserveCleared := false) {
     if (!IsObject(baseAccount))
         baseAccount := AccountMetadata_NewAccount(patchAccount["instance"], patchAccount["fileName"])
 
@@ -1627,7 +1630,12 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount) {
         patchFlag := patchAccount["flags"][flag]
         if (!IsObject(patchFlag))
             continue
-        if (patchFlag["value"] || patchFlag["setAt"] != "" || patchFlag["validUntil"] != "")
+        if (patchFlag["cleared"]) {
+            clearedObj := AccountMetadata_NewFlag(0)
+            if (preserveCleared)
+                clearedObj["cleared"] := 1
+            baseAccount["flags"][flag] := clearedObj
+        } else if (patchFlag["value"] || patchFlag["setAt"] != "" || patchFlag["validUntil"] != "")
             baseAccount["flags"][flag] := patchFlag
         else if (!baseAccount["flags"].HasKey(flag))
             baseAccount["flags"][flag] := AccountMetadata_NewFlag(0)
@@ -1657,7 +1665,7 @@ AccountMetadata_SaveTempAccount(instance, fileName, account) {
     baseAccount := tempStore["accounts"].HasKey(key) ? tempStore["accounts"][key] : AccountMetadata_NewAccount(instance, fileName)
     account["instance"] := instance
     account["fileName"] := fileName
-    mergedAccount := AccountMetadata_MergeAccount(baseAccount, account)
+    mergedAccount := AccountMetadata_MergeAccount(baseAccount, account, true)
     newKey := mergedAccount["deviceAccount"] != "" ? AccountMetadata_DeviceKey(mergedAccount["deviceAccount"]) : AccountMetadata_Key(instance, fileName)
     if (key != newKey && tempStore["accounts"].HasKey(key))
         tempStore["accounts"].Delete(key)
@@ -1984,6 +1992,8 @@ AccountMetadata_SetFlag(instance, fileName, flag, value, validUntil := "") {
             account["flags"][flag]["setAt"] := value ? AccountMetadata_Now() : ""
         if (validUntil != "")
             account["flags"][flag]["validUntil"] := validUntil
+        if (!value)
+            account["flags"][flag]["cleared"] := 1
         return AccountMetadata_SaveTempAccount(instance, fileName, account)
     }
 

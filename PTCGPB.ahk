@@ -35,6 +35,7 @@ SendMode Input
 #Include AccountMetadata.ahk
 #Include GitManager.ahk
 #Include RapidOcrSetup.ahk
+#Include UiTheme.ahk
 
 version = Arturos PTCGP Bot
 
@@ -46,8 +47,8 @@ repoUser := "Leanny"
     ,scriptFolder := A_ScriptDir
     ,g_UpdateReleases := []
 
-global GUI_WIDTH := 750
-global GUI_HEIGHT := 470
+global GUI_WIDTH := 780
+global GUI_HEIGHT := 476
 global MainGuiName
 
 global ProcessedIDs := {}
@@ -58,6 +59,7 @@ OnMessage(0x0112, "PTCGPB_OnWmSysCommand")
 
 global botConfig := new BotConfig()
 global session := new Session()
+global isController := true
 global dict := ""
 global g_botStarted := false
 
@@ -196,59 +198,52 @@ PTCGPB_TestHelperProgram(helperPath, helperName) {
     return (helperExitCode = 0)
 }
 
-GuiLabel(labelText) {
-    return RegExReplace(labelText, "[:：]\s*$", "")
-}
-
 UpdateBotSettingsLayout(deleteMethod) {
-    botSettings_grpY := 185
-    botSettings_grpH := 275
-    botSettings_titleBand := 22
-    botSettings_origY1 := 207
-    botSettings_topPad := 6
-    botSettings_innerTop := botSettings_grpY + botSettings_titleBand
-    botSettings_yShift := (botSettings_innerTop + botSettings_topPad) - botSettings_origY1
-    botSettings_chkStride := 20
-    botY277 := 277 + botSettings_yShift
-    botY_pack := botY277 + 6
-    botY_open := botY_pack + botSettings_chkStride
-    botY_spend := botY_open + botSettings_chkStride
+    global g_frameHourglassCount
+
+    botY_pack := 296
+    botY_open := botY_pack + 22
+    botY_spend := botY_open + 22
     botY_tenPack := -100
     botY_hourglassCount := -100
-    botY_sort := botSettings_grpY + botSettings_grpH - 31
+    botY_sort := 434
 
     if (deleteMethod = "Inject 13P+") {
-        botY_open := botY_pack
-        botY_spend := botY_open + botSettings_chkStride
-        botY_tenPack := botY_spend + botSettings_chkStride
-        botY_hourglassCount := botY_tenPack + botSettings_chkStride
+        botY_open := 268
+        botY_spend := botY_open + 22
+        botY_tenPack := botY_spend + 22
+        botY_hourglassCount := botY_tenPack + 22
     } else if (deleteMethod = "Inject Wonderpick 96P+") {
-        botY_hourglassCount := botY_spend + botSettings_chkStride
+        botY_hourglassCount := botY_spend + 22
     }
 
-    GuiControl, MoveDraw, ui_BotSettingsGroup, % "h" . botSettings_grpH
     GuiControl, MoveDraw, ui_packMethod, % "y" . botY_pack
     GuiControl, MoveDraw, ui_openExtraPack, % "y" . botY_open
     GuiControl, MoveDraw, ui_spendHourGlass, % "y" . botY_spend
     GuiControl, MoveDraw, ui_hourglassTenPackOpening, % "y" . botY_tenPack
-    GuiControl, MoveDraw, ui_spendHourglassPackCountText, % "y" . botY_hourglassCount
+    GuiControl, MoveDraw, ui_spendHourglassPackCountText, % "y" . (botY_hourglassCount + 3)
     GuiControl, MoveDraw, ui_spendHourglassPackCount, % "y" . botY_hourglassCount
-    GuiControl, MoveDraw, ui_SortByText, % "y" . botY_sort
+    Ui_MoveInputFrame("1", g_frameHourglassCount, 204, botY_hourglassCount, 50, 22)
+    GuiControl, MoveDraw, ui_SortByText, % "y" . (botY_sort + 3)
     GuiControl, MoveDraw, ui_SortByDropdown, % "y" . botY_sort
 }
 
 UpdateHourglassPackCountVisibility(deleteMethod := "") {
+    global g_frameHourglassCount
+
     if (deleteMethod = "") {
         GuiControlGet, deleteMethod, , ui_deleteMethod
         deleteMethod := Trim(deleteMethod)
     }
 
     GuiControlGet, spendHourGlassChecked, , ui_spendHourGlass
-    packCountVisible := (spendHourGlassChecked && deleteMethod != "Create Bots (13P)" && deleteMethod != "Inject Rewards" && deleteMethod != "Rename Account" && deleteMethod != "Claim Shop Packs" && deleteMethod != "Battle Tutorial") ? "Show" : "Hide"
+    packCountVisibleBool := (spendHourGlassChecked && deleteMethod != "Create Bots (13P)" && deleteMethod != "Inject Rewards" && deleteMethod != "Rename Account" && deleteMethod != "Claim Shop Packs" && deleteMethod != "Battle Tutorial")
+    packCountVisible := packCountVisibleBool ? "Show" : "Hide"
     tenPackVisible := (spendHourGlassChecked && deleteMethod = "Inject 13P+") ? "Show" : "Hide"
     GuiControl, %tenPackVisible%, ui_hourglassTenPackOpening
     GuiControl, %packCountVisible%, ui_spendHourglassPackCountText
     GuiControl, %packCountVisible%, ui_spendHourglassPackCount
+    Ui_SetHwndsVisible("1", g_frameHourglassCount, packCountVisibleBool)
 }
 
 ; Remove WS_MAXIMIZEBOX so the window cannot be maximized / pseudo-fullscreen from the title bar.
@@ -269,10 +264,12 @@ PTCGPB_OnWmSysCommand(wParam, lParam, msg, hwnd) {
     }
 }
 
+Ui_InitDarkMode()
 BotLanguage := botConfig.get("BotLanguage")
 if (!botConfig.get("IsLanguageSet")) {
     Gosub, OpenToolTip
-    Gui, Add, Text,, Select Language
+    Gui, Color, 0B0C0E, 15171B
+    Ui_AddSectionHeader("1", 16, 14, 220, "LANGUAGE SELECTION", "7AA2F7")
     BotLanguagelist := "English|中文|日本語|Deutsch"
     defaultChooseLang := 1
     if (botConfig.get("BotLanguage") != "") {
@@ -282,9 +279,13 @@ if (!botConfig.get("IsLanguageSet")) {
                 break
             }
     }
-    Gui, Add, DropDownList, vui_BotLanguage w200 choose%defaultChooseLang%, %BotLanguagelist%
-    Gui, Add, Button, Default gNextStep, Next
-    Gui, Show,, Language Selection
+    Gui, Add, DropDownList, vui_BotLanguage x16 y36 w220 choose%defaultChooseLang% Background15171B cWhite, %BotLanguagelist%
+    Gui, Add, Progress, x16 y72 w220 h1 Background22262E c22262E, 100
+    Gui, Font, s9 Bold cWhite, Segoe UI
+    Gui, Add, Button, x152 y84 w84 h28 Default gNextStep BackgroundTrans, Next
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Ui_ApplyDarkTheme("1")
+    Gui, Show, w252 h126, Language Selection
     Return
 }
 
@@ -326,79 +327,54 @@ NextStep:
     }
 
     Gui,+HWNDSGUI -Resize
-    Gui, Color, 1E1E1E, 333333
-    Gui, Font, s10 cWhite, Segoe UI
+    Gui, Color, 0B0C0E, 15171B
+    Gui, Font, s9 Norm cWhite, Segoe UI
     MainGuiName := SGUI
 
-    sectionColor := "cWhite"
-    Gui, Add, GroupBox, x5 y0 w240 h50 %sectionColor%, Friend ID
-    Gui, Add, Edit, vui_FriendID w210 x20 y20 h20 -E0x200 Background2A2A2A cWhite, % ((botConfig.get("FriendID") || botConfig.get("FriendID") = "ERROR") ? botConfig.get("FriendID") : "")
+    ; === Column 1 (x16, w238): Friend ID, Instance Settings, Bot Settings ===
+    Ui_AddSectionHeader("1", 16, 14, 238, "FRIEND ID", "E5E9F0")
+    Gui, Add, Edit, vui_FriendID x16 y32 w238 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainFriendId cWhite, % ((botConfig.get("FriendID") || botConfig.get("FriendID") = "ERROR") ? botConfig.get("FriendID") : "")
+    g_frameFriendID := Ui_AddInputFrame("1", 16, 32, 238, 22)
+    SpecialEventMgr_PadEdit(hMainFriendId, 6, 3)
 
     if (botConfig.get("deleteMethod") != "Inject Wonderpick 96P+") {
         GuiControl, Hide, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, false)
     }
 
     ; =================== UI - Instance Settings ===================
-    sectionColor := "cWhite"
-    Gui, Add, GroupBox, x5 y50 w240 h130 %sectionColor%, % dict["InstanceSettings"]
-    Gui, Add, Text, x20 y75 %sectionColor%, % GuiLabel(dict["Txt_Instances"])
-    Gui, Add, Edit, vui_Instances w50 x125 y75 h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("Instances")
-    Gui, Add, Text, x20 y100 %sectionColor%, % GuiLabel(dict["Txt_Columns"])
-    Gui, Add, Edit, vui_Columns w50 x125 y100 h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("Columns")
-    Gui, Font, s8 cWhite, Segoe UI
-    Gui, Add, Button, x185 y100 w50 h20 gArrangeWindows BackgroundTrans, % dict["btn_arrange"]
-    Gui, Font, s10 cWhite, Segoe UI
-    Gui, Add, Text, x20 y125 %sectionColor%, % GuiLabel(dict["Txt_InstanceStartDelay"])
-    Gui, Add, Edit, vui_instanceStartDelay w50 x125 y125 h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("instanceStartDelay")
+    Ui_AddSectionHeader("1", 16, 74, 238, Format("{:U}", GuiLabel(dict["InstanceSettings"])), "E5E9F0")
+
+    Gui, Add, Text, x16 y95 w180 cD0D0D0, % GuiLabel(dict["Txt_Instances"])
+    Gui, Add, Edit, vui_Instances x204 y92 w50 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainInstances cWhite Center, % botConfig.get("Instances")
+    Ui_AddInputFrame("1", 204, 92, 50, 22)
+    SpecialEventMgr_PadEdit(hMainInstances, 2, 3)
+
+    Gui, Add, Text, x16 y123 w120 cD0D0D0, % GuiLabel(dict["Txt_Columns"])
+    Gui, Add, Button, x140 y120 w58 h22 gArrangeWindows BackgroundTrans, % dict["btn_arrange"]
+    Gui, Add, Edit, vui_Columns x204 y120 w50 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainCols cWhite Center, % botConfig.get("Columns")
+    Ui_AddInputFrame("1", 204, 120, 50, 22)
+    SpecialEventMgr_PadEdit(hMainCols, 2, 3)
+
+    Gui, Add, Text, x16 y151 w180 cD0D0D0, % GuiLabel(dict["Txt_InstanceStartDelay"])
+    Gui, Add, Edit, vui_instanceStartDelay x204 y148 w50 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainDelay cWhite Center, % botConfig.get("instanceStartDelay")
+    Ui_AddInputFrame("1", 204, 148, 50, 22)
+    SpecialEventMgr_PadEdit(hMainDelay, 2, 3)
 
     startupMethod := Trim(botConfig.get("deleteMethod"))
     runMainVisible := (startupMethod = "Inject Wonderpick 96P+") ? "" : " Hidden"
-    mainsVisible := (startupMethod = "Inject Wonderpick 96P+" && botConfig.get("runMain")) ? "" : " Hidden"
-    Gui, Add, Checkbox, % (botConfig.get("runMain") ? "Checked" : "") " vui_runMain gmainSettings x20 y150 " . sectionColor . runMainVisible, % GuiLabel(dict["Txt_runMain"])
-    Gui, Add, Edit, % "vui_Mains w50 x125 y150 h20 -E0x200 Background2A2A2A " . sectionColor . " Center" . mainsVisible, % botConfig.get("Mains")
+    mainsVisibleBool := (startupMethod = "Inject Wonderpick 96P+" && botConfig.get("runMain"))
+    mainsVisible := mainsVisibleBool ? "" : " Hidden"
+    Gui, Add, Checkbox, % (botConfig.get("runMain") ? "Checked" : "") " vui_runMain gmainSettings x16 y178 w180 cD8DEE9" . runMainVisible, % GuiLabel(dict["Txt_runMain"])
+    Gui, Add, Edit, % "vui_Mains x204 y176 w50 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainMains cWhite Center" . mainsVisible, % botConfig.get("Mains")
+    g_frameMains := Ui_AddInputFrame("1", 204, 176, 50, 22)
+    SpecialEventMgr_PadEdit(hMainMains, 2, 3)
+    if (!mainsVisibleBool)
+        Ui_SetHwndsVisible("1", g_frameMains, false)
 
     ; =================== UI - Bot Settings ===================
-    sectionColor := "c39FF14"
-    botSettings_grpY := 185
-    botSettings_titleBand := 22
-    botSettings_grpH := 238
-    botSettings_origY1 := 207
-    botSettings_topPad := 6
-    botSettings_innerTop := botSettings_grpY + botSettings_titleBand
-    botSettings_yShift := (botSettings_innerTop + botSettings_topPad) - botSettings_origY1
-    botSettings_modeLift := 4
-    botY207 := botSettings_origY1 + botSettings_yShift - botSettings_modeLift
-    botY227 := 227 + botSettings_yShift - botSettings_modeLift
-    botY257 := 257 + botSettings_yShift
-    botY277 := 277 + botSettings_yShift
-    botSettings_chkNudge := 6
-    botSettings_chkStride := 20
-    botY_chkPack := botY277 + botSettings_chkNudge
-    botY_chkOpen := botY_chkPack + botSettings_chkStride
-    botY_chkSpend := botY_chkOpen + botSettings_chkStride
-    botY_sortRow := botSettings_grpY + botSettings_grpH - 31
-    botY_accountRow := 260 + botSettings_yShift
-
     botMethod := botConfig.get("deleteMethod")
-    if (botMethod = "Inject 13P+") {
-        botY_chkOpen := botY_chkPack
-        botY_chkSpend := botY_chkOpen + botSettings_chkStride
-        botY_chkTenPack := botY_chkSpend + botSettings_chkStride
-        botY_hourglassCountRow := botY_chkTenPack + botSettings_chkStride
-    } else if (botMethod = "Inject Wonderpick 96P+") {
-        botY_chkTenPack := -100
-        botY_hourglassCountRow := botY_chkSpend + botSettings_chkStride
-    } else if (botMethod = "Inject Rewards") {
-        botY_chkTenPack := -100
-        botY_hourglassCountRow := -100
-    } else if (botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial") {
-        botY_chkTenPack := -100
-        botY_hourglassCountRow := -100
-    } else {
-        botY_chkTenPack := -100
-        botY_hourglassCountRow := -100
-    }
-    Gui, Add, GroupBox, x5 y%botSettings_grpY% w240 h%botSettings_grpH% vui_BotSettingsGroup %sectionColor%, % dict["BotSettings"]
+    Ui_AddSectionHeader("1", 16, 216, 238, Format("{:U}", GuiLabel(dict["BotSettings"])), "4ADE80")
 
     defaultDelete := 1
     if (botMethod = "Create Bots (13P)")
@@ -411,26 +387,51 @@ NextStep:
         defaultDelete := 4
     else if (botMethod = "Rename Account")
         defaultDelete := 5
-    else if (botMethod = "Claim Shop Packs")
-        defaultDelete := 6
     else if (botMethod = "Battle Tutorial")
-        defaultDelete := 7
-    Gui, Add, Text, x20 y%botY207% %sectionColor%, Bot Mode
-    Gui, Add, DropDownList, vui_deleteMethod gdeleteSettings choose%defaultDelete% x20 y%botY227% w210 Background2A2A2A cWhite, Create Bots (13P)|Inject 13P+|Inject Wonderpick 96P+|Inject Rewards|Rename Account|Battle Tutorial
+        defaultDelete := 6
+    Gui, Add, DropDownList, vui_deleteMethod gdeleteSettings choose%defaultDelete% x16 y236 w238 Background15171B cWhite, Create Bots (13P)|Inject 13P+|Inject Wonderpick 96P+|Inject Rewards|Rename Account|Battle Tutorial
 
-    Gui, Add, Text, % "vui_injectWonderpickMinPacksText x20 y" . botY257 . " " . sectionColor . ((botMethod = "Inject Wonderpick 96P+") ? "" : " Hidden"), Min Packs:
-    Gui, Add, Edit, % "vui_injectWonderpickMinPacks w40 x190 y" . botY257 . " h20 -E0x200 Background2A2A2A cWhite Center" . ((botMethod = "Inject Wonderpick 96P+") ? "" : " Hidden"), % botConfig.get("injectWonderpickMinPacks")
-    Gui, Add, Checkbox, % (botConfig.get("packMethod") ? "Checked" : "") " vui_packMethod x20 y" . botY_chkPack . " w190 h20 " . sectionColor . ((botMethod = "Inject Wonderpick 96P+") ? "" : " Hidden"), % dict["Txt_packMethod"]
-    Gui, Add, Checkbox, % (botConfig.get("openExtraPack") ? "Checked" : "") " vui_openExtraPack gopenExtraPackSettings x20 y" . botY_chkOpen . " w190 h20 " . sectionColor . ((botMethod = "Inject Wonderpick 96P+" || botMethod = "Inject 13P+") ? "" : " Hidden"), % dict["Txt_openExtraPack"]
-    Gui, Add, Checkbox, % (botConfig.get("spendHourGlass") ? "Checked" : "") " vui_spendHourGlass gspendHourGlassSettings x20 y" . botY_chkSpend . " w190 h20 " . sectionColor . ((botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial")? " Hidden":""), % dict["Txt_spendHourGlass"]
+    botY_minPacks := 268
+    botY_pack := 296
+    botY_open := botY_pack + 22
+    botY_spend := botY_open + 22
+    botY_tenPack := -100
+    botY_hourglassCount := -100
+    if (botMethod = "Inject 13P+") {
+        botY_open := 268
+        botY_spend := botY_open + 22
+        botY_tenPack := botY_spend + 22
+        botY_hourglassCount := botY_tenPack + 22
+    } else if (botMethod = "Inject Wonderpick 96P+") {
+        botY_hourglassCount := botY_spend + 22
+    }
+
+    minPacksVisible := (botMethod = "Inject Wonderpick 96P+")
+    Gui, Add, Text, % "vui_injectWonderpickMinPacksText x16 y" . (botY_minPacks + 3) . " w180 cD0D0D0" . (minPacksVisible ? "" : " Hidden"), Min Packs
+    Gui, Add, Edit, % "vui_injectWonderpickMinPacks x204 y" . botY_minPacks . " w50 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainMinPacks cWhite Center" . (minPacksVisible ? "" : " Hidden"), % botConfig.get("injectWonderpickMinPacks")
+    g_frameMinPacks := Ui_AddInputFrame("1", 204, botY_minPacks, 50, 22)
+    SpecialEventMgr_PadEdit(hMainMinPacks, 2, 3)
+    if (!minPacksVisible)
+        Ui_SetHwndsVisible("1", g_frameMinPacks, false)
+
+    Gui, Add, Checkbox, % (botConfig.get("packMethod") ? "Checked" : "") " vui_packMethod x16 y" . botY_pack . " w238 h20 cD8DEE9" . (minPacksVisible ? "" : " Hidden"), % dict["Txt_packMethod"]
+    Gui, Add, Checkbox, % (botConfig.get("openExtraPack") ? "Checked" : "") " vui_openExtraPack gopenExtraPackSettings x16 y" . botY_open . " w238 h20 cD8DEE9" . ((botMethod = "Inject Wonderpick 96P+" || botMethod = "Inject 13P+") ? "" : " Hidden"), % dict["Txt_openExtraPack"]
     hourglassSpendUiHidden := (botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial") ? " Hidden" : ""
-    hourglassPackCountUiHidden := (botMethod = "Create Bots (13P)" || botMethod = "Inject Rewards" || botMethod = "Rename Account" || botMethod = "Claim Shop Packs" || botMethod = "Battle Tutorial" || !botConfig.get("spendHourGlass")) ? " Hidden" : ""
+    hourglassPackCountVisible := (hourglassSpendUiHidden = "" && botConfig.get("spendHourGlass"))
+    hourglassPackCountUiHidden := hourglassPackCountVisible ? "" : " Hidden"
     hourglassTenPackUiHidden := (botMethod != "Inject 13P+" || !botConfig.get("spendHourGlass")) ? " Hidden" : ""
-    Gui, Add, Checkbox, % (botConfig.get("hourglassTenPackOpening") ? "Checked" : "") " vui_hourglassTenPackOpening x20 y" . botY_chkTenPack . " w190 h20 " . sectionColor . hourglassTenPackUiHidden, % dict["Txt_hourglassTenPackOpening"]
-    Gui, Add, Text, % "vui_spendHourglassPackCountText x38 y" . botY_hourglassCountRow . " w147 h20 " . sectionColor . hourglassPackCountUiHidden, % dict["Txt_spendHourglassPackCount"]
-    Gui, Add, Edit, % "vui_spendHourglassPackCount w40 x190 y" . botY_hourglassCountRow . " h20 -E0x200 Background2A2A2A cWhite Center" . hourglassPackCountUiHidden, % botConfig.get("spendHourglassPackCount")
+    Gui, Add, Checkbox, % (botConfig.get("spendHourGlass") ? "Checked" : "") " vui_spendHourGlass gspendHourGlassSettings x16 y" . botY_spend . " w238 h20 cD8DEE9" . hourglassSpendUiHidden, % dict["Txt_spendHourGlass"]
+    Gui, Add, Checkbox, % (botConfig.get("hourglassTenPackOpening") ? "Checked" : "") " vui_hourglassTenPackOpening x16 y" . botY_tenPack . " w238 h20 cD8DEE9" . hourglassTenPackUiHidden, % dict["Txt_hourglassTenPackOpening"]
+    Gui, Add, Text, % "vui_spendHourglassPackCountText x32 y" . (botY_hourglassCount + 3) . " w164 h20 cD0D0D0" . hourglassPackCountUiHidden, % dict["Txt_spendHourglassPackCount"]
+    Gui, Add, Edit, % "vui_spendHourglassPackCount x204 y" . botY_hourglassCount . " w50 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainHgCount cWhite Center" . hourglassPackCountUiHidden, % botConfig.get("spendHourglassPackCount")
+    g_frameHourglassCount := Ui_AddInputFrame("1", 204, botY_hourglassCount, 50, 22)
+    SpecialEventMgr_PadEdit(hMainHgCount, 2, 3)
+    if (!hourglassPackCountVisible)
+        Ui_SetHwndsVisible("1", g_frameHourglassCount, false)
 
-    Gui, Add, Text, % "x20 y" . botY_sortRow . " " . sectionColor . " vui_SortByText", % dict["SortByText"]
+    botY_sort := 434
+    Gui, Add, Progress, x16 y422 w238 h1 Background22262E c22262E vui_SortByDivider, 100
+    Gui, Add, Text, x16 y437 w72 cD0D0D0 vui_SortByText, % GuiLabel(dict["SortByText"])
     sortOption := 1
     if (botConfig.get("injectSortMethod") = "ModifiedDesc")
         sortOption := 2
@@ -440,138 +441,149 @@ NextStep:
         sortOption := 4
     else if (botConfig.get("injectSortMethod") = "LastLoginAsc")
         sortOption := 5
-    Gui, Add, DropDownList, % "vui_SortByDropdown gSortByDropdownHandler choose" . sortOption . " x90 y" . botY_sortRow . " w140 Background2A2A2A cWhite", Oldest First|Newest First|Fewest Packs First|Most Packs First|Oldest Last Login
+    Gui, Add, DropDownList, % "vui_SortByDropdown gSortByDropdownHandler choose" . sortOption . " x92 y" . botY_sort . " w162 Background15171B cWhite", Oldest First|Newest First|Fewest Packs First|Most Packs First|Oldest Last Login
 
-    shopPackUiHidden := (botMethod = "Claim Shop Packs") ? "" : " Hidden"
-    Gui, Add, Text, % "vui_ShopPackText x20 y" . (botY257 + 3) . " " . sectionColor . shopPackUiHidden, Select Pack
-    Gui, Add, Button, % "vui_ShopPackButton gShowShopPackSelection x100 y" . (botY257 - 3) . " w130 h25 BackgroundTrans" . shopPackUiHidden, Loading...
+    shopPackUiHidden := " Hidden"
+    Gui, Add, Text, % "vui_ShopPackText x16 y271 w86 cD0D0D0" . shopPackUiHidden, Select Pack
+    Gui, Add, Button, % "vui_ShopPackButton gShowShopPackSelection x106 y267 w148 h24 BackgroundTrans" . shopPackUiHidden, Loading...
     UpdateShopPackButtonText()
 
-    Gui, Add, Text, % "x20 y" . botY_accountRow . " " . sectionColor . " vui_AccountNameText", % GuiLabel(dict["Txt_AccountName"])
-    Gui, Add, Edit, % "vui_AccountName w100 x130 y" . botY_accountRow . " h20 -E0x200 Background2A2A2A cWhite Center", % botConfig.get("AccountName")
+    Gui, Add, Text, x16 y271 w112 cD0D0D0 vui_AccountNameText, % GuiLabel(dict["Txt_AccountName"])
+    Gui, Add, Edit, vui_AccountName x134 y268 w120 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainAccName cWhite Center, % botConfig.get("AccountName")
+    g_frameAccountName := Ui_AddInputFrame("1", 134, 268, 120, 22)
+    SpecialEventMgr_PadEdit(hMainAccName, 4, 3)
 
     GuiControlGet, curMethod, , ui_deleteMethod
     UpdateBotSettingsLayout(curMethod)
     UpdateHourglassPackCountVisibility(curMethod)
     if (curMethod = "Create Bots (13P)" || curMethod = "Rename Account") {
         GuiControl, Hide, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         if (curMethod = "Create Bots (13P)") {
+            GuiControl, Hide, ui_SortByDivider
             GuiControl, Hide, ui_SortByText
             GuiControl, Hide, ui_SortByDropdown
         }
     } else {
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        Ui_SetHwndsVisible("1", g_frameAccountName, false)
     }
-    ; =================== UI - Pack Selection ===================
-    sectionColor := "cFFD700"
-    Gui, Font, s10 cWhite, Segoe UI
-    Gui, Add, GroupBox, x255 y0 w240 h52 %sectionColor%, % dict["PackHeading"]
 
-    Gui, Add, Button, x270 y19 w210 h25 gShowPackSelection vui_PackSelectionButton BackgroundTrans, Loading...
+    ; === Vertical Divider 1 ===
+    Gui, Add, Progress, x266 y14 w1 h448 Background22262E c22262E, 100
+
+    ; === Column 2 (x278, w236): Feature Buttons & Timing ===
+    Ui_AddSectionHeader("1", 278, 14, 236, Format("{:U}", GuiLabel(dict["PackHeading"])), "FFD700")
+    Gui, Add, Button, x278 y31 w236 h24 gShowPackSelection vui_PackSelectionButton BackgroundTrans, Loading...
     UpdatePackSelectionButtonText()
 
-    ; =================== UI - Inject WP Card Detection ===================
-    sectionColor := "cFF4500"
-    Gui, Font, s10 cWhite, Segoe UI
-    Gui, Add, GroupBox, x255 y57 w240 h52 %sectionColor%, % dict["CardDetection"]
-
-    Gui, Add, Button, x270 y76 w210 h25 gShowCardDetection vui_CardDetectionButton BackgroundTrans, Loading...
-
+    Ui_AddSectionHeader("1", 278, 68, 236, Format("{:U}", GuiLabel(dict["CardDetection"])), "FF5522")
+    Gui, Add, Button, x278 y85 w236 h24 gShowCardDetection vui_CardDetectionButton BackgroundTrans, Loading...
     UpdateCardDetectionButtonText()
 
-    ; =================== UI - Save for Trade ===================
-    sectionColor := "c4169E1"
-    Gui, Font, s10 cWhite, Segoe UI
-    Gui, Add, GroupBox, x255 y114 w240 h78 %sectionColor%, % dict["SaveForTrade"]
-
-    Gui, Add, Button, x270 y133 w210 h25 gShowS4TSettings vui_S4TButton BackgroundTrans, Loading...
-
-    Gui, Font, s7 cWhite, Segoe UI
-    Gui, Add, Button, x310 y163 w130 h20 gOpenCardDatabase BackgroundTrans, Open Card Database
-
+    Ui_AddSectionHeader("1", 278, 122, 236, Format("{:U}", GuiLabel(dict["SaveForTrade"])), "5C85FF")
+    Gui, Add, Button, x278 y139 w236 h24 gShowS4TSettings vui_S4TButton BackgroundTrans, Loading...
+    Gui, Add, Button, x278 y167 w236 h22 gOpenCardDatabase vui_OpenCardDbButton BackgroundTrans, Card Database
     UpdateS4TButtonText()
 
-    ; =================== UI - Group Settings ===================
-    sectionColor := "cWhite"
-    Gui, Font, s10 cWhite, Segoe UI
-    Gui, Add, GroupBox, x255 y197 w240 h50 %sectionColor%, % dict["GroupSettings"]
-
-    Gui, Add, Button, x270 y216 w210 h25 gShowGroupRerollSettings vui_GroupRerollButton BackgroundTrans, Loading...
-
+    Ui_AddSectionHeader("1", 278, 202, 236, Format("{:U}", GuiLabel(dict["GroupSettings"])), "E5E9F0")
+    Gui, Add, Button, x278 y219 w236 h24 gShowGroupRerollSettings vui_GroupRerollButton BackgroundTrans, Loading...
     UpdateGroupRerollButtonText()
 
-    ; =================== UI - Discord Settings ===================
-    sectionColor := "c00FFFF"
-    Gui, Font, s10 cWhite, Segoe UI
-    Gui, Add, GroupBox, x255 y252 w240 h55 %sectionColor%, % dict["DiscordSettingsHeading"]
-    Gui, Add, Button, x270 y271 w210 h25 gShowDiscordSettings vui_DiscordSettingsButton BackgroundTrans, Loading...
+    Ui_AddSectionHeader("1", 278, 256, 236, Format("{:U}", GuiLabel(dict["DiscordSettingsHeading"])), "38BDF8")
+    Gui, Add, Button, x278 y273 w236 h24 gShowDiscordSettings vui_DiscordSettingsButton BackgroundTrans, Loading...
     UpdateDiscordSettingsButtonText()
 
-    ; =================== UI - Time Settings ===================
-    Gui, Font, s10 cWhite, Segoe UI
-    sectionColor := "c9370DB"
-    Gui, Add, GroupBox, x255 y312 w240 h148 %sectionColor%, % dict["TimeSettings"]
-    Gui, Add, Text, x270 y332 w170 %sectionColor%, % GuiLabel(dict["Txt_Delay"])
-    Gui, Add, Edit, vui_Delay w34 x446 y330 h19 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("Delay")
-    Gui, Add, Text, x270 y360 w170 %sectionColor%, % GuiLabel(dict["Txt_SwipeSpeed"])
-    Gui, Add, Edit, vui_swipeSpeed w34 x446 y358 h19 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("swipeSpeed")
-    Gui, Add, Text, x270 y388 w170 %sectionColor%, % GuiLabel(dict["Txt_WaitTime"])
-    Gui, Add, Edit, vui_waitTime w34 x446 y386 h19 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("waitTime")
-    Gui, Add, Text, x270 y414 w170 h19 %sectionColor%, % GuiLabel(dict["Txt_ClickDelayMin"])
-    Gui, Add, Edit, vui_clickDelayMin w34 x446 y412 h19 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("clickDelayMin")
-    Gui, Add, Text, x270 y436 w170 h19 %sectionColor%, % GuiLabel(dict["Txt_ClickDelayMax"])
-    Gui, Add, Edit, vui_clickDelayMax w34 x446 y434 h19 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("clickDelayMax")
+    Ui_AddSectionHeader("1", 278, 310, 236, Format("{:U}", GuiLabel(dict["TimeSettings"])), "B088F9")
 
-    ; =================== UI - Description & Button ===================
-    sectionColor := "cWhite"
-    Gui, Add, GroupBox, x505 y0 w240 h460 %sectionColor%
+    Gui, Add, Text, x278 y331 w178 cD0D0D0, % GuiLabel(dict["Txt_Delay"])
+    Gui, Add, Edit, vui_Delay x464 y329 w50 h20 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainTDelay cWhite Center, % botConfig.get("Delay")
+    Ui_AddInputFrame("1", 464, 329, 50, 20)
+    SpecialEventMgr_PadEdit(hMainTDelay, 2, 2)
 
-    Gui, Font, s12 cWhite Bold
-    Gui, Add, Text, x535 y20 w180 h50 Center BackgroundTrans cWhite, % dict["title_main"]
-    Gui, Font, s10 cWhite Bold
-    Gui, Add, Text, x535 y43 w180 h20 Center BackgroundTrans cWhite, % localVersion
-    Gui, Font, s8 cWhite Bold
-    Gui, Add, Text, x528 y68 w195 h18 Center BackgroundTrans cWhite, Release source: %repoUser%/%repoName%
-    Gui, Add, Text, x528 y91 w195 h18 Center BackgroundTrans cWhite, Main Developers: Lean && xedranort
+    Gui, Add, Text, x278 y358 w178 cD0D0D0, % GuiLabel(dict["Txt_SwipeSpeed"])
+    Gui, Add, Edit, vui_swipeSpeed x464 y356 w50 h20 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainTSwipe cWhite Center, % botConfig.get("swipeSpeed")
+    Ui_AddInputFrame("1", 464, 356, 50, 20)
+    SpecialEventMgr_PadEdit(hMainTSwipe, 2, 2)
+
+    Gui, Add, Text, x278 y385 w178 cD0D0D0, % GuiLabel(dict["Txt_WaitTime"])
+    Gui, Add, Edit, vui_waitTime x464 y383 w50 h20 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainTWait cWhite Center, % botConfig.get("waitTime")
+    g_frameWaitTime := Ui_AddInputFrame("1", 464, 383, 50, 20)
+    SpecialEventMgr_PadEdit(hMainTWait, 2, 2)
+    if (curMethod != "Inject Wonderpick 96P+") {
+        GuiControl, Hide, ui_waitTime
+        Ui_SetHwndsVisible("1", g_frameWaitTime, false)
+    }
+
+    Gui, Add, Text, x278 y412 w178 cD0D0D0, % GuiLabel(dict["Txt_ClickDelayMin"])
+    Gui, Add, Edit, vui_clickDelayMin x464 y410 w50 h20 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainTCMin cWhite Center, % botConfig.get("clickDelayMin")
+    Ui_AddInputFrame("1", 464, 410, 50, 20)
+    SpecialEventMgr_PadEdit(hMainTCMin, 2, 2)
+
+    Gui, Add, Text, x278 y439 w178 cD0D0D0, % GuiLabel(dict["Txt_ClickDelayMax"])
+    Gui, Add, Edit, vui_clickDelayMax x464 y437 w50 h20 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhMainTCMax cWhite Center, % botConfig.get("clickDelayMax")
+    Ui_AddInputFrame("1", 464, 437, 50, 20)
+    SpecialEventMgr_PadEdit(hMainTCMax, 2, 2)
+
+    ; === Vertical Divider 2 ===
+    Gui, Add, Progress, x526 y14 w1 h448 Background22262E c22262E, 100
+
+    ; === Column 3 (x538, w226): App Info, Actions, Controls ===
+    Gui, Font, s13 Bold cWhite, Segoe UI
+    Gui, Add, Text, x538 y18 w226 h24 Center BackgroundTrans, % dict["title_main"]
+    Gui, Font, s9 Bold c7AA2F7, Segoe UI
+    Gui, Add, Text, x538 y45 w226 h18 Center BackgroundTrans, % localVersion
+    Gui, Font, s8 Norm c9AA0A6, Segoe UI
+    Gui, Add, Text, x538 y67 w226 h16 Center BackgroundTrans, Release: %repoUser%/%repoName%
+    Gui, Add, Text, x538 y85 w226 h16 Center BackgroundTrans, Developers: Lean && xedranort
+
+    Gui, Add, Progress, x538 y110 w226 h1 Background22262E c22262E, 100
 
     forceInjectVisible := InStr(botMethod, "Inject") ? "" : " Hidden"
-    Gui, Font, s9 cWhite
-    Gui, Add, Checkbox, % (botConfig.get("forceInjectAccounts") ? "Checked" : "") " vui_forceInjectAccounts x520 y142 w210 " . sectionColor . forceInjectVisible, Force inject accounts
-    Gui, Font, s8 cWhite
-    Gui, Add, Button, x520 y166 w210 h20 gClearForceInjectFlags BackgroundTrans, Clear force inject flags
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, Checkbox, % (botConfig.get("forceInjectAccounts") ? "Checked" : "") " vui_forceInjectAccounts x538 y124 w226 cD8DEE9" . forceInjectVisible, Force inject accounts
+    Gui, Add, Button, x538 y148 w226 h24 gClearForceInjectFlags BackgroundTrans, Clear force inject flags
 
-    ; =================== UI - Icon ===================
-    Gui, Font, s10 cWhite
-    Gui, Add, Picture, gOpenDiscord x560 y194 w32 h32, %A_ScriptDir%\GUI\Images\discord-icon.png
-    Gui, Add, Picture, gOpenToolTip x610 y194 w32 h32, %A_ScriptDir%\GUI\Images\help-icon.png
-    Gui, Add, Picture, gShowToolsAndSystemSettings vui_ToolsPicture x660 y195 w30 h30, %A_ScriptDir%\GUI\Images\tools-icon.png
+    Gui, Add, Progress, x538 y182 w226 h1 Background22262E c22262E, 100
 
-    Gui, Font, s10 cWhite Bold
-    Gui, Add, Button, x520 y252 w210 h34 gBalanceXMLs BackgroundTrans, % dict["btn_balance"]
-    Gui, Add, Button, x520 y302 w210 h34 gLaunchAllMumu BackgroundTrans, % dict["btn_mumu"]
-    Gui, Add, Button, gSave vui_StartBotButton x520 y352 w210 h34, Start Bot
+    Gui, Font, s9 Norm cWhite, Segoe UI
+    Gui, Add, Picture, gOpenDiscord x578 y196 w32 h32, %A_ScriptDir%\GUI\Images\discord-icon.png
+    Gui, Add, Picture, gOpenToolTip x635 y196 w32 h32, %A_ScriptDir%\GUI\Images\help-icon.png
+    Gui, Add, Picture, gShowToolsAndSystemSettings vui_ToolsPicture x692 y197 w30 h30, %A_ScriptDir%\GUI\Images\tools-icon.png
 
-    Gui, Font, s7 cGray
-    Gui, Add, Text, x530 y398 w190 Center BackgroundTrans cGray, CC BY-NC 4.0 international license
+    Gui, Add, Progress, x538 y240 w226 h1 Background22262E c22262E, 100
+
+    Gui, Font, s10 Bold cWhite, Segoe UI
+    Gui, Add, Button, x538 y254 w226 h34 gBalanceXMLs BackgroundTrans, % dict["btn_balance"]
+    Gui, Add, Button, x538 y298 w226 h34 gLaunchAllMumu BackgroundTrans, % dict["btn_mumu"]
+    Gui, Add, Button, gSave vui_StartBotButton x538 y342 w226 h36 Default, Start Bot
+
+    Gui, Font, s8 Norm c80868E, Segoe UI
+    Gui, Add, Text, x538 y444 w226 Center BackgroundTrans, CC BY-NC 4.0 international license
+    Gui, Font, s9 Norm cWhite, Segoe UI
 
     HelpTT_Init()
 
+    Ui_SetButtonAccent("1", "ui_OpenCardDbButton", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
+    Ui_ApplyDarkTheme("1")
     Gui, Show, w%GUI_WIDTH% h%GUI_HEIGHT%, Arturo's PTCGP BOT
     WinRestore, Arturo's PTCGP BOT
+    GuiControl, Focus, ui_StartBotButton
     PTCGPB_DisableMainWindowMaximize(MainGuiName)
 
-    AccountMetadata_SnapshotAccounts()
+    SetTimer, AccountMetadata_StartupSnapshot, -150
     SetTimer, AccountMetadata_PeriodicSnapshot, % (AccountMetadata_SnapshotIntervalHours * 3600000)
 
 Return
 
 mainSettings:
-    global g_runMainPref, g_mainsPref
+    global g_runMainPref, g_mainsPref, g_frameMains
     Gui, Submit, NoHide
     GuiControlGet, isMainChecked, , ui_runMain
     visible := isMainChecked ? "Show" : "Hide"
     GuiControl, %visible%, ui_Mains
+    Ui_SetHwndsVisible("1", g_frameMains, isMainChecked ? true : false)
     GuiControlGet, curDeleteMethod, , ui_deleteMethod
     if (curDeleteMethod = "Inject Wonderpick 96P+") {
         g_runMainPref := isMainChecked ? 1 : 0
@@ -583,6 +595,7 @@ return
 
 deleteSettings:
     global g_runMainPref, g_mainsPref, g_prevDeleteMethod
+    global g_frameFriendID, g_frameMains, g_frameMinPacks, g_frameAccountName, g_frameWaitTime
     Gui, Submit, NoHide
 
     GuiControlGet, curDeleteMethod, , ui_deleteMethod
@@ -604,8 +617,8 @@ deleteSettings:
     UpdateBotSettingsLayout(curDeleteMethod)
 
     if (curDeleteMethod = "Create Bots (13P)") {
-        GuiControl, Hide, ui_forceInjectAccounts
         GuiControl, Hide, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -613,16 +626,20 @@ deleteSettings:
         GuiControl, Hide, ui_packMethod
         GuiControl, Hide, ui_injectWonderpickMinPacksText
         GuiControl, Hide, ui_injectWonderpickMinPacks
+        Ui_SetHwndsVisible("1", g_frameMinPacks, false)
         GuiControl, Hide, ui_openExtraPack
+        GuiControl, Hide, ui_SortByDivider
         GuiControl, Hide, ui_SortByText
         GuiControl, Hide, ui_SortByDropdown
         GuiControl, Show, ui_AccountNameText
         GuiControl, Show, ui_AccountName
+        Ui_SetHwndsVisible("1", g_frameAccountName, true)
         GuiControl, Hide, ui_WaitTime
+        Ui_SetHwndsVisible("1", g_frameWaitTime, false)
         ; FriendID kept stored but only used when deleteMethod = "Inject Wonderpick 96P+"
     } else if (curDeleteMethod = "Inject Wonderpick 96P+") {
-        GuiControl, Show, ui_forceInjectAccounts
         GuiControl, Show, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, true)
         GuiControl, Show, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Show, ui_spendHourglassPackCountText
@@ -630,20 +647,25 @@ deleteSettings:
         GuiControl, Show, ui_packMethod
         GuiControl, Show, ui_injectWonderpickMinPacksText
         GuiControl, Show, ui_injectWonderpickMinPacks
+        Ui_SetHwndsVisible("1", g_frameMinPacks, true)
         GuiControl, Show, ui_openExtraPack
+        GuiControl, Show, ui_SortByDivider
         GuiControl, Show, ui_SortByText
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Show, ui_WaitTime
+        Ui_SetHwndsVisible("1", g_frameWaitTime, true)
         GuiControl, Show, ui_runMain
         GuiControl,, ui_runMain, %g_runMainPref%
         GuiControl,, ui_Mains, %g_mainsPref%
         visible := g_runMainPref ? "Show" : "Hide"
         GuiControl, %visible%, ui_Mains
+        Ui_SetHwndsVisible("1", g_frameMains, g_runMainPref ? true : false)
     } else if (curDeleteMethod = "Inject 13P+") {
-        GuiControl, Show, ui_forceInjectAccounts
         GuiControl, Hide, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Show, ui_spendHourGlass
         GuiControl, Show, ui_hourglassTenPackOpening
         GuiControl, Show, ui_spendHourglassPackCountText
@@ -651,16 +673,20 @@ deleteSettings:
         GuiControl, Hide, ui_packMethod
         GuiControl, Hide, ui_injectWonderpickMinPacksText
         GuiControl, Hide, ui_injectWonderpickMinPacks
+        Ui_SetHwndsVisible("1", g_frameMinPacks, false)
         GuiControl, Show, ui_openExtraPack
+        GuiControl, Show, ui_SortByDivider
         GuiControl, Show, ui_SortByText
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
+        Ui_SetHwndsVisible("1", g_frameWaitTime, false)
         ; FriendID kept stored but only used when deleteMethod = "Inject Wonderpick 96P+"
     } else if (curDeleteMethod = "Inject Rewards") {
-        GuiControl, Show, ui_forceInjectAccounts
         GuiControl, Hide, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -668,14 +694,19 @@ deleteSettings:
         GuiControl, Hide, ui_packMethod
         GuiControl, Hide, ui_injectWonderpickMinPacksText
         GuiControl, Hide, ui_injectWonderpickMinPacks
+        Ui_SetHwndsVisible("1", g_frameMinPacks, false)
         GuiControl, Hide, ui_openExtraPack
+        GuiControl, Show, ui_SortByDivider
         GuiControl, Show, ui_SortByText
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
+        Ui_SetHwndsVisible("1", g_frameWaitTime, false)
     } else if (curDeleteMethod = "Rename Account") {
         GuiControl, Hide, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -683,14 +714,19 @@ deleteSettings:
         GuiControl, Hide, ui_packMethod
         GuiControl, Hide, ui_injectWonderpickMinPacksText
         GuiControl, Hide, ui_injectWonderpickMinPacks
+        Ui_SetHwndsVisible("1", g_frameMinPacks, false)
         GuiControl, Hide, ui_openExtraPack
+        GuiControl, Show, ui_SortByDivider
         GuiControl, Show, ui_SortByText
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Show, ui_AccountNameText
         GuiControl, Show, ui_AccountName
+        Ui_SetHwndsVisible("1", g_frameAccountName, true)
         GuiControl, Hide, ui_WaitTime
+        Ui_SetHwndsVisible("1", g_frameWaitTime, false)
     } else if (curDeleteMethod = "Claim Shop Packs") {
         GuiControl, Hide, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -698,14 +734,19 @@ deleteSettings:
         GuiControl, Hide, ui_packMethod
         GuiControl, Hide, ui_injectWonderpickMinPacksText
         GuiControl, Hide, ui_injectWonderpickMinPacks
+        Ui_SetHwndsVisible("1", g_frameMinPacks, false)
         GuiControl, Hide, ui_openExtraPack
+        GuiControl, Show, ui_SortByDivider
         GuiControl, Show, ui_SortByText
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
+        Ui_SetHwndsVisible("1", g_frameWaitTime, false)
     } else if (curDeleteMethod = "Battle Tutorial") {
         GuiControl, Hide, ui_FriendID
+        Ui_SetHwndsVisible("1", g_frameFriendID, false)
         GuiControl, Hide, ui_spendHourGlass
         GuiControl, Hide, ui_hourglassTenPackOpening
         GuiControl, Hide, ui_spendHourglassPackCountText
@@ -713,12 +754,16 @@ deleteSettings:
         GuiControl, Hide, ui_packMethod
         GuiControl, Hide, ui_injectWonderpickMinPacksText
         GuiControl, Hide, ui_injectWonderpickMinPacks
+        Ui_SetHwndsVisible("1", g_frameMinPacks, false)
         GuiControl, Hide, ui_openExtraPack
+        GuiControl, Show, ui_SortByDivider
         GuiControl, Show, ui_SortByText
         GuiControl, Show, ui_SortByDropdown
         GuiControl, Hide, ui_AccountNameText
         GuiControl, Hide, ui_AccountName
+        Ui_SetHwndsVisible("1", g_frameAccountName, false)
         GuiControl, Hide, ui_WaitTime
+        Ui_SetHwndsVisible("1", g_frameWaitTime, false)
     }
 
     shopPackVisible := (curDeleteMethod = "Claim Shop Packs") ? "Show" : "Hide"
@@ -729,7 +774,9 @@ deleteSettings:
         GuiControl,, ui_runMain, 0
         GuiControl, Hide, ui_runMain
         GuiControl, Hide, ui_Mains
+        Ui_SetHwndsVisible("1", g_frameMains, false)
     }
+    GuiControl, % (InStr(curDeleteMethod, "Inject") ? "Show" : "Hide"), ui_forceInjectAccounts
     UpdateHourglassPackCountVisibility(curDeleteMethod)
     g_prevDeleteMethod := curDeleteMethod
     UpdateCardDetectionButtonText()
@@ -792,15 +839,19 @@ UpdateDiscordSettingsButtonText() {
 
     if (activeWebhook = "") {
         statusText := activeProfile . " webhook missing"
-        fontColor := "cRed"
+        fontColor := "cE06C75"
+        btnRgb := 0xE06C75
     } else {
         statusText := activeProfile . " Discord configured"
-        fontColor := "cGreen"
+        fontColor := "c6CC644"
+        btnRgb := 0x6CC644
     }
 
-    Gui, Font, s8 %fontColor%, Segoe UI
+    Gui, Font, s9 Norm %fontColor%, Segoe UI
     GuiControl, Font, ui_DiscordSettingsButton
     GuiControl,, ui_DiscordSettingsButton, %statusText%
+    Ui_SetButtonTextColor("ui_DiscordSettingsButton", btnRgb)
+    Gui, Font, s9 Norm cWhite, Segoe UI
 }
 
 ShowDiscordSettings:
@@ -812,63 +863,126 @@ ShowDiscordSettingsPopup(anchorCtl := "") {
     global botConfig, dict, ui_TestDiscordWebhooksButton
 
     Gui, Submit, NoHide
-    popupWidth := 540
+    popupWidth := 560
     PTCGPB_PopupRightOfCtl(Trim(anchorCtl), popupWidth, 12, popupX, popupY)
 
     Gui, DiscordSettingsSelect:Destroy
     Gui, DiscordSettingsSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Discord Settings
-    Gui, DiscordSettingsSelect:Color, 1E1E1E, 333333
-    Gui, DiscordSettingsSelect:Font, s10 cWhite, Segoe UI
+    Gui, DiscordSettingsSelect:Color, 0B0C0E, 15171B
+    Gui, DiscordSettingsSelect:Font, s9 Norm cWhite, Segoe UI
 
-    soloDiscordColor := "cWhite"
-    groupDiscordColor := "cFF4500"
-    s4tDiscordColor := "c4169E1"
-    heartBeatDiscordColor := "c00FFFF"
-    ; S4T + Heartbeat: right-aligned labels immediately left of edits (widest heartbeat label drives column).
-    discordRightLblW := 226
-    discordLblEditGap := 10
-    discordEditLX := 15 + discordRightLblW + discordLblEditGap
-    discordEditWide := 259
-    discordS4tSendXmlWide := discordEditLX + discordEditWide - 15
+    ; === Top 2-Column Split: Solo vs Group Reroll ===
+    y1 := 14
+    Ui_AddSectionHeader("DiscordSettingsSelect", 16, y1, 254, "SOLO REROLL INJECTWP", "E5E9F0")
+    y1 += 18
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%y1% w254 cD0D0D0, Discord ID
+    y1 += 18
+    Gui, DiscordSettingsSelect:Add, Edit, vui_soloDiscordUserId_Popup x16 y%y1% w254 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsSoloId cWhite, % botConfig.get("discordUserId")
+    Ui_AddInputFrame("DiscordSettingsSelect", 16, y1, 254, 22)
+    SpecialEventMgr_PadEdit(hDsSoloId, 6, 3)
+    y1 += 28
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%y1% w254 cD0D0D0, Webhook URL
+    y1 += 18
+    Gui, DiscordSettingsSelect:Add, Edit, vui_soloDiscordWebhookURL_Popup x16 y%y1% w254 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsSoloUrl cWhite, % botConfig.get("discordWebhookURL")
+    Ui_AddInputFrame("DiscordSettingsSelect", 16, y1, 254, 22)
+    SpecialEventMgr_PadEdit(hDsSoloUrl, 6, 3)
+    y1 += 28
+    Gui, DiscordSettingsSelect:Add, Checkbox, % (botConfig.get("sendAccountXml") ? "Checked" : "") " vui_soloSendAccountXml_Popup x16 y" . y1 . " w254 cD8DEE9", Send Account XML
 
-    Gui, DiscordSettingsSelect:Add, GroupBox, x10 y10 w255 h150 %soloDiscordColor%, Solo Reroll InjectWP
-    Gui, DiscordSettingsSelect:Add, Text, x20 y35 %soloDiscordColor%, Discord ID
-    Gui, DiscordSettingsSelect:Add, Edit, vui_soloDiscordUserId_Popup w225 x20 y55 h20 -E0x200 Background2A2A2A cWhite, % botConfig.get("discordUserId")
-    Gui, DiscordSettingsSelect:Add, Text, x20 y82 %soloDiscordColor%, Webhook URL
-    Gui, DiscordSettingsSelect:Add, Edit, vui_soloDiscordWebhookURL_Popup w225 x20 y102 h20 -E0x200 Background2A2A2A cWhite, % botConfig.get("discordWebhookURL")
-    Gui, DiscordSettingsSelect:Add, Checkbox, % (botConfig.get("sendAccountXml") ? "Checked" : "") " vui_soloSendAccountXml_Popup x20 y130 w225 Right " . soloDiscordColor, Send Account XML
+    y2 := 14
+    Ui_AddSectionHeader("DiscordSettingsSelect", 290, y2, 254, "GROUP REROLL INJECTWP", "FF5522")
+    y2 += 18
+    Gui, DiscordSettingsSelect:Add, Text, x290 y%y2% w254 cD0D0D0, Discord ID
+    y2 += 18
+    Gui, DiscordSettingsSelect:Add, Edit, vui_groupDiscordUserId_Popup x290 y%y2% w254 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsGrpId cWhite, % botConfig.get("groupRerollDiscordUserId")
+    Ui_AddInputFrame("DiscordSettingsSelect", 290, y2, 254, 22)
+    SpecialEventMgr_PadEdit(hDsGrpId, 6, 3)
+    y2 += 28
+    Gui, DiscordSettingsSelect:Add, Text, x290 y%y2% w254 cD0D0D0, Webhook URL
+    y2 += 18
+    Gui, DiscordSettingsSelect:Add, Edit, vui_groupDiscordWebhookURL_Popup x290 y%y2% w254 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsGrpUrl cWhite, % botConfig.get("groupRerollDiscordWebhookURL")
+    Ui_AddInputFrame("DiscordSettingsSelect", 290, y2, 254, 22)
+    SpecialEventMgr_PadEdit(hDsGrpUrl, 6, 3)
+    y2 += 28
+    Gui, DiscordSettingsSelect:Add, Checkbox, % (botConfig.get("groupRerollSendAccountXml") ? "Checked" : "") " vui_groupSendAccountXml_Popup x290 y" . y2 . " w254 cD8DEE9", Send Account XML
 
-    Gui, DiscordSettingsSelect:Add, GroupBox, x275 y10 w255 h150 %groupDiscordColor%, Group Reroll InjectWP
-    Gui, DiscordSettingsSelect:Add, Text, x285 y35 %groupDiscordColor%, Discord ID
-    Gui, DiscordSettingsSelect:Add, Edit, vui_groupDiscordUserId_Popup w225 x285 y55 h20 -E0x200 Background2A2A2A cWhite, % botConfig.get("groupRerollDiscordUserId")
-    Gui, DiscordSettingsSelect:Add, Text, x285 y82 %groupDiscordColor%, Webhook URL
-    Gui, DiscordSettingsSelect:Add, Edit, vui_groupDiscordWebhookURL_Popup w225 x285 y102 h20 -E0x200 Background2A2A2A cWhite, % botConfig.get("groupRerollDiscordWebhookURL")
-    Gui, DiscordSettingsSelect:Add, Checkbox, % (botConfig.get("groupRerollSendAccountXml") ? "Checked" : "") " vui_groupSendAccountXml_Popup x285 y130 w225 Right " . groupDiscordColor, Send Account XML
+    topH := y1 + 10
+    Gui, DiscordSettingsSelect:Add, Progress, x280 y14 w1 h%topH% Background22262E c22262E, 100
 
-    Gui, DiscordSettingsSelect:Add, GroupBox, x10 y170 w520 h120 %s4tDiscordColor%, Save for Trade
-    Gui, DiscordSettingsSelect:Add, Text, x15 y195 w%discordRightLblW% Right %s4tDiscordColor%, Discord ID
-    Gui, DiscordSettingsSelect:Add, Edit, vui_s4tDiscordUserId_Popup x%discordEditLX% y192 h20 w%discordEditWide% -E0x200 Background2A2A2A cWhite, % botConfig.get("s4tDiscordUserId")
-    Gui, DiscordSettingsSelect:Add, Text, x15 y225 w%discordRightLblW% Right %s4tDiscordColor%, Webhook URL
-    Gui, DiscordSettingsSelect:Add, Edit, vui_s4tDiscordWebhookURL_Popup x%discordEditLX% y222 h20 w%discordEditWide% -E0x200 Background2A2A2A cWhite, % botConfig.get("s4tDiscordWebhookURL")
-    Gui, DiscordSettingsSelect:Add, Checkbox, % (botConfig.get("s4tSendAccountXml") ? "Checked" : "") " vui_s4tSendAccountXml_Popup x15 y255 w" . discordS4tSendXmlWide . " Right " . s4tDiscordColor, Send Account XML
+    yPos := y1 + 26
+    yPos += 10
 
-    Gui, DiscordSettingsSelect:Add, GroupBox, x10 y300 w520 h205 %heartBeatDiscordColor%, Heartbeat
-    Gui, DiscordSettingsSelect:Add, Checkbox, % (botConfig.get("heartBeat") ? "Checked" : "") " vui_heartBeat_Popup x20 y325 " . heartBeatDiscordColor, % dict["Txt_heartBeat"]
-    Gui, DiscordSettingsSelect:Add, Text, x15 y355 w%discordRightLblW% Right %heartBeatDiscordColor%, Name
-    Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatName_Popup x%discordEditLX% y352 h20 w%discordEditWide% -E0x200 Background2A2A2A cWhite, % botConfig.get("heartBeatName")
-    Gui, DiscordSettingsSelect:Add, Text, x15 y385 w%discordRightLblW% Right %heartBeatDiscordColor%, Solo HB Webhook URL
-    Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatWebhookURL_Popup x%discordEditLX% y382 h20 w%discordEditWide% -E0x200 Background2A2A2A cWhite, % botConfig.get("heartBeatWebhookURL")
-    Gui, DiscordSettingsSelect:Add, Text, x15 y415 w%discordRightLblW% Right %heartBeatDiscordColor%, Solo Detailed HB Webhook URL
-    Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatOwnerWebHookURL_Popup x%discordEditLX% y412 h20 w%discordEditWide% -E0x200 Background2A2A2A cWhite, % botConfig.get("heartBeatOwnerWebHookURL")
-    Gui, DiscordSettingsSelect:Add, Text, x15 y445 w%discordRightLblW% Right %heartBeatDiscordColor%, Group HB Webhook URL
-    Gui, DiscordSettingsSelect:Add, Edit, vui_groupHeartBeatWebhookURL_Popup x%discordEditLX% y442 h20 w%discordEditWide% -E0x200 Background2A2A2A cWhite, % botConfig.get("groupRerollHeartBeatWebhookURL")
-    Gui, DiscordSettingsSelect:Add, Text, x15 y475 w%discordRightLblW% Right %heartBeatDiscordColor%, HB Delay (min)
-    Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatDelay_Popup w60 x%discordEditLX% y472 h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("heartBeatDelay")
+    ; === Save for Trade ===
+    Ui_AddSectionHeader("DiscordSettingsSelect", 16, yPos, 528, "SAVE FOR TRADE", "5C85FF")
+    yPos += 20
 
-    Gui, DiscordSettingsSelect:Add, Button, x20 y520 w120 h30 vui_TestDiscordWebhooksButton gTestDiscordWebhooks, Test Webhooks
-    Gui, DiscordSettingsSelect:Add, Button, x185 y520 w80 h30 gApplyDiscordSettings, Apply
-    Gui, DiscordSettingsSelect:Add, Button, x275 y520 w80 h30 gCancelDiscordSettings, Cancel
-    Gui, DiscordSettingsSelect:Show, x%popupX% y%popupY% w540 h565
+    lblW := 176
+    editX := 198
+    editW := 346
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%yPos% w%lblW% cD0D0D0, Discord ID
+    Gui, DiscordSettingsSelect:Add, Edit, vui_s4tDiscordUserId_Popup x%editX% y%yPos% w%editW% h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsS4tId cWhite, % botConfig.get("s4tDiscordUserId")
+    Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, editW, 22)
+    SpecialEventMgr_PadEdit(hDsS4tId, 6, 3)
+    yPos += 28
+
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%yPos% w%lblW% cD0D0D0, Webhook URL
+    Gui, DiscordSettingsSelect:Add, Edit, vui_s4tDiscordWebhookURL_Popup x%editX% y%yPos% w%editW% h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsS4tUrl cWhite, % botConfig.get("s4tDiscordWebhookURL")
+    Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, editW, 22)
+    SpecialEventMgr_PadEdit(hDsS4tUrl, 6, 3)
+    yPos += 28
+
+    Gui, DiscordSettingsSelect:Add, Checkbox, % (botConfig.get("s4tSendAccountXml") ? "Checked" : "") " vui_s4tSendAccountXml_Popup x16 y" . yPos . " w250 cD8DEE9", Send Account XML
+    yPos += 26
+    yPos += 10
+
+    ; === Heartbeat ===
+    Ui_AddSectionHeader("DiscordSettingsSelect", 16, yPos, 528, "HEARTBEAT", "38BDF8")
+    yPos += 18
+
+    Gui, DiscordSettingsSelect:Add, Checkbox, % (botConfig.get("heartBeat") ? "Checked" : "") " vui_heartBeat_Popup x16 y" . yPos . " w528 cD8DEE9", % dict["Txt_heartBeat"]
+    yPos += 24
+
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%yPos% w%lblW% cD0D0D0, Name
+    Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatName_Popup x%editX% y%yPos% w%editW% h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsHbName cWhite, % botConfig.get("heartBeatName")
+    Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, editW, 22)
+    SpecialEventMgr_PadEdit(hDsHbName, 6, 3)
+    yPos += 28
+
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%yPos% w%lblW% cD0D0D0, Solo HB Webhook URL
+    Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatWebhookURL_Popup x%editX% y%yPos% w%editW% h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsHbUrl cWhite, % botConfig.get("heartBeatWebhookURL")
+    Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, editW, 22)
+    SpecialEventMgr_PadEdit(hDsHbUrl, 6, 3)
+    yPos += 28
+
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%yPos% w%lblW% cD0D0D0, Solo Detailed HB Webhook URL
+    Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatOwnerWebHookURL_Popup x%editX% y%yPos% w%editW% h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsHbOwner cWhite, % botConfig.get("heartBeatOwnerWebHookURL")
+    Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, editW, 22)
+    SpecialEventMgr_PadEdit(hDsHbOwner, 6, 3)
+    yPos += 28
+
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%yPos% w%lblW% cD0D0D0, Group HB Webhook URL
+    Gui, DiscordSettingsSelect:Add, Edit, vui_groupHeartBeatWebhookURL_Popup x%editX% y%yPos% w%editW% h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsGrpHb cWhite, % botConfig.get("groupRerollHeartBeatWebhookURL")
+    Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, editW, 22)
+    SpecialEventMgr_PadEdit(hDsGrpHb, 6, 3)
+    yPos += 28
+
+    Gui, DiscordSettingsSelect:Add, Text, x16 y%yPos% w%lblW% cD0D0D0, HB Delay (min)
+    Gui, DiscordSettingsSelect:Add, Edit, vui_heartBeatDelay_Popup x%editX% y%yPos% w64 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhDsHbDelay cWhite Center, % botConfig.get("heartBeatDelay")
+    Ui_AddInputFrame("DiscordSettingsSelect", editX, yPos, 64, 22)
+    SpecialEventMgr_PadEdit(hDsHbDelay, 2, 3)
+    yPos += 32
+
+    Gui, DiscordSettingsSelect:Add, Progress, x16 y%yPos% w528 h1 Background22262E c22262E, 100
+    yPos += 10
+
+    Gui, DiscordSettingsSelect:Add, Button, x16 y%yPos% w128 h28 vui_TestDiscordWebhooksButton gTestDiscordWebhooks BackgroundTrans, Test Webhooks
+    Gui, DiscordSettingsSelect:Font, s9 Bold cWhite, Segoe UI
+    Gui, DiscordSettingsSelect:Add, Button, x368 y%yPos% w84 h28 Default gApplyDiscordSettings BackgroundTrans, Apply
+    Gui, DiscordSettingsSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, DiscordSettingsSelect:Add, Button, x460 y%yPos% w84 h28 gCancelDiscordSettings BackgroundTrans, Cancel
+    yPos += 40
+    Ui_ApplyDarkTheme("DiscordSettingsSelect")
+    Gui, DiscordSettingsSelect:Show, x%popupX% y%popupY% w%popupWidth% h%yPos%
 }
 return
 
@@ -908,6 +1022,7 @@ saveDiscordSettings:
         botConfig.set("heartBeatDelay", ui_heartBeatDelay_Popup, "General")
 return
 
+DiscordSettingsSelectGuiEscape:
 CancelDiscordSettings:
     Gui, DiscordSettingsSelect:Destroy
 return
@@ -965,7 +1080,7 @@ GetActiveHeartbeatWebhookURL() {
 
 ; Opens a popup to the right of a main-window control at the same baseline (top-aligned).
 ; If anchorCtl is empty, center horizontally from popupWidth in the active or main window client area.
-PTCGPB_PopupRightOfCtl(anchorCtl, popupWidth, gapPx, ByRef outX, ByRef outY) {
+PTCGPB_PopupRightOfCtl(anchorCtl, popupWidth, gapPx, ByRef outX, ByRef outY, popupHeight := 0) {
     global MainGuiName
 
     ctl := Trim(anchorCtl)
@@ -974,21 +1089,47 @@ PTCGPB_PopupRightOfCtl(anchorCtl, popupWidth, gapPx, ByRef outX, ByRef outY) {
     if !mwW
         WinGetPos, mwX, mwY, mwW,, A
 
+    dpiScale := A_ScreenDPI / 96.0
+    physW := Round(popupWidth * dpiScale)
+    physH := (popupHeight > 0) ? Round(popupHeight * dpiScale) : 0
+
     outY := mwY + 30
     if (ctl = "") {
-        outX := mwW ? (mwX + Floor((mwW - popupWidth) / 2)) : (mwX + 40)
-        return
+        outX := mwW ? (mwX + Floor((mwW - physW) / 2)) : (mwX + 40)
+    } else {
+        GuiControlGet, hCtl, 1:Hwnd, %ctl%
+        if (!hCtl) {
+            outX := mwW ? (mwX + Floor((mwW - physW) / 2)) : (mwX + 40)
+        } else {
+            VarSetCapacity(rcCtl, 16, 0)
+            if (DllCall("GetWindowRect", "Ptr", hCtl, "Ptr", &rcCtl)) {
+                outX := NumGet(rcCtl, 8, "Int") + gapPx
+                outY := NumGet(rcCtl, 4, "Int")
+            } else {
+                outX := mwW ? (mwX + Floor((mwW - physW) / 2)) : (mwX + 40)
+            }
+        }
     }
-    GuiControlGet, tcx,, x, %ctl%, %mainWinTit%
-    if ErrorLevel {
-        outX := mwW ? (mwX + Floor((mwW - popupWidth) / 2)) : (mwX + 40)
-        return
-    }
-    GuiControlGet, tcy,, y, %ctl%, %mainWinTit%
-    GuiControlGet, tcw,, w, %ctl%, %mainWinTit%
 
-    outX := mwX + tcx + tcw + gapPx
-    outY := mwY + tcy
+    SysGet, monCount, MonitorCount
+    foundMon := false
+    Loop, %monCount% {
+        SysGet, wa, MonitorWorkArea, %A_Index%
+        if (mwX >= waLeft && mwX < waRight && mwY >= waTop && mwY < waBottom) {
+            foundMon := true
+            break
+        }
+    }
+    if (!foundMon)
+        SysGet, wa, MonitorWorkArea
+    if (outX + physW > waRight)
+        outX := waRight - physW - 8
+    if (outX < waLeft)
+        outX := waLeft + 8
+    if (physH > 0 && outY + physH > waBottom)
+        outY := waBottom - physH - 8
+    if (outY < waTop)
+        outY := waTop + 8
 }
 
 ; =================== UI - Pack Selection(New Window, Details) ===================
@@ -1007,30 +1148,21 @@ UpdatePackSelectionButtonText() {
 
     if (packCount = 0) {
         buttonText := "Select..."
-        fontSize := 8
     } else if (packCount = 1) {
         buttonText := selectedPacks[1]
-        if (StrLen(buttonText) > 15)
-            fontSize := 7
-        else
-            fontSize := 8
-    } else if (packCount <= 2) {
-        buttonText := ""
-        Loop, % packCount {
-            buttonText .= selectedPacks[A_Index]
-            if (A_Index < packCount)
-                buttonText .= ", "
-        }
-        fontSize := 7
+        if (StrLen(buttonText) > 30)
+            buttonText := SubStr(buttonText, 1, 27) . "..."
+    } else if (packCount = 2 && StrLen(selectedPacks[1] . ", " . selectedPacks[2]) <= 30) {
+        buttonText := selectedPacks[1] . ", " . selectedPacks[2]
     } else {
-        buttonText := selectedPacks[1] . " +" . (packCount - 1) . " more"
-        fontSize := 7
+        first := (StrLen(selectedPacks[1]) > 23) ? SubStr(selectedPacks[1], 1, 20) . "..." : selectedPacks[1]
+        buttonText := first . " (+" . (packCount - 1) . ")"
     }
 
-    Gui, Font, s%fontSize% cWhite, Segoe UI
+    Gui, Font, s9 Norm cWhite, Segoe UI
     GuiControl,, ui_PackSelectionButton, %buttonText%
     GuiControl, Font, ui_PackSelectionButton
-    Gui, Font, s10 cWhite, Segoe UI
+    Gui, Font, s9 Norm cWhite, Segoe UI
 }
 
 ShowPackSelection:
@@ -1039,16 +1171,14 @@ ShowPackSelection:
 
     Gui, PackSelect:Destroy
     Gui, PackSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Pack Selection
-    Gui, PackSelect:Color, 1E1E1E, 333333
-    Gui, PackSelect:Font, s10 cWhite, Segoe UI
+    Gui, PackSelect:Color, 0B0C0E, 15171B
+    Gui, PackSelect:Font, s9 Norm cWhite, Segoe UI
 
-    windowWidth := 10
-    seriesColumnSize := 170
-    yInitSeries := 35
-    xInitSeries := 10
-    xUncategorized := 360
-    maxHeight := 35
-    lastSeriesXPos := 10
+    seriesColumnSize := 216
+    yInitSeries := 34
+    xInitSeries := 16
+    maxHeight := yInitSeries
+    lastSeriesXPos := xInitSeries
 
     pokemonPackOrder := session.get("pokemonPackOrder")
     pokemonPackObj := session.get("pokemonPackObj")
@@ -1065,24 +1195,24 @@ ShowPackSelection:
 
     seriesLoopIdx := 1
     For seriesIdx, seriesValue in seriesList {
-        if(seriesValue == "U")
+        if (seriesValue == "U")
             Continue
 
         seriesXPos := xInitSeries + ((seriesLoopIdx - 1) * seriesColumnSize)
         packYPos := yInitSeries
-        seriesTitle := (seriesValue = "Special") ? "Special" : seriesValue . "-Series"
-        Gui, PackSelect:Add, Text, % "x" . seriesXPos . " y10 cWhite", %seriesTitle%
+        seriesTitle := (seriesValue = "Special") ? "SPECIAL" : Format("{:U}", seriesValue . "-SERIES")
+        Ui_AddSectionHeader("PackSelect", seriesXPos, 14, 200, seriesTitle, "FFD700")
 
         For orderIdx, packID in pokemonPackOrder {
             packInfo := pokemonPackObj[packID]
-            if(packInfo["Series"] != seriesValue)
+            if (packInfo["Series"] != seriesValue)
                 continue
 
             viewPackName := dict["Txt_" . packID] ? dict["Txt_" . packID] : packID
             isChecked := BotConfig.get(packID) ? "Checked" : ""
 
-            Gui, PackSelect:Add, Checkbox, vui_Select_%packID% %isChecked% x%seriesXPos% y%packYPos% cWhite, %viewPackName%
-            packYPos += 25
+            Gui, PackSelect:Add, Checkbox, vui_Select_%packID% %isChecked% x%seriesXPos% y%packYPos% w200 h20 cD8DEE9, %viewPackName%
+            packYPos += 23
         }
 
         if (maxHeight < packYPos)
@@ -1093,38 +1223,54 @@ ShowPackSelection:
     }
     windowWidth := lastSeriesXPos + seriesColumnSize
 
-    ; Uncategorized(For future)
+    ; Uncategorized (For future)
     uncategorizedList := []
     For orderIdx, packID in pokemonPackOrder {
-        if(pokemonPackObj[packID]["Series"] != "U")
+        if (pokemonPackObj[packID]["Series"] != "U")
             continue
-
         uncategorizedList.Push(packID)
     }
 
-    if(uncategorizedList.MaxIndex() > 0){
+    if (uncategorizedList.MaxIndex() > 0) {
         xUncategorized := lastSeriesXPos + seriesColumnSize
-        yUncategorized := 53
+        yUncategorized := 48
         windowWidth := xUncategorized + seriesColumnSize
-        Gui, PackSelect:Add, Text, % "x" . xUncategorized . " y10 cWhite", Uncategorized`n(Temporary, Update)
+        Ui_AddSectionHeader("PackSelect", xUncategorized, 14, 200, "UNCATEGORIZED`n(UPDATE NEEDED)", "FF5522")
 
         For idx, packID in uncategorizedList {
             viewPackName := dict["Txt_" . packID] ? dict["Txt_" . packID] : packID
             isChecked := BotConfig.get(packID) ? "Checked" : ""
 
-            Gui, PackSelect:Add, Checkbox, vui_Select_%packID% %isChecked% x%xUncategorized% y%yUncategorized% cWhite, %viewPackName%
-            yUncategorized += 25
+            Gui, PackSelect:Add, Checkbox, vui_Select_%packID% %isChecked% x%xUncategorized% y%yUncategorized% w200 h20 cD8DEE9, %viewPackName%
+            yUncategorized += 23
+        }
+        if (maxHeight < yUncategorized)
+            maxHeight := yUncategorized
+    }
+
+    totalCols := seriesLoopIdx - 1 + ((uncategorizedList.MaxIndex() > 0) ? 1 : 0)
+    if (totalCols > 1) {
+        divH := maxHeight - 14
+        Loop, % (totalCols - 1) {
+            divX := xInitSeries + (A_Index * seriesColumnSize) - 8
+            Gui, PackSelect:Add, Progress, x%divX% y14 w1 h%divH% Background22262E c22262E, 100
         }
     }
 
     yPos := maxHeight + 10
-    packButtonX := (windowWidth - 170) / 2
-    packCancelButtonX := packButtonX + 90
-    Gui, PackSelect:Add, Button, x%packButtonX% y%yPos% w80 h30 gApplyPackSelection, Apply
-    Gui, PackSelect:Add, Button, x%packCancelButtonX% y%yPos% w80 h30 gCancelPackSelection, Cancel
+    divW := windowWidth - 32
+    Gui, PackSelect:Add, Progress, x16 y%yPos% w%divW% h1 Background22262E c22262E, 100
+    yPos += 10
+    packCancelButtonX := windowWidth - 16 - 80
+    packButtonX := packCancelButtonX - 88
+    Gui, PackSelect:Font, s9 Bold cWhite, Segoe UI
+    Gui, PackSelect:Add, Button, x%packButtonX% y%yPos% w80 h28 Default gApplyPackSelection BackgroundTrans, Apply
+    Gui, PackSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, PackSelect:Add, Button, x%packCancelButtonX% y%yPos% w80 h28 gCancelPackSelection BackgroundTrans, Cancel
     yPos += 40
 
     PTCGPB_PopupRightOfCtl("ui_PackSelectionButton", windowWidth, 12, popupX, popupY)
+    Ui_ApplyDarkTheme("PackSelect")
     Gui, PackSelect:Show, x%popupX% y%popupY% w%windowWidth% h%yPos%
 return
 
@@ -1149,6 +1295,7 @@ savePackSelection:
     }
 return
 
+PackSelectGuiEscape:
 CancelPackSelection:
     Gui, PackSelect:Destroy
 return
@@ -1172,11 +1319,13 @@ UpdateShopPackButtonText() {
         buttonText := selectedPacks[1]
     else
         buttonText := selectedPacks[1] . " +" . (packCount - 1) . " more"
+    if (StrLen(buttonText) > 20)
+        buttonText := SubStr(buttonText, 1, 17) . "..."
 
-    Gui, Font, s7 cWhite, Segoe UI
+    Gui, Font, s9 Norm cWhite, Segoe UI
     GuiControl,, ui_ShopPackButton, %buttonText%
     GuiControl, Font, ui_ShopPackButton
-    Gui, Font, s10 cWhite, Segoe UI
+    Gui, Font, s9 Norm cWhite, Segoe UI
 }
 
 ShowShopPackSelection:
@@ -1185,11 +1334,11 @@ ShowShopPackSelection:
 
     Gui, ShopPackSelect:Destroy
     Gui, ShopPackSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Claim Shop Packs
-    Gui, ShopPackSelect:Color, 1E1E1E, 333333
-    Gui, ShopPackSelect:Font, s10 cWhite, Segoe UI
+    Gui, ShopPackSelect:Color, 0B0C0E, 15171B
+    Gui, ShopPackSelect:Font, s9 Norm cWhite, Segoe UI
 
-    shopColumnSize := 300
-    shopYInit := 35
+    shopColumnSize := 304
+    shopYInit := 34
     shopMaxHeight := shopYInit
     shopSelectedMap := GetSelectedShopPackIDs()
     shopPackOrder := session.get("shopPackOrder")
@@ -1207,9 +1356,9 @@ ShowShopPackSelection:
 
     shopSeriesIdx := 0
     For seriesIdx, seriesValue in shopSeriesList {
-        shopSeriesX := 10 + (shopSeriesIdx * shopColumnSize)
+        shopSeriesX := 16 + (shopSeriesIdx * shopColumnSize)
         shopPackY := shopYInit
-        Gui, ShopPackSelect:Add, Text, % "x" . shopSeriesX . " y10 cWhite", %seriesValue%-Series
+        Ui_AddSectionHeader("ShopPackSelect", shopSeriesX, 14, 280, Format("{:U}", seriesValue . "-SERIES"), "FFD700")
 
         For orderIdx, packID in shopPackOrder {
             if (shopPackObj[packID]["Series"] != seriesValue)
@@ -1217,24 +1366,37 @@ ShowShopPackSelection:
 
             viewPackName := dict["Txt_ShopPack_" . packID] ? dict["Txt_ShopPack_" . packID] : packID
             isChecked := shopSelectedMap.HasKey(packID) ? "Checked" : ""
-            Gui, ShopPackSelect:Add, Checkbox, vui_ShopSelect_%packID% %isChecked% x%shopSeriesX% y%shopPackY% w280 cWhite, %viewPackName%
-            shopPackY += 25
+            Gui, ShopPackSelect:Add, Checkbox, vui_ShopSelect_%packID% %isChecked% x%shopSeriesX% y%shopPackY% w280 cD8DEE9, %viewPackName%
+            shopPackY += 22
         }
 
         if (shopMaxHeight < shopPackY)
             shopMaxHeight := shopPackY
         shopSeriesIdx += 1
     }
-    shopWindowWidth := shopSeriesIdx * shopColumnSize + 10
+    shopWindowWidth := shopSeriesIdx * shopColumnSize + 16
+    if (shopSeriesIdx > 1) {
+        divH := shopMaxHeight - 14
+        Loop, % (shopSeriesIdx - 1) {
+            divX := 16 + (A_Index * shopColumnSize) - 10
+            Gui, ShopPackSelect:Add, Progress, x%divX% y14 w1 h%divH% Background22262E c22262E, 100
+        }
+    }
 
     shopBtnY := shopMaxHeight + 10
-    shopBtnX := (shopWindowWidth - 170) / 2
-    Gui, ShopPackSelect:Add, Button, x%shopBtnX% y%shopBtnY% w80 h30 gApplyShopPackSelection, Apply
-    shopBtnX += 90
-    Gui, ShopPackSelect:Add, Button, x%shopBtnX% y%shopBtnY% w80 h30 gCancelShopPackSelection, Cancel
+    divW := shopWindowWidth - 32
+    Gui, ShopPackSelect:Add, Progress, x16 y%shopBtnY% w%divW% h1 Background22262E c22262E, 100
+    shopBtnY += 10
+    shopCancelX := shopWindowWidth - 16 - 80
+    shopApplyX := shopCancelX - 88
+    Gui, ShopPackSelect:Font, s9 Bold cWhite, Segoe UI
+    Gui, ShopPackSelect:Add, Button, x%shopApplyX% y%shopBtnY% w80 h28 Default gApplyShopPackSelection BackgroundTrans, Apply
+    Gui, ShopPackSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, ShopPackSelect:Add, Button, x%shopCancelX% y%shopBtnY% w80 h28 gCancelShopPackSelection BackgroundTrans, Cancel
     shopBtnY += 40
 
     PTCGPB_PopupRightOfCtl("ui_ShopPackButton", shopWindowWidth, 12, popupX, popupY)
+    Ui_ApplyDarkTheme("ShopPackSelect")
     Gui, ShopPackSelect:Show, x%popupX% y%popupY% w%shopWindowWidth% h%shopBtnY%
 return
 
@@ -1254,6 +1416,7 @@ ApplyShopPackSelection:
     UpdateShopPackButtonText()
 return
 
+ShopPackSelectGuiEscape:
 CancelShopPackSelection:
     Gui, ShopPackSelect:Destroy
 return
@@ -1268,9 +1431,11 @@ UpdateCardDetectionButtonText() {
         curDm := botConfig.get("deleteMethod")
 
     if (curDm != "Inject Wonderpick 96P+") {
-        Gui, Font, s8 cGray, Segoe UI
+        Gui, Font, s9 Norm c9AA0A6, Segoe UI
         GuiControl, Font, ui_CardDetectionButton
         GuiControl,, ui_CardDetectionButton, Inject 96P+ only
+        Ui_SetButtonTextColor("ui_CardDetectionButton", 0x9AA0A6)
+        Gui, Font, s9 Norm cWhite, Segoe UI
         return
     }
 
@@ -1303,9 +1468,11 @@ UpdateCardDetectionButtonText() {
         statusText := "Configure settings..."
     }
 
-    Gui, Font, s8 cWhite, Segoe UI
+    Gui, Font, s9 Norm cWhite, Segoe UI
     GuiControl, Font, ui_CardDetectionButton
     GuiControl,, ui_CardDetectionButton, %statusText%
+    Ui_SetButtonTextColor("ui_CardDetectionButton", "")
+    Gui, Font, s9 Norm cWhite, Segoe UI
 }
 
 ShowCardDetection:
@@ -1313,42 +1480,57 @@ ShowCardDetection:
     Gui, Submit, NoHide
 
     GuiControlGet, curMethod, , ui_deleteMethod
-    if (curMethod = "Create Bots (13P)" || curMethod = "Inject 13P+"  || curMethod = "Inject Rewards") {
+    if (curMethod != "Inject Wonderpick 96P+") {
         MsgBox, 64, InjectWP Card Detection, Wonderpick Card Detection is for 'Inject Wonderpick 96P+' mode.`n`nTo find cards to trade, use 'Save for Trade' settings instead.
         return
     }
 
-    PTCGPB_PopupRightOfCtl("ui_CardDetectionButton", 230, 12, popupX, popupY)
+    PTCGPB_PopupRightOfCtl("ui_CardDetectionButton", 270, 12, popupX, popupY)
 
     Gui, CardDetect:Destroy
     Gui, CardDetect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Wonderpick Card Detection Settings
-    Gui, CardDetect:Color, 1E1E1E, 333333
-    Gui, CardDetect:Font, s10 cWhite, Segoe UI
+    Gui, CardDetect:Color, 0B0C0E, 15171B
+    Gui, CardDetect:Font, s9 Norm cWhite, Segoe UI
 
-    yPos := 15
+    yPos := 14
+    Ui_AddSectionHeader("CardDetect", 16, yPos, 238, "CARD DETECTION", "FF5522")
+    yPos += 20
 
-    Gui, CardDetect:Add, Text, x15 y%yPos% cWhite, Min GP 2★:
-    Gui, CardDetect:Add, Edit, vui_minStars_Popup w20 x140 y%yPos% h20 -E0x200 Background2A2A2A cWhite Center, % (botConfig.get("minStars") ? botConfig.get("minStars") : 0)
-    yPos += 25
+    lblY := yPos + 3
+    Gui, CardDetect:Add, Text, x16 y%lblY% w174 cD0D0D0, Min GP 2★:
+    Gui, CardDetect:Add, Edit, vui_minStars_Popup x200 y%yPos% w54 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhCdMinStars cWhite Center, % (botConfig.get("minStars") ? botConfig.get("minStars") : 0)
+    Ui_AddInputFrame("CardDetect", 200, yPos, 54, 22)
+    SpecialEventMgr_PadEdit(hCdMinStars, 2, 3)
+    yPos += 30
+    yPos += 10
 
-    Gui, CardDetect:Add, Checkbox, % (botConfig.get("FullArtCheck") ? "Checked" : "") " vui_FullArtCheck_Popup x15 y" . yPos . " cWhite", Single Full Art 2★
-    yPos += 25
-    Gui, CardDetect:Add, Checkbox, % (botConfig.get("TrainerCheck") ? "Checked" : "") " vui_TrainerCheck_Popup x15 y" . yPos . " cWhite", Single Trainer 2★
-    yPos += 25
-    Gui, CardDetect:Add, Checkbox, % (botConfig.get("RainbowCheck") ? "Checked" : "") " vui_RainbowCheck_Popup x15 y" . yPos . " cWhite", Single Rainbow 2★
-    yPos += 25
-    Gui, CardDetect:Add, Checkbox, % (botConfig.get("PseudoGodPack") ? "Checked" : "") " vui_PseudoGodPack_Popup x15 y" . yPos . " cWhite", Double 2★
-    yPos += 25
-    Gui, CardDetect:Add, Checkbox, % (botConfig.get("WishlistCheck") ? "Checked" : "") " vui_WishlistCheck_Popup x15 y" . yPos . " cWhite", Wishlist 2★
-    yPos += 25
-    Gui, CardDetect:Add, Checkbox, % (botConfig.get("InvalidCheck") ? "Checked" : "") " vui_InvalidCheck_Popup x15 y" . yPos . " cWhite", Ignore Invalid Packs
-    yPos += 35
+    Ui_AddSectionHeader("CardDetect", 16, yPos, 238, "FILTERS", "FF5522")
+    yPos += 18
 
-    Gui, CardDetect:Add, Button, x20 y%yPos% w90 h30 gApplyCardDetection, Apply
-    Gui, CardDetect:Add, Button, x120 y%yPos% w90 h30 gCancelCardDetection, Cancel
+    Gui, CardDetect:Add, Checkbox, % (botConfig.get("FullArtCheck") ? "Checked" : "") " vui_FullArtCheck_Popup x16 y" . yPos . " w238 cD8DEE9", Single Full Art 2★
+    yPos += 22
+    Gui, CardDetect:Add, Checkbox, % (botConfig.get("TrainerCheck") ? "Checked" : "") " vui_TrainerCheck_Popup x16 y" . yPos . " w238 cD8DEE9", Single Trainer 2★
+    yPos += 22
+    Gui, CardDetect:Add, Checkbox, % (botConfig.get("RainbowCheck") ? "Checked" : "") " vui_RainbowCheck_Popup x16 y" . yPos . " w238 cD8DEE9", Single Rainbow 2★
+    yPos += 22
+    Gui, CardDetect:Add, Checkbox, % (botConfig.get("PseudoGodPack") ? "Checked" : "") " vui_PseudoGodPack_Popup x16 y" . yPos . " w238 cD8DEE9", Double 2★
+    yPos += 22
+    Gui, CardDetect:Add, Checkbox, % (botConfig.get("WishlistCheck") ? "Checked" : "") " vui_WishlistCheck_Popup x16 y" . yPos . " w238 cD8DEE9", Wishlist 2★
+    yPos += 22
+    Gui, CardDetect:Add, Checkbox, % (botConfig.get("InvalidCheck") ? "Checked" : "") " vui_InvalidCheck_Popup x16 y" . yPos . " w238 cD8DEE9", Ignore Invalid Packs
+    yPos += 28
+
+    Gui, CardDetect:Add, Progress, x16 y%yPos% w238 h1 Background22262E c22262E, 100
+    yPos += 10
+
+    Gui, CardDetect:Font, s9 Bold cWhite, Segoe UI
+    Gui, CardDetect:Add, Button, x86 y%yPos% w80 h28 Default gApplyCardDetection BackgroundTrans, Apply
+    Gui, CardDetect:Font, s9 Norm cWhite, Segoe UI
+    Gui, CardDetect:Add, Button, x174 y%yPos% w80 h28 gCancelCardDetection BackgroundTrans, Cancel
     yPos += 40
 
-    Gui, CardDetect:Show, x%popupX% y%popupY% w230 h%yPos%
+    Ui_ApplyDarkTheme("CardDetect")
+    Gui, CardDetect:Show, x%popupX% y%popupY% w270 h%yPos%
 return
 
 ApplyCardDetection:
@@ -1373,6 +1555,7 @@ saveCardDetection:
     botConfig.set("InvalidCheck", ui_InvalidCheck_Popup, "Wonderpick")
 return
 
+CardDetectGuiEscape:
 CancelCardDetection:
     Gui, CardDetect:Destroy
 return
@@ -1382,9 +1565,11 @@ UpdateGroupRerollButtonText() {
     global botConfig, dict
 
     if (!botConfig.get("groupRerollEnabled")) {
-        Gui, Font, s8 cRed, Segoe UI
+        Gui, Font, s9 Norm cE06C75, Segoe UI
         GuiControl, Font, ui_GroupRerollButton
         GuiControl,, ui_GroupRerollButton, % dict["Txt_Disabled"]
+        Ui_SetButtonTextColor("ui_GroupRerollButton", 0xE06C75)
+        Gui, Font, s9 Norm cWhite, Segoe UI
         return
     }
 
@@ -1396,68 +1581,94 @@ UpdateGroupRerollButtonText() {
         statusText .= " + Auto"
     statusText .= " | IDs " . idsStatus . " VIP " . vipStatus
 
-    Gui, Font, s7 cGreen, Segoe UI
+    Gui, Font, s9 Norm c6CC644, Segoe UI
     GuiControl, Font, ui_GroupRerollButton
     GuiControl,, ui_GroupRerollButton, %statusText%
+    Ui_SetButtonTextColor("ui_GroupRerollButton", 0x6CC644)
+    Gui, Font, s9 Norm cWhite, Segoe UI
 }
 
 ShowGroupRerollSettings:
     HelpTT_DismissForClick()
     Gui, Submit, NoHide
-    PTCGPB_PopupRightOfCtl("ui_GroupRerollButton", 250, 12, popupX, popupY)
+    PTCGPB_PopupRightOfCtl("ui_GroupRerollButton", 310, 12, popupX, popupY)
 
     Gui, GroupRerollSelect:Destroy
     Gui, GroupRerollSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Group Reroll Settings
-    Gui, GroupRerollSelect:Color, 1E1E1E, 333333
-    Gui, GroupRerollSelect:Font, s10 cWhite, Segoe UI
+    Gui, GroupRerollSelect:Color, 0B0C0E, 15171B
+    Gui, GroupRerollSelect:Font, s9 Norm cWhite, Segoe UI
 
     if (botConfig.get("gpTestWaitTime") = "" || (botConfig.get("gpTestWaitTime") + 0) <= 0)
         botConfig.set("gpTestWaitTime", 150, "GroupReroll")
 
-    yPos := 15
-    Gui, GroupRerollSelect:Add, Checkbox, % (botConfig.get("groupRerollEnabled") ? "Checked" : "") " vui_groupRerollEnabled_Popup x15 y" . yPos . " cWhite", Enable Group Reroll
-    yPos += 35
+    yPos := 14
+    Ui_AddSectionHeader("GroupRerollSelect", 16, yPos, 278, "GROUP REROLL", "E5E9F0")
+    yPos += 18
 
-    Gui, GroupRerollSelect:Add, Text, x15 y%yPos% cWhite, ids.txt API URL:
-    yPos += 20
-    Gui, GroupRerollSelect:Add, Edit, vui_mainIdsURL_Popup w220 x15 y%yPos% h20 -E0x200 Background2A2A2A cWhite, % botConfig.get("mainIdsURL")
-    yPos += 35
+    Gui, GroupRerollSelect:Add, Checkbox, % (botConfig.get("groupRerollEnabled") ? "Checked" : "") " vui_groupRerollEnabled_Popup x16 y" . yPos . " w278 cD8DEE9", Enable Group Reroll
+    yPos += 26
 
-    Gui, GroupRerollSelect:Add, Text, x15 y%yPos% cWhite, vip_ids.txt API URL:
-    yPos += 20
-    Gui, GroupRerollSelect:Add, Edit, vui_vipIdsURL_Popup w220 x15 y%yPos% h20 -E0x200 Background2A2A2A cWhite, % botConfig.get("vipIdsURL")
-    yPos += 35
+    Gui, GroupRerollSelect:Add, Text, x16 y%yPos% w278 cD0D0D0, ids.txt API URL:
+    yPos += 18
+    Gui, GroupRerollSelect:Add, Edit, vui_mainIdsURL_Popup x16 y%yPos% w278 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhGrMainIds cWhite, % botConfig.get("mainIdsURL")
+    Ui_AddInputFrame("GroupRerollSelect", 16, yPos, 278, 22)
+    SpecialEventMgr_PadEdit(hGrMainIds, 6, 3)
+    yPos += 28
 
-    Gui, GroupRerollSelect:Add, Checkbox, % (botConfig.get("autoUseGPTest") ? "Checked" : "") " vui_autoUseGPTest_Popup x15 y" . yPos . " cWhite", Auto GPTest (s)
-    yPos += 20
-    Gui, GroupRerollSelect:Add, Edit, vui_TestTime_Popup w50 x15 y%yPos% h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("TestTime")
-    yPos += 35
-    Gui, GroupRerollSelect:Add, Text, x15 y%yPos% cWhite, GP Test mode:
-    yPos += 20
+    Gui, GroupRerollSelect:Add, Text, x16 y%yPos% w278 cD0D0D0, vip_ids.txt API URL:
+    yPos += 18
+    Gui, GroupRerollSelect:Add, Edit, vui_vipIdsURL_Popup x16 y%yPos% w278 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhGrVipIds cWhite, % botConfig.get("vipIdsURL")
+    Ui_AddInputFrame("GroupRerollSelect", 16, yPos, 278, 22)
+    SpecialEventMgr_PadEdit(hGrVipIds, 6, 3)
+    yPos += 30
+    yPos += 10
+
+    Ui_AddSectionHeader("GroupRerollSelect", 16, yPos, 278, "GP TEST", "FFD700")
+    yPos += 18
+
+    Gui, GroupRerollSelect:Add, Checkbox, % (botConfig.get("autoUseGPTest") ? "Checked" : "") " vui_autoUseGPTest_Popup x16 y" . (yPos + 2) . " w210 cD8DEE9", Auto GPTest (s)
+    Gui, GroupRerollSelect:Add, Edit, vui_TestTime_Popup x240 y%yPos% w54 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhGrTestTime cWhite Center, % botConfig.get("TestTime")
+    Ui_AddInputFrame("GroupRerollSelect", 240, yPos, 54, 22)
+    SpecialEventMgr_PadEdit(hGrTestTime, 2, 3)
+    yPos += 28
+
+    Gui, GroupRerollSelect:Add, Text, x16 y%yPos% w278 cD0D0D0, GP Test mode:
+    yPos += 18
     gpTestModeChoose := botConfig.get("hasUnopenedPack") ? 2 : 1
-    Gui, GroupRerollSelect:Add, DropDownList, vui_gpTestMode_Popup choose%gpTestModeChoose% gGroupRerollGpTestMode x15 y%yPos% w210 Background2A2A2A cWhite, Standard|Unopened Pack
+    Gui, GroupRerollSelect:Add, DropDownList, vui_gpTestMode_Popup choose%gpTestModeChoose% gGroupRerollGpTestMode x16 y%yPos% w278 Background15171B cWhite, Standard|Unopened Pack
+    yPos += 29
+
+    lblY := yPos + 3
+    Gui, GroupRerollSelect:Add, Text, vui_gpTestWaitLabel x16 y%lblY% w210 cD0D0D0, GP Test Wait (s):
+    Gui, GroupRerollSelect:Add, Edit, vui_gpTestWaitTime_Popup x240 y%yPos% w54 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhGrWaitTime cWhite Center, % botConfig.get("gpTestWaitTime")
+    g_grWaitFrame := Ui_AddInputFrame("GroupRerollSelect", 240, yPos, 54, 22)
+    SpecialEventMgr_PadEdit(hGrWaitTime, 2, 3)
     yPos += 30
-    Gui, GroupRerollSelect:Add, Text, vui_gpTestWaitLabel x15 y%yPos% cWhite, GP Test Wait (s):
-    yPos += 20
-    Gui, GroupRerollSelect:Add, Edit, vui_gpTestWaitTime_Popup w50 x15 y%yPos% h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("gpTestWaitTime")
-    yPos += 30
-    yPos += 40
-    Gui, GroupRerollSelect:Add, Button, vui_GroupRerollApplyBtn x30 y%yPos% w90 h30 gApplyGroupRerollSettings, Apply
-    Gui, GroupRerollSelect:Add, Button, vui_GroupRerollCancelBtn x130 y%yPos% w90 h30 gCancelGroupRerollSettings, Cancel
-    GroupReroll_yBtnExpanded := yPos
-    GroupReroll_yBtnCollapsed := GroupReroll_yBtnExpanded - 50
-    yPos += 40
+
+    GroupReroll_yDivExpanded := yPos
+    GroupReroll_yDivCollapsed := yPos - 28
+    GroupReroll_yBtnExpanded := yPos + 10
+    GroupReroll_yBtnCollapsed := GroupReroll_yBtnExpanded - 28
+    Gui, GroupRerollSelect:Add, Progress, vui_GroupRerollBotDiv x16 y%GroupReroll_yDivExpanded% w278 h1 Background22262E c22262E, 100
+    Gui, GroupRerollSelect:Font, s9 Bold cWhite, Segoe UI
+    Gui, GroupRerollSelect:Add, Button, vui_GroupRerollApplyBtn x126 y%GroupReroll_yBtnExpanded% w80 h28 Default gApplyGroupRerollSettings BackgroundTrans, Apply
+    Gui, GroupRerollSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, GroupRerollSelect:Add, Button, vui_GroupRerollCancelBtn x214 y%GroupReroll_yBtnExpanded% w80 h28 gCancelGroupRerollSettings BackgroundTrans, Cancel
+    yPos := GroupReroll_yBtnExpanded + 40
 
     Gui, GroupRerollSelect:Default
     if (botConfig.get("hasUnopenedPack")) {
         GuiControl, Hide, ui_gpTestWaitLabel
         GuiControl, Hide, ui_gpTestWaitTime_Popup
-        GuiControl, Move, ui_GroupRerollApplyBtn, x30 y%GroupReroll_yBtnCollapsed%
-        GuiControl, Move, ui_GroupRerollCancelBtn, x130 y%GroupReroll_yBtnCollapsed%
+        Ui_SetHwndsVisible("GroupRerollSelect", g_grWaitFrame, false)
+        GuiControl, Move, ui_GroupRerollBotDiv, x16 y%GroupReroll_yDivCollapsed%
+        GuiControl, Move, ui_GroupRerollApplyBtn, x126 y%GroupReroll_yBtnCollapsed%
+        GuiControl, Move, ui_GroupRerollCancelBtn, x214 y%GroupReroll_yBtnCollapsed%
         groupRerollShowH := GroupReroll_yBtnCollapsed + 40
     } else
         groupRerollShowH := yPos
-    Gui, GroupRerollSelect:Show, x%popupX% y%popupY% w250 h%groupRerollShowH%
+    Ui_ApplyDarkTheme("GroupRerollSelect")
+    Gui, GroupRerollSelect:Show, x%popupX% y%popupY% w310 h%groupRerollShowH%
 return
 
 GroupRerollGpTestMode:
@@ -1467,17 +1678,21 @@ GroupRerollGpTestMode:
     if (isUnopened) {
         GuiControl, Hide, ui_gpTestWaitLabel
         GuiControl, Hide, ui_gpTestWaitTime_Popup
-        GuiControl, Move, ui_GroupRerollApplyBtn, x30 y%GroupReroll_yBtnCollapsed%
-        GuiControl, Move, ui_GroupRerollCancelBtn, x130 y%GroupReroll_yBtnCollapsed%
+        Ui_SetHwndsVisible("GroupRerollSelect", g_grWaitFrame, false)
+        GuiControl, Move, ui_GroupRerollBotDiv, x16 y%GroupReroll_yDivCollapsed%
+        GuiControl, Move, ui_GroupRerollApplyBtn, x126 y%GroupReroll_yBtnCollapsed%
+        GuiControl, Move, ui_GroupRerollCancelBtn, x214 y%GroupReroll_yBtnCollapsed%
         hNow := GroupReroll_yBtnCollapsed + 40
     } else {
         GuiControl, Show, ui_gpTestWaitLabel
         GuiControl, Show, ui_gpTestWaitTime_Popup
-        GuiControl, Move, ui_GroupRerollApplyBtn, x30 y%GroupReroll_yBtnExpanded%
-        GuiControl, Move, ui_GroupRerollCancelBtn, x130 y%GroupReroll_yBtnExpanded%
+        Ui_SetHwndsVisible("GroupRerollSelect", g_grWaitFrame, true)
+        GuiControl, Move, ui_GroupRerollBotDiv, x16 y%GroupReroll_yDivExpanded%
+        GuiControl, Move, ui_GroupRerollApplyBtn, x126 y%GroupReroll_yBtnExpanded%
+        GuiControl, Move, ui_GroupRerollCancelBtn, x214 y%GroupReroll_yBtnExpanded%
         hNow := GroupReroll_yBtnExpanded + 40
     }
-    Gui, GroupRerollSelect:Show, w250 h%hNow%
+    Gui, GroupRerollSelect:Show, w310 h%hNow%
 return
 
 ApplyGroupRerollSettings:
@@ -1515,6 +1730,7 @@ saveGroupReroll:
     botConfig.set("hasUnopenedPack", newUnopened, "GroupReroll")
 return
 
+GroupRerollSelectGuiEscape:
 CancelGroupRerollSettings:
     Gui, GroupRerollSelect:Destroy
 return
@@ -1524,33 +1740,35 @@ UpdateS4TButtonText() {
     global botConfig, dict
 
     if (!botConfig.get("s4tEnabled")) {
-        Gui, Font, s8 cRed, Segoe UI
+        Gui, Font, s9 Norm cE06C75, Segoe UI
         GuiControl, Font, ui_S4TButton
         GuiControl,, ui_S4TButton, % dict["Txt_S4TDisabled"]
+        Ui_SetButtonTextColor("ui_S4TButton", 0xE06C75)
+        Gui, Font, s9 Norm cWhite, Segoe UI
         return
     }
 
     enabledOptions := []
     if (botConfig.get("s4t1Star"))
-        enabledOptions.Push("1★")
+        enabledOptions.Push("★")
     if (botConfig.get("s4t4Dmnd"))
-        enabledOptions.Push("4◆")
+        enabledOptions.Push("◆◆◆◆")
     if (botConfig.get("s4t3Dmnd"))
-        enabledOptions.Push("3◆")
+        enabledOptions.Push("◆◆◆")
     if (botConfig.get("s4tTrainer"))
-        enabledOptions.Push("Trainer")
+        enabledOptions.Push("★★ Trainer")
     if (botConfig.get("s4tRainbow"))
-        enabledOptions.Push("Rainbow")
+        enabledOptions.Push("★★ Rainbow")
     if (botConfig.get("s4tFullArt"))
-        enabledOptions.Push("Full Art")
+        enabledOptions.Push("★★ Full Art")
     if (botConfig.get("s4tCrown"))
-        enabledOptions.Push("Crown")
+        enabledOptions.Push("♚ Crown Rare")
     if (botConfig.get("s4tImmersive"))
         enabledOptions.Push("Immersive")
     if (botConfig.get("s4tShiny1Star"))
-        enabledOptions.Push("Shiny1★")
+        enabledOptions.Push("★ Shiny")
     if (botConfig.get("s4tShiny2Star"))
-        enabledOptions.Push("Shiny2★")
+        enabledOptions.Push("★★ Shiny")
     if (botConfig.get("s4tRGB"))
         enabledOptions.Push("RGB")
     if (botConfig.get("s4tWishlist"))
@@ -1563,79 +1781,98 @@ UpdateS4TButtonText() {
             statusText .= " +" . (enabledOptions.Length() - 1)
     }
 
-    Gui, Font, s8 cGreen, Segoe UI
+    Gui, Font, s9 Norm c6CC644, Segoe UI
     GuiControl, Font, ui_S4TButton
     GuiControl,, ui_S4TButton, %statusText%
+    Ui_SetButtonTextColor("ui_S4TButton", 0x6CC644)
+    Gui, Font, s9 Norm cWhite, Segoe UI
 }
 
 ShowS4TSettings:
     HelpTT_DismissForClick()
     Gui, Submit, NoHide
-    s4tPopupW := 285
+    s4tPopupW := 320
     PTCGPB_PopupRightOfCtl("ui_S4TButton", s4tPopupW, 12, popupX, popupY)
 
     Gui, S4TSettingsSelect:Destroy
     Gui, S4TSettingsSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Save for Trade Settings
-    Gui, S4TSettingsSelect:Color, 1E1E1E, 333333
-    Gui, S4TSettingsSelect:Font, s10 cWhite, Segoe UI
+    Gui, S4TSettingsSelect:Color, 0B0C0E, 15171B
+    Gui, S4TSettingsSelect:Font, s9 Norm cWhite, Segoe UI
 
-    sectionColor := "c4169E1"
-
-    yPos := 15
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tEnabled") ? "Checked" : "") " vui_s4tEnabled_Popup x15 y" . yPos . " cWhite", Enable S4T
+    yPos := 14
+    Ui_AddSectionHeader("S4TSettingsSelect", 16, yPos, 288, "SAVE FOR TRADE", "5C85FF")
+    yPos += 18
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tEnabled") ? "Checked" : "") " vui_s4tEnabled_Popup x16 y" . yPos . " w288 cD8DEE9", Enable S4T
     yPos += 25
+    yPos += 10
 
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4t3Dmnd") ? "Checked" : "") " vui_s4t3Dmnd_Popup x15 y" . yPos . " " . sectionColor, ◆◆◆
+    Ui_AddSectionHeader("S4TSettingsSelect", 16, yPos, 288, "RARITIES TO SAVE", "5C85FF")
     yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4t4Dmnd") ? "Checked" : "") " vui_s4t4Dmnd_Popup x15 y" . yPos . " " . sectionColor, ◆◆◆◆
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4t1Star") ? "Checked" : "") " vui_s4t1Star_Popup x15 y" . yPos . " " . sectionColor, ★
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tShiny1Star") ? "Checked" : "") " vui_s4tShiny1Star_Popup x15 y" . yPos . " " . sectionColor, ★ Shiny
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tTrainer") ? "Checked" : "") " vui_s4tTrainer_Popup x15 y" . yPos . " " . sectionColor, ★★ Trainer
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tRainbow") ? "Checked" : "") " vui_s4tRainbow_Popup x15 y" . yPos . " " . sectionColor, ★★ Rainbow
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tFullArt") ? "Checked" : "") " vui_s4tFullArt_Popup x15 y" . yPos . " " . sectionColor, ★★ Full Art
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tShiny2Star") ? "Checked" : "") " vui_s4tShiny2Star_Popup x15 y" . yPos . " " . sectionColor, ★★ Shiny
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tImmersive") ? "Checked" : "") " vui_s4tImmersive_Popup x15 y" . yPos . " " . sectionColor, Immersive
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tCrown") ? "Checked" : "") " vui_s4tCrown_Popup x15 y" . yPos . " " . sectionColor, ♚ Crown Rare
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tRGB") ? "Checked" : "") " vui_s4tRGB_Popup x15 y" . yPos . " " . sectionColor, RGB
-    yPos += 18
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tWishlist") ? "Checked" : "") " vui_s4tWishlist_Popup x15 y" . yPos . " " . sectionColor, Wishlist
-    yPos += 25
 
-    ; Wonderpick section
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tWP") ? "Checked" : "") " vui_s4tWP_Popup x15 y" . yPos . " cWhite", % dict["Txt_s4tWP"]
-    yPos += 20
-    Gui, S4TSettingsSelect:Add, Text, x15 y%yPos% %sectionColor%, % dict["Txt_s4tWPMinCards"]
-    Gui, S4TSettingsSelect:Add, Edit, cWhite w40 x135 y%yPos% h20 vui_s4tWPMinCards_Popup -E0x200 Background2A2A2A Center, % botConfig.get("s4tWPMinCards")
-    yPos += 30
-    if (botConfig.get("deleteMethod") != "Inject Wonderpick 96P+") {
-        GuiControl, S4TSettingsSelect:Hide, ui_s4tWP_Popup
-        GuiControl, S4TSettingsSelect:Hide, ui_s4tWPMinCardsText_Popup
-        GuiControl, S4TSettingsSelect:Hide, ui_s4tWPMinCards_Popup
-        yPos -= 50  ; Adjust yPos since we're hiding these controls
+    ; 2-column grid for rarities
+    rY := yPos
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4t3Dmnd") ? "Checked" : "") " vui_s4t3Dmnd_Popup x16 y" . rY . " w140 cD8DEE9", ◆◆◆
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tFullArt") ? "Checked" : "") " vui_s4tFullArt_Popup x166 y" . rY . " w140 cD8DEE9", ★★ Full Art
+    rY += 21
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4t4Dmnd") ? "Checked" : "") " vui_s4t4Dmnd_Popup x16 y" . rY . " w140 cD8DEE9", ◆◆◆◆
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tShiny2Star") ? "Checked" : "") " vui_s4tShiny2Star_Popup x166 y" . rY . " w140 cD8DEE9", ★★ Shiny
+    rY += 21
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4t1Star") ? "Checked" : "") " vui_s4t1Star_Popup x16 y" . rY . " w140 cD8DEE9", ★
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tImmersive") ? "Checked" : "") " vui_s4tImmersive_Popup x166 y" . rY . " w140 cD8DEE9", Immersive
+    rY += 21
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tShiny1Star") ? "Checked" : "") " vui_s4tShiny1Star_Popup x16 y" . rY . " w140 cD8DEE9", ★ Shiny
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tCrown") ? "Checked" : "") " vui_s4tCrown_Popup x166 y" . rY . " w140 cD8DEE9", ♚ Crown Rare
+    rY += 21
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tTrainer") ? "Checked" : "") " vui_s4tTrainer_Popup x16 y" . rY . " w140 cD8DEE9", ★★ Trainer
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tRGB") ? "Checked" : "") " vui_s4tRGB_Popup x166 y" . rY . " w140 cD8DEE9", RGB
+    rY += 21
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tRainbow") ? "Checked" : "") " vui_s4tRainbow_Popup x16 y" . rY . " w140 cD8DEE9", ★★ Rainbow
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tWishlist") ? "Checked" : "") " vui_s4tWishlist_Popup x166 y" . rY . " w140 cD8DEE9", Wishlist
+    yPos := rY + 26
+    yPos += 10
+
+    GuiControlGet, curS4tMethod, 1:, ui_deleteMethod
+    if (ErrorLevel || curS4tMethod = "")
+        curS4tMethod := botConfig.get("deleteMethod")
+    isWpMode := (curS4tMethod = "Inject Wonderpick 96P+")
+    if (isWpMode) {
+        Ui_AddSectionHeader("S4TSettingsSelect", 16, yPos, 288, "WONDERPICK", "5C85FF")
+        yPos += 18
+        Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tWP") ? "Checked" : "") " vui_s4tWP_Popup x16 y" . yPos . " w288 cD8DEE9", % dict["Txt_s4tWP"]
+        yPos += 23
+        lblY := yPos + 3
+        Gui, S4TSettingsSelect:Add, Text, vui_s4tWPMinCardsText_Popup x16 y%lblY% w220 cD0D0D0, % dict["Txt_s4tWPMinCards"]
+        Gui, S4TSettingsSelect:Add, Edit, vui_s4tWPMinCards_Popup x250 y%yPos% w54 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhS4tWpMin cWhite Center, % botConfig.get("s4tWPMinCards")
+        Ui_AddInputFrame("S4TSettingsSelect", 250, yPos, 54, 22)
+        SpecialEventMgr_PadEdit(hS4tWpMin, 2, 3)
+        yPos += 30
+        yPos += 10
+    } else {
+        ; Keep control variables registered off-screen/hidden so saveS4T Submit preserves values.
+        Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tWP") ? "Checked" : "") " vui_s4tWP_Popup x16 y0 Hidden", % dict["Txt_s4tWP"]
+        Gui, S4TSettingsSelect:Add, Edit, vui_s4tWPMinCards_Popup x16 y0 w40 h20 Hidden, % botConfig.get("s4tWPMinCards")
     }
 
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tKeepSyntheticScreenshots") ? "Checked" : "") " vui_s4tKeepSyntheticScreenshots_Popup x15 y" . yPos . " " . sectionColor, Save Screenshots
-    yPos += 20
+    Ui_AddSectionHeader("S4TSettingsSelect", 16, yPos, 288, "OPTIONS", "5C85FF")
+    yPos += 18
 
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tUseSyntheticScreenshots") ? "Checked" : "") " vui_s4tUseSyntheticScreenshots_Popup x15 y" . yPos . " " . sectionColor, Use Synthetic Screenshots where possible
-    yPos += 20
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tKeepSyntheticScreenshots") ? "Checked" : "") " vui_s4tKeepSyntheticScreenshots_Popup x16 y" . yPos . " w288 cD8DEE9", Save Screenshots
+    yPos += 22
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("s4tUseSyntheticScreenshots") ? "Checked" : "") " vui_s4tUseSyntheticScreenshots_Popup x16 y" . yPos . " w288 cD8DEE9", Use Synthetic Screenshots where possible
+    yPos += 22
+    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("ocrShinedust") ? "Checked" : "") " vui_ocrShinedust_Popup x16 y" . yPos . " w288 cD8DEE9", Track Shinedust
+    yPos += 28
 
-    Gui, S4TSettingsSelect:Add, Checkbox, % (botConfig.get("ocrShinedust") ? "Checked" : "") " vui_ocrShinedust_Popup x15 y" . yPos . " " . sectionColor, Track Shinedust
-    yPos += 25
+    Gui, S4TSettingsSelect:Add, Progress, x16 y%yPos% w288 h1 Background22262E c22262E, 100
+    yPos += 10
 
-    Gui, S4TSettingsSelect:Add, Button, x68 y%yPos% w70 h30 gApplyS4TSettings, Apply
-    Gui, S4TSettingsSelect:Add, Button, x148 y%yPos% w70 h30 gCancelS4TSettings, Cancel
+    Gui, S4TSettingsSelect:Font, s9 Bold cWhite, Segoe UI
+    Gui, S4TSettingsSelect:Add, Button, x136 y%yPos% w80 h28 Default gApplyS4TSettings BackgroundTrans, Apply
+    Gui, S4TSettingsSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, S4TSettingsSelect:Add, Button, x224 y%yPos% w80 h28 gCancelS4TSettings BackgroundTrans, Cancel
     yPos += 40
 
+    Ui_ApplyDarkTheme("S4TSettingsSelect")
     Gui, S4TSettingsSelect:Show, x%popupX% y%popupY% w%s4tPopupW% h%yPos%
 return
 
@@ -1679,6 +1916,7 @@ saveS4T:
         botConfig.set("s4tWPMinCards", 2, "SaveForTrade")
 return
 
+S4TSettingsSelectGuiEscape:
 CancelS4TSettings:
     Gui, S4TSettingsSelect:Destroy
 return
@@ -1687,67 +1925,88 @@ return
 ShowToolsAndSystemSettings:
     HelpTT_DismissForClick()
     Gui, Submit, NoHide
-    PTCGPB_PopupRightOfCtl(A_GuiControl, 410, 12, popupX, popupY)
+    PTCGPB_PopupRightOfCtl(A_GuiControl, 560, 12, popupX, popupY)
 
     Gui, ToolsAndSystemSelect:Destroy
     Gui, ToolsAndSystemSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Tools & System Settings
-    Gui, ToolsAndSystemSelect:Color, 1E1E1E, 333333
-    Gui, ToolsAndSystemSelect:Font, s10 cWhite, Segoe UI
+    Gui, ToolsAndSystemSelect:Color, 0B0C0E, 15171B
+    Gui, ToolsAndSystemSelect:Font, s9 Norm cWhite, Segoe UI
 
     currentDeleteMethod := botConfig.get("deleteMethod")
     GuiControlGet, selectedDeleteMethod, 1:, ui_deleteMethod
     if (selectedDeleteMethod != "")
         currentDeleteMethod := selectedDeleteMethod
 
-    col1X := 15
-    col1W := 190
-    yPos := 15
-    leftStep := 24
+    col1X := 16
+    col1W := 248
+    yPos := 14
 
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("showcaseEnabled") ? "Checked" : "") " vui_showcaseEnabled_Popup x" . col1X . " y" . yPos . " cWhite", 5x Showcase Likes
-    yPos += leftStep
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("claimDailyMission") ? "Checked" : "") " vui_claimDailyMission_Popup x" . col1X . " y" . yPos . " cWhite", Claim Daily 4 Hourglasses
-    yPos += leftStep
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("receiveGift") ? "Checked" : "") " vui_receiveGift_Popup x" . col1X . " y" . yPos . " cWhite", Receive Gift
-    yPos += leftStep
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("slowMotion") ? "Checked" : "") " vui_slowMotion_Popup x" . col1X . " y" . yPos . " cWhite", No Speedmod Menu Clicks
-    yPos += leftStep
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("useSoloIdsFile") ? "Checked" : "") " vui_UseSoloIdsFile_Popup x" . col1X . " y" . yPos . " cWhite", Use ids.txt in Solo Reroll
-    yPos += leftStep
-    if (currentDeleteMethod != "Create Bots (13P)") {
-        Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("saveAccountFriendInfo") ? "Checked" : "") " vui_saveAccountFriendInfo_Popup x" . col1X . " y" . yPos . " cWhite", Save Name + Friend Code
-        yPos += leftStep
-    }
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("inDepthHistoryImport") ? "Checked" : "") " vui_inDepthHistoryImport_Popup x" . col1X . " y" . yPos . " w190 cWhite", In-Depth History import
-    yPos += leftStep
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("claimSpecialPack") ? "Checked" : "") " vui_claimSpecialPack_Popup x" . col1X . " y" . yPos . " w190 cWhite", Claim Special Pack
-    yPos += leftStep
-    yPos += 31
+    ; === Left Column: Bot Actions, Special Event Missions, Account Resets, Backups ===
+    Ui_AddSectionHeader("ToolsAndSystemSelect", col1X, yPos, col1W, "BOT ACTIONS", "4ADE80")
+    yPos += 18
 
-    sectionColor := "cWhite"
-    eventMissionBoxH := 164
-    eventMissionBoxBottom := yPos + eventMissionBoxH
-    Gui, ToolsAndSystemSelect:Add, GroupBox, x%col1X% y%yPos% w%col1W% h%eventMissionBoxH% %sectionColor%, Special Event Missions
-    yPos += 20
-    Gui, ToolsAndSystemSelect:Add, Button, x25 y%yPos% w170 h20 gOpenSpecialEventExtractor BackgroundTrans, Special Event Extractor
-    yPos += 24
-    Gui, ToolsAndSystemSelect:Add, Button, x25 y%yPos% w170 h20 gClearSpecialMissionHistory BackgroundTrans, Reset Claim Status
-    yPos += 24
-    Gui, ToolsAndSystemSelect:Add, Button, x25 y%yPos% w170 h20 gClearReceiveGiftHistory BackgroundTrans, Reset Receive Gift Status
-    yPos += 24
-    Gui, ToolsAndSystemSelect:Add, Button, x25 y%yPos% w170 h20 gClearPullHistory BackgroundTrans, Clear Pull History
-    yPos += 24
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("claimSpecialMissions") ? "Checked" : "") " vui_claimSpecialMissions_Popup x25 y" . yPos . " cWhite", Claim Rewards
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("showcaseEnabled") ? "Checked" : "") " vui_showcaseEnabled_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", 5x Showcase Likes
     yPos += 22
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("wonderpickForEventMissions") ? "Checked" : "") " vui_wonderpickForEventMissions_Popup x40 y" . yPos . " cWhite", Wonderpick
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("claimDailyMission") ? "Checked" : "") " vui_claimDailyMission_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Claim Daily 4 Hourglasses
+    yPos += 22
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("receiveGift") ? "Checked" : "") " vui_receiveGift_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Receive Gift
+    yPos += 22
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("claimSpecialPack") ? "Checked" : "") " vui_claimSpecialPack_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Claim Special Pack
+    yPos += 22
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("slowMotion") ? "Checked" : "") " vui_slowMotion_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", No Speedmod Menu Clicks
+    yPos += 22
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("useSoloIdsFile") ? "Checked" : "") " vui_UseSoloIdsFile_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Use ids.txt in Solo Reroll
+    yPos += 22
+    if (currentDeleteMethod != "Create Bots (13P)") {
+        Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("saveAccountFriendInfo") ? "Checked" : "") " vui_saveAccountFriendInfo_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Save Name + Friend Code
+        yPos += 22
+    }
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("inDepthHistoryImport") ? "Checked" : "") " vui_inDepthHistoryImport_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", In-Depth History import
+    yPos += 26
+    yPos += 10
 
-    col2X := 220
-    col2W := 190
-    yPos2 := 15
-    sectionColor := "cWhite"
+    Ui_AddSectionHeader("ToolsAndSystemSelect", col1X, yPos, col1W, "SPECIAL EVENT MISSIONS", "FFD700")
+    yPos += 18
 
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, % dict["Txt_Monitor"]
-    yPos2 += 20
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("claimSpecialMissions") ? "Checked" : "") " vui_claimSpecialMissions_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Claim Rewards
+    yPos += 21
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("wonderpickForEventMissions") ? "Checked" : "") " vui_wonderpickForEventMissions_Popup x" . col1X . " y" . yPos . " w" . col1W . " cD8DEE9", Wonderpick
+    yPos += 25
+    Gui, ToolsAndSystemSelect:Add, Button, x%col1X% y%yPos% w%col1W% h24 gOpenSpecialEventManager BackgroundTrans, Manage Special Events
+    yPos += 31
+    yPos += 10
+
+    Ui_AddSectionHeader("ToolsAndSystemSelect", col1X, yPos, col1W, "ACCOUNT RESETS", "FF5522")
+    yPos += 18
+
+    Gui, ToolsAndSystemSelect:Add, Button, x%col1X% y%yPos% w%col1W% h23 gClearSpecialMissionHistory BackgroundTrans, Reset Claim Status
+    yPos += 27
+    Gui, ToolsAndSystemSelect:Add, Button, x%col1X% y%yPos% w%col1W% h23 gClearReceiveGiftHistory BackgroundTrans, Reset Receive Gift Status
+    yPos += 27
+    Gui, ToolsAndSystemSelect:Add, Button, x%col1X% y%yPos% w%col1W% h23 gClearPullHistory BackgroundTrans, Clear Pull History
+    yPos += 30
+    yPos += 10
+
+    Ui_AddSectionHeader("ToolsAndSystemSelect", col1X, yPos, col1W, "BACKUPS", "38BDF8")
+    yPos += 18
+
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("saveToGit") ? "Checked" : "") " vui_saveToGit_Popup gsaveToGit_Click x" . col1X . " y" . yPos . " w118 cD8DEE9", Backup to Git
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("saveToDisk") ? "Checked" : "") " vui_saveToDisk_Popup gsaveToDisk_Click x140 y" . yPos . " w124 cD8DEE9", Backup to Disk
+    yPos += 24
+    Gui, ToolsAndSystemSelect:Add, Button, x%col1X% y%yPos% w%col1W% h23 gShowBackupSettings BackgroundTrans, Backup settings...
+    yPos += 28
+    leftBottom := yPos
+
+    ; === Right Column: MuMu & Display, System & Interface, Utilities ===
+    col2X := 292
+    col2W := 252
+    yPos2 := 14
+
+    Ui_AddSectionHeader("ToolsAndSystemSelect", col2X, yPos2, col2W, "MUMU && DISPLAY", "E5E9F0")
+    yPos2 += 18
+
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% w%col2W% cD0D0D0, % dict["Txt_Monitor"]
+    yPos2 += 18
     SysGet, MonitorCount, MonitorCount
     MonitorOptions := ""
     Loop, %MonitorCount% {
@@ -1756,34 +2015,56 @@ ShowToolsAndSystemSettings:
         MonitorOptions .= (A_Index > 1 ? "|" : "") "" A_Index ": (" MonitorRight - MonitorLeft "x" MonitorBottom - MonitorTop ")"
     }
     SelectedMonitorIndex := RegExReplace(botConfig.get("SelectedMonitorIndex"), ":.*$")
-    Gui, ToolsAndSystemSelect:Add, DropDownList, x%col2X% y%yPos2% w170 vui_SelectedMonitorIndex_Popup Choose%SelectedMonitorIndex% Background2A2A2A cWhite, %MonitorOptions%
-    yPos2 += 30
+    Gui, ToolsAndSystemSelect:Add, DropDownList, x%col2X% y%yPos2% w%col2W% vui_SelectedMonitorIndex_Popup Choose%SelectedMonitorIndex% Background15171B cWhite, %MonitorOptions%
+    yPos2 += 29
 
-    rowGapY := yPos2 + 2
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%rowGapY% %sectionColor%, % dict["Txt_RowGap"]
-    Gui, ToolsAndSystemSelect:Add, Edit, vui_RowGap_Popup w25 x300 y%rowGapY% h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("RowGap")
-    yPos2 += 30
+    lblY := yPos2 + 3
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%lblY% w192 cD0D0D0, % dict["Txt_RowGap"]
+    Gui, ToolsAndSystemSelect:Add, Edit, vui_RowGap_Popup x490 y%yPos2% w54 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhTsRowGap cWhite Center, % botConfig.get("RowGap")
+    SpecialEventMgr_AddInputFrame("ToolsAndSystemSelect", 490, yPos2, 54, 22)
+    SpecialEventMgr_PadEdit(hTsRowGap, 2, 3)
+    yPos2 += 28
 
-    startOffsetY := yPos2 + 2
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%startOffsetY% %sectionColor%, % dict["Txt_StartOffset"]
-    Gui, ToolsAndSystemSelect:Add, Edit, vui_StartOffset_Popup w25 x300 y%startOffsetY% h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("StartOffset")
-    yPos2 += 30
+    lblY := yPos2 + 3
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%lblY% w192 cD0D0D0, % dict["Txt_StartOffset"]
+    Gui, ToolsAndSystemSelect:Add, Edit, vui_StartOffset_Popup x490 y%yPos2% w54 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhTsStartOff cWhite Center, % botConfig.get("StartOffset")
+    SpecialEventMgr_AddInputFrame("ToolsAndSystemSelect", 490, yPos2, 54, 22)
+    SpecialEventMgr_PadEdit(hTsStartOff, 2, 3)
+    yPos2 += 28
 
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, % dict["Txt_FolderPath"]
-    yPos2 += 20
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% w%col2W% cD0D0D0, % dict["Txt_FolderPath"]
+    yPos2 += 18
     mumuFolderPath := botConfig.get("folderPath")
-    if(mumuFolderPath = "" || mumuFolderPath = "C:\Program Files\Netease"){
+    if (mumuFolderPath = "" || mumuFolderPath = "C:\Program Files\Netease") {
         detectedMuMuFolder := getMuMuFolderInConfig()
         if (detectedMuMuFolder != "") {
             mumuFolderPath := detectedMuMuFolder
             botConfig.set("folderPath", mumuFolderPath, "ToolsAndSystem")
         }
     }
-    Gui, ToolsAndSystemSelect:Add, Edit, vui_folderPath_Popup w170 x%col2X% y%yPos2% h20 -E0x200 Background2A2A2A cWhite, % mumuFolderPath
+    Gui, ToolsAndSystemSelect:Add, Edit, vui_folderPath_Popup x%col2X% y%yPos2% w%col2W% h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhTsFolderPath cWhite, % mumuFolderPath
+    SpecialEventMgr_AddInputFrame("ToolsAndSystemSelect", col2X, yPos2, col2W, 22)
+    SpecialEventMgr_PadEdit(hTsFolderPath, 6, 3)
     yPos2 += 30
 
-    clientTextY := yPos2 + 2
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%clientTextY% %sectionColor%, Client:
+    lblY := yPos2 + 3
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%lblY% w192 cD0D0D0, % dict["Txt_InstanceLaunchDelay"]
+    Gui, ToolsAndSystemSelect:Add, Edit, vui_instanceLaunchDelay_Popup x490 y%yPos2% w54 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhTsDelay cWhite Center, % botConfig.get("instanceLaunchDelay")
+    SpecialEventMgr_AddInputFrame("ToolsAndSystemSelect", 490, yPos2, 54, 22)
+    SpecialEventMgr_PadEdit(hTsDelay, 2, 3)
+    yPos2 += 28
+
+    lblY := yPos2 + 3
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%lblY% w192 cD0D0D0, Stop Main before reset (min)
+    Gui, ToolsAndSystemSelect:Add, Edit, vui_stopBeforeDailyResetMin_Popup x490 y%yPos2% w54 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhTsStopReset cWhite Center, % botConfig.get("stopBeforeDailyResetMin")
+    SpecialEventMgr_AddInputFrame("ToolsAndSystemSelect", 490, yPos2, 54, 22)
+    SpecialEventMgr_PadEdit(hTsStopReset, 2, 3)
+    yPos2 += 30
+    yPos2 += 10
+
+    Ui_AddSectionHeader("ToolsAndSystemSelect", col2X, yPos2, col2W, "SYSTEM && INTERFACE", "B088F9")
+    yPos2 += 18
+
     clientLanguageList := "en|es|fr|de|it|pt|jp|ko|cn"
     defaultClientLang := 1
     if (botConfig.get("clientLanguage") != "") {
@@ -1797,33 +2078,24 @@ ShowToolsAndSystemSettings:
             }
         }
     }
-    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_clientLanguage_Popup choose%defaultClientLang% x265 y%yPos2% w40 Background2A2A2A cWhite, %clientLanguageList%
-    yPos2 += 30
+    lblY := yPos2 + 3
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%lblY% w140 cD0D0D0, Client Language
+    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_clientLanguage_Popup choose%defaultClientLang% x438 y%yPos2% w106 Background15171B cWhite, %clientLanguageList%
+    yPos2 += 27
 
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, % dict["Txt_InstanceLaunchDelay"]
-    Gui, ToolsAndSystemSelect:Add, Edit, vui_instanceLaunchDelay_Popup w30 x355 y%yPos2% h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("instanceLaunchDelay")
-    yPos2 += 30
-
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, Stop Main before reset
-    Gui, ToolsAndSystemSelect:Add, Edit, vui_stopBeforeDailyResetMin_Popup w30 x365 y%yPos2% h20 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("stopBeforeDailyResetMin")
-    yPos2 += 30
-
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("autoLaunchMonitor") ? "Checked" : "") " vui_autoLaunchMonitor_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, % dict["Txt_autoLaunchMonitor"]
-    yPos2 += 26
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("useFastScreenCapture") ? "Checked" : "") " vui_useFastScreenCapture_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, % dict["Txt_useFastScreenCapture"]
-    yPos2 += 26
-    if (currentDeleteMethod != "Create Bots (13P)") {
-        Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("startCockpitWithBot") ? "Checked" : "") " vui_startCockpitWithBot_Popup x" . col2X . " y" . yPos2 . " " . sectionColor, Auto-open Cockpit
-        yPos2 += 26
+    uiLanguageList := "English|中文|日本語|Deutsch"
+    defaultUiLang := 1
+    Loop, Parse, uiLanguageList, |
+    {
+        if (A_LoopField = botConfig.get("BotLanguage")) {
+            defaultUiLang := A_Index
+            break
+        }
     }
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("saveToGit") ? "Checked" : "") " vui_saveToGit_Popup gsaveToGit_Click x" . col2X . " y" . yPos2 . " " . sectionColor, Backup to Git
-    yPos2 += 26
-    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("saveToDisk") ? "Checked" : "") " vui_saveToDisk_Popup gsaveToDisk_Click x" . col2X . " y" . yPos2 . " " . sectionColor, Backup to Disk
-    yPos2 += 26
-    Gui, ToolsAndSystemSelect:Font, s8 cWhite, Segoe UI
-    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w170 h20 gShowBackupSettings BackgroundTrans, Backup settings...
-    yPos2 += 30
-    Gui, ToolsAndSystemSelect:Font, s10 cWhite, Segoe UI
+    lblY := yPos2 + 3
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%lblY% w140 cD0D0D0, UI Language
+    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_BotLanguage_Popup choose%defaultUiLang% x438 y%yPos2% w106 Background15171B cWhite, %uiLanguageList%
+    yPos2 += 27
 
     logLevel := botConfig.get("logLevel")
     StringLower, logLevel, logLevel
@@ -1836,47 +2108,52 @@ ShowToolsAndSystemSettings:
         logLevelChoose := 4
     else if (logLevel = "trace")
         logLevelChoose := 5
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, Log Level
-    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_logLevel_Popup choose%logLevelChoose% x300 y%yPos2% w85 Background2A2A2A cWhite, error|warn|info|debug|trace
-    yPos2 += 30
+    lblY := yPos2 + 3
+    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%lblY% w140 cD0D0D0, Log Level
+    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_logLevel_Popup choose%logLevelChoose% x438 y%yPos2% w106 Background15171B cWhite, error|warn|info|debug|trace
+    yPos2 += 29
 
-    uiLanguageList := "English|中文|日本語|Deutsch"
-    defaultUiLang := 1
-    Loop, Parse, uiLanguageList, |
-    {
-        if (A_LoopField = botConfig.get("BotLanguage")) {
-            defaultUiLang := A_Index
-            break
-        }
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("autoLaunchMonitor") ? "Checked" : "") " vui_autoLaunchMonitor_Popup x" . col2X . " y" . yPos2 . " w" . col2W . " cD8DEE9", % dict["Txt_autoLaunchMonitor"]
+    yPos2 += 22
+    Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("useFastScreenCapture") ? "Checked" : "") " vui_useFastScreenCapture_Popup x" . col2X . " y" . yPos2 . " w" . col2W . " cD8DEE9", % dict["Txt_useFastScreenCapture"]
+    yPos2 += 22
+    if (currentDeleteMethod != "Create Bots (13P)") {
+        Gui, ToolsAndSystemSelect:Add, Checkbox, % (botConfig.get("startCockpitWithBot") ? "Checked" : "") " vui_startCockpitWithBot_Popup x" . col2X . " y" . yPos2 . " w" . col2W . " cD8DEE9", Auto-open Cockpit
+        yPos2 += 26
+    } else {
+        yPos2 += 4
     }
-    Gui, ToolsAndSystemSelect:Add, Text, x%col2X% y%yPos2% %sectionColor%, UI Language
-    Gui, ToolsAndSystemSelect:Add, DropDownList, vui_BotLanguage_Popup choose%defaultUiLang% x290 y%yPos2% w95 Background2A2A2A cWhite, %uiLanguageList%
-    yPos2 += 40
+    yPos2 += 10
 
-    Gui, ToolsAndSystemSelect:Font, s8 cWhite, Segoe UI
-    xmlDupY := yPos2 - 5
-    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%xmlDupY% w170 h20 gRunXMLDuplicateTool BackgroundTrans, XML Duplicate Remover
-    yPos2 += 25
-    xmlMgrY := yPos2 - 5
-    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%xmlMgrY% w170 h20 gRunXMLManagerTool BackgroundTrans, XML Account Manager
-    yPos2 += 30
+    Ui_AddSectionHeader("ToolsAndSystemSelect", col2X, yPos2, col2W, "UTILITIES", "5C85FF")
+    yPos2 += 18
 
-    versionMgrY := yPos2 - 5
-    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%versionMgrY% w170 h20 gShowVersionManager BackgroundTrans, Version Manager
-    yPos2 += 25
-    instanceMgrY := yPos2 - 5
-    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%instanceMgrY% w170 h20 gRunInstanceManager BackgroundTrans, Instance Manager
-    yPos2 += 30
+    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w%col2W% h23 gRunXMLDuplicateTool BackgroundTrans, XML Duplicate Remover
+    yPos2 += 27
+    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w%col2W% h23 gRunXMLManagerTool BackgroundTrans, XML Account Manager
+    yPos2 += 27
+    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w%col2W% h23 gShowVersionManager BackgroundTrans, Version Manager
+    yPos2 += 27
+    Gui, ToolsAndSystemSelect:Add, Button, x%col2X% y%yPos2% w%col2W% h23 gRunInstanceManager BackgroundTrans, Instance Manager
+    yPos2 += 28
+    rightBottom := yPos2
 
-    Gui, ToolsAndSystemSelect:Font, s10 cWhite, Segoe UI
+    contentBottom := (leftBottom > rightBottom ? leftBottom : rightBottom)
+    vDivH := contentBottom - 14
+    Gui, ToolsAndSystemSelect:Add, Progress, x278 y14 w1 h%vDivH% Background22262E c22262E, 100
 
-    finalY := (yPos2 > eventMissionBoxBottom ? yPos2 : eventMissionBoxBottom)
-    buttonY := finalY + 15
-    Gui, ToolsAndSystemSelect:Add, Button, x130 y%buttonY% w70 h30 gApplyToolsAndSystemSettings, Apply
-    Gui, ToolsAndSystemSelect:Add, Button, x210 y%buttonY% w70 h30 gCancelToolsAndSystemSettings, Cancel
-    finalY := buttonY + 45
+    hDivY := contentBottom + 6
+    Gui, ToolsAndSystemSelect:Add, Progress, x16 y%hDivY% w528 h1 Background22262E c22262E, 100
 
-    Gui, ToolsAndSystemSelect:Show, x%popupX% y%popupY% w410 h%finalY%
+    buttonY := contentBottom + 16
+    Gui, ToolsAndSystemSelect:Font, s9 Bold cWhite, Segoe UI
+    Gui, ToolsAndSystemSelect:Add, Button, x368 y%buttonY% w84 h28 Default gApplyToolsAndSystemSettings BackgroundTrans, Apply
+    Gui, ToolsAndSystemSelect:Font, s9 Norm cWhite, Segoe UI
+    Gui, ToolsAndSystemSelect:Add, Button, x460 y%buttonY% w84 h28 gCancelToolsAndSystemSettings BackgroundTrans, Cancel
+    finalY := buttonY + 40
+
+    Ui_ApplyDarkTheme("ToolsAndSystemSelect")
+    Gui, ToolsAndSystemSelect:Show, x%popupX% y%popupY% w560 h%finalY%
 return
 
 ApplyToolsAndSystemSettings:
@@ -1934,19 +2211,17 @@ saveToolsAndSystemSettings:
         botConfig.set("SelectedMonitorIndex", "1:", "ToolsAndSystem")
 return
 
+ToolsAndSystemSelectGuiEscape:
 CancelToolsAndSystemSettings:
     Gui, ToolsAndSystemSelect:Destroy
 return
 
-OpenSpecialEventExtractor:
-    LogUserAction("Open special event extractor")
-    extractorPath := A_ScriptDir . "\SpecialEvents\SpecialEventExtractor.ahk"
-    if (FileExist(extractorPath)) {
-        Run, "%A_AhkPath%" "%extractorPath%"
-    } else {
-        MsgBox, 48, Special Event Extractor, % "SpecialEventExtractor.ahk not found at:`n" extractorPath
-    }
+OpenSpecialEventManager:
+    LogUserAction("Open special event manager")
+    PTCGPB_PopupRightOfCtl("ui_ToolsPicture", 980, 12, popupX, popupY, 634)
+    SpecialEventMgr_Open(popupX, popupY)
 return
+
 
 saveToGit_Click:
     GuiControlGet, ui_saveToGit_Popup, ToolsAndSystemSelect:, ui_saveToGit_Popup
@@ -1982,50 +2257,65 @@ return
 ShowBackupSettings:
     Gui, BackupSettings:Destroy
     Gui, BackupSettings:New, +ToolWindow -MaximizeBox -MinimizeBox +AlwaysOnTop +LastFound, Backup Settings
-    Gui, BackupSettings:Color, 1E1E1E, 333333
-    Gui, BackupSettings:Font, s10 cWhite, Segoe UI
+    Gui, BackupSettings:Color, 0B0C0E, 15171B
+    Gui, BackupSettings:Font, s9 Norm cWhite, Segoe UI
 
-    y := 15
-    Gui, BackupSettings:Add, Text, x20 y%y% cAAAAAA, Interval (minutes, shared by Git and Disk)
+    y := 14
+    Ui_AddSectionHeader("BackupSettings", 16, y, 388, "SCHEDULE && DESTINATION", "38BDF8")
+    y += 18
+
+    lblY := y + 3
+    Gui, BackupSettings:Add, Text, x16 y%lblY% w310 cD0D0D0, Interval (minutes, shared by Git and Disk)
+    Gui, BackupSettings:Add, Edit, vui_backupIntervalMinutes x344 y%y% w60 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhBkInt cWhite Center, % botConfig.get("backupIntervalMinutes")
+    Ui_AddInputFrame("BackupSettings", 344, y, 60, 22)
+    SpecialEventMgr_PadEdit(hBkInt, 2, 3)
+    y += 30
+
+    Gui, BackupSettings:Add, Text, x16 y%y% w388 cD0D0D0, Disk backup folder
+    y += 18
+    Gui, BackupSettings:Add, Edit, vui_diskBackupFolder x16 y%y% w310 h22 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhBkDir cWhite, % botConfig.get("diskBackupFolder")
+    Ui_AddInputFrame("BackupSettings", 16, y, 310, 22)
+    SpecialEventMgr_PadEdit(hBkDir, 6, 3)
+    Gui, BackupSettings:Add, Button, x334 y%y% w70 h22 gBrowseDiskBackupFolder BackgroundTrans, Browse
+    y += 32
+    y += 10
+
+    Ui_AddSectionHeader("BackupSettings", 16, y, 388, "INCLUDE IN BACKUP (GIT && DISK)", "38BDF8")
+    y += 18
+
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupAccountsXml", 1) ? "Checked" : "") " vui_backupAccountsXml x16 y" . y . " w388 cD8DEE9", Accounts XML (Saved/*.xml)
     y += 22
-    Gui, BackupSettings:Add, Edit, vui_backupIntervalMinutes w60 x20 y%y% h22 -E0x200 Background2A2A2A cWhite Center, % botConfig.get("backupIntervalMinutes")
-    y += 35
-
-    Gui, BackupSettings:Add, Text, x20 y%y% cAAAAAA, Disk backup folder
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupAccountsJson", 1) ? "Checked" : "") " vui_backupAccountsJson x16 y" . y . " w388 cD8DEE9", Accounts JSON (Cards/accounts/*.json)
     y += 22
-    Gui, BackupSettings:Add, Edit, vui_diskBackupFolder w250 x20 y%y% h22 -E0x200 Background2A2A2A cWhite, % botConfig.get("diskBackupFolder")
-    Gui, BackupSettings:Add, Button, x280 y%y% w70 h22 gBrowseDiskBackupFolder BackgroundTrans, Browse
-    y += 35
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupSettingsIni", 1) ? "Checked" : "") " vui_backupSettingsIni x16 y" . y . " w388 cD8DEE9", Settings.ini
+    y += 22
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupShowcaseIds", 1) ? "Checked" : "") " vui_backupShowcaseIds x16 y" . y . " w388 cD8DEE9", showcase_ids.txt
+    y += 22
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupManualVipIds", 1) ? "Checked" : "") " vui_backupManualVipIds x16 y" . y . " w388 cD8DEE9", manual_vip_ids.txt
+    y += 22
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupFriendsGPTested", 1) ? "Checked" : "") " vui_backupFriendsGPTested x16 y" . y . " w388 cD8DEE9", FriendsGPTested_*.txt
+    y += 22
+    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupSpecialEvents", 1) ? "Checked" : "") " vui_backupSpecialEvents x16 y" . y . " w388 cD8DEE9", SpecialEvents .sevt (Events + PastEvents)
+    y += 28
 
-    Gui, BackupSettings:Add, Text, x20 y%y% cAAAAAA, Include in backup (Git and Disk)
-    y += 24
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupAccountsXml", 1) ? "Checked" : "") " vui_backupAccountsXml x20 y" . y . " cWhite", Accounts XML (Saved/*.xml)
-    y += 24
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupAccountsJson", 1) ? "Checked" : "") " vui_backupAccountsJson x20 y" . y . " cWhite", Accounts JSON (Cards/accounts/*.json)
-    y += 24
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupSettingsIni", 1) ? "Checked" : "") " vui_backupSettingsIni x20 y" . y . " cWhite", Settings.ini
-    y += 24
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupShowcaseIds", 1) ? "Checked" : "") " vui_backupShowcaseIds x20 y" . y . " cWhite", showcase_ids.txt
-    y += 24
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupManualVipIds", 1) ? "Checked" : "") " vui_backupManualVipIds x20 y" . y . " cWhite", manual_vip_ids.txt
-    y += 24
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupFriendsGPTested", 1) ? "Checked" : "") " vui_backupFriendsGPTested x20 y" . y . " cWhite", FriendsGPTested_*.txt
-    y += 24
-    Gui, BackupSettings:Add, Checkbox, % (GetBackupFlag(botConfig, "backupSpecialEvents", 1) ? "Checked" : "") " vui_backupSpecialEvents x20 y" . y . " cWhite", SpecialEvents .sevt (Events + PastEvents)
-    y += 35
+    Gui, BackupSettings:Add, Progress, x16 y%y% w388 h1 Background22262E c22262E, 100
+    y += 10
 
-    Gui, BackupSettings:Add, Button, x20 y%y% w100 h30 gBackupNow, Backup Now
-    Gui, BackupSettings:Add, Button, x140 y%y% w70 h30 gApplyBackupSettings, Apply
-    Gui, BackupSettings:Add, Button, x220 y%y% w70 h30 gCancelBackupSettings, Cancel
-    y += 45
+    Gui, BackupSettings:Add, Button, x16 y%y% w110 h28 gBackupNow BackgroundTrans, Backup Now
+    Gui, BackupSettings:Font, s9 Bold cWhite, Segoe UI
+    Gui, BackupSettings:Add, Button, x236 y%y% w80 h28 Default gApplyBackupSettings BackgroundTrans, Apply
+    Gui, BackupSettings:Font, s9 Norm cWhite, Segoe UI
+    Gui, BackupSettings:Add, Button, x324 y%y% w80 h28 gCancelBackupSettings BackgroundTrans, Cancel
+    y += 40
 
     WinGetPos, toolsX, toolsY, toolsW, toolsH, A
+    Ui_ApplyDarkTheme("BackupSettings")
     if (toolsX = "") {
-        Gui, BackupSettings:Show, w370 h%y%
+        Gui, BackupSettings:Show, w420 h%y%
     } else {
         bx := toolsX + 30
         by := toolsY + 30
-        Gui, BackupSettings:Show, x%bx% y%by% w370 h%y%
+        Gui, BackupSettings:Show, x%bx% y%by% w420 h%y%
     }
 return
 
@@ -2043,6 +2333,7 @@ ApplyBackupSettings:
     Gui, BackupSettings:Destroy
 return
 
+BackupSettingsGuiEscape:
 CancelBackupSettings:
     Gui, BackupSettings:Destroy
 return
@@ -2060,7 +2351,7 @@ BackupNow:
     summary := ""
     doGit := botConfig.get("saveToGit")
 
-    Progress, M B1 FS10 ZH12 FM10 WM700 W420 CW1E1E1E CTFFFFFF CB4AAE3A, Preparing backup..., Backup Now, Backup Now
+    Progress, M B1 FS10 ZH12 FM10 WM700 W420 CW0B0C0E CTFFFFFF CB4AAE3A, Preparing backup..., Backup Now, Backup Now
     Progress, 15, Copying files to disk..., Backup Now, Backup Now
 
     if (!BackupToDisk(srcRoot, destFolder, paths, "BackupNow.txt"))
@@ -2158,15 +2449,22 @@ ClearPullHistory:
     Gui, PullHistoryConfirm:Destroy
     Gui, ToolsAndSystemSelect:+Disabled
     Gui, PullHistoryConfirm:New, +ToolWindow -MaximizeBox -MinimizeBox +AlwaysOnTop +OwnerToolsAndSystemSelect, Clear Pull History
-    Gui, PullHistoryConfirm:Color, 1E1E1E, 333333
-    Gui, PullHistoryConfirm:Font, s10 cWhite, Segoe UI
+    Gui, PullHistoryConfirm:Color, 0B0C0E, 15171B
+    Ui_AddSectionHeader("PullHistoryConfirm", 16, 14, 448, "CLEAR PULL HISTORY", "FF5522")
+    Gui, PullHistoryConfirm:Font, s9 Norm cD8DEE9, Segoe UI
     warningText := "Clearing pull history removes all recorded pulls and resets the H flag. The history will be recovered on a new login.`n`nOnly use this when cards are missing from the card database. Traded cards and shared cards will be kept."
-    Gui, PullHistoryConfirm:Add, Text, x15 y15 w450 h72 BackgroundTrans, %warningText%
-    Gui, PullHistoryConfirm:Font, s9 cWhite, Segoe UI
-    Gui, PullHistoryConfirm:Add, Button, x15 y98 w145 h28 gPullHistoryConfirmClearAll, Clear pull history
-    Gui, PullHistoryConfirm:Add, Button, x170 y98 w185 h28 gPullHistoryConfirmFlagOnly, Only clear history flag
-    Gui, PullHistoryConfirm:Add, Button, x365 y98 w100 h28 gPullHistoryConfirmCancel Default, Cancel
-    Gui, PullHistoryConfirm:Show, w480 h141
+    Gui, PullHistoryConfirm:Add, Text, x16 y36 w448 h66 BackgroundTrans, %warningText%
+    Gui, PullHistoryConfirm:Add, Progress, x16 y108 w448 h1 Background22262E c22262E, 100
+    Gui, PullHistoryConfirm:Font, s9 Bold cWhite, Segoe UI
+    Gui, PullHistoryConfirm:Add, Button, x16 y118 w148 h28 gPullHistoryConfirmClearAll vui_PullHistClearBtn BackgroundTrans, Clear pull history
+    Gui, PullHistoryConfirm:Font, s9 Norm cWhite, Segoe UI
+    Gui, PullHistoryConfirm:Add, Button, x172 y118 w196 h28 gPullHistoryConfirmFlagOnly BackgroundTrans, Only clear history flag
+    Gui, PullHistoryConfirm:Font, s9 Bold cWhite, Segoe UI
+    Gui, PullHistoryConfirm:Add, Button, x376 y118 w88 h28 gPullHistoryConfirmCancel Default BackgroundTrans, Cancel
+    Gui, PullHistoryConfirm:Font, s9 Norm cWhite, Segoe UI
+    Ui_SetButtonAccent("PullHistoryConfirm", "ui_PullHistClearBtn", 0x6E2A2A, 0x873434, 0x572020, 0xA84646, 0xC45858)
+    Ui_ApplyDarkTheme("PullHistoryConfirm")
+    Gui, PullHistoryConfirm:Show, w480 h158
 return
 
 PullHistoryConfirmClearAll:
@@ -2232,130 +2530,8 @@ Save:
         return
     }
 
-    confirmMsg :=dict["Confirm_SelectedMethod"] . botConfig.get("deleteMethod") . "`n"
-
-    confirmMsg .= "Instances: " . botConfig.get("Instances")
-    if (botConfig.get("runMain")) {
-        confirmMsg .= " + " . botConfig.get("Mains") . " Main"
-    }
-    confirmMsg .= "`n"
-
-    confirmMsg .= "`n" . dict["Confirm_SelectedPacks"] . "`n"
-
-    For idx, value in botConfig.packSettings {
-        packID := idx
-        viewPackName := dict["Txt_" . packID] ? dict["Txt_" . packID] : packID
-        if value
-            confirmMsg .= "• " . viewPackName . "`n"
-    }
-
-    additionalSettings := ""
-    if (botConfig.get("deleteMethod") == "Inject Wonderpick 96P+" && botConfig.get("packMethod"))
-        additionalSettings .= dict["Confirm_1PackMethod"] . "`n"
-    if (botConfig.get("openExtraPack"))
-        additionalSettings .= dict["Confirm_openExtraPack"] . "`n"
-    if (botConfig.get("spendHourGlass")) {
-        additionalSettings .= dict["Confirm_SpendHourGlass"] . "`n"
-        if (botConfig.get("deleteMethod") = "Inject 13P+" && botConfig.get("hourglassTenPackOpening"))
-            additionalSettings .= "• " . dict["Txt_hourglassTenPackOpening"] . "`n"
-        hgPackCount := botConfig.get("spendHourglassPackCount") + 0
-        if (hgPackCount > 0)
-            additionalSettings .= "• " . dict["Txt_spendHourglassPackCount"] . ": " . hgPackCount . "`n"
-    }
-    if (botConfig.get("claimSpecialMissions"))
-        additionalSettings .= dict["Confirm_ClaimMissions"] . "`n"
-    if (botConfig.get("showcaseEnabled"))
-        additionalSettings .= "• Showcase Likes`n"
-    if (botConfig.get("ocrShinedust") && botConfig.get("s4tEnabled"))
-        additionalSettings .= "• Track Shinedust`n"
-    if (InStr(botConfig.get("deleteMethod"), "Inject")) {
-        if (botConfig.get("forceInjectAccounts"))
-            additionalSettings .= "• Force inject accounts (once per account)`n"
-        additionalSettings .= dict["Confirm_SortBy"] . " "
-        if (botConfig.get("injectSortMethod") = "ModifiedAsc")
-            additionalSettings .= "Oldest First`n"
-        else if (botConfig.get("injectSortMethod") = "ModifiedDesc")
-            additionalSettings .= "Newest First`n"
-        else if (botConfig.get("injectSortMethod") = "PacksAsc")
-            additionalSettings .= "Fewest Packs First`n"
-        else if (botConfig.get("injectSortMethod") = "PacksDesc")
-            additionalSettings .= "Most Packs First`n"
-        else if (botConfig.get("injectSortMethod") = "LastLoginAsc")
-            additionalSettings .= "Oldest Last Login`n"
-    }
-
-    if (additionalSettings != "") {
-        confirmMsg .= "`n" . dict["Confirm_AdditionalSettings"] . "`n" . additionalSettings
-    }
-
-    cardDetection := ""
-    if (botConfig.get("deleteMethod") = "Inject Wonderpick 96P+") {
-        if (botConfig.get("FullArtCheck"))
-            cardDetection .= dict["Confirm_SingleFullArt"] . "`n"
-        if (botConfig.get("TrainerCheck"))
-            cardDetection .= dict["Confirm_SingleTrainer"] . "`n"
-        if (botConfig.get("RainbowCheck"))
-            cardDetection .= dict["Confirm_SingleRainbow"] . "`n"
-        if (botConfig.get("PseudoGodPack"))
-            cardDetection .= dict["Confirm_Double2Star"] . "`n"
-        if (botConfig.get("WishlistCheck"))
-            cardDetection .= "• Wishlist 2★`n"
-        if (botConfig.get("CrownCheck"))
-            cardDetection .= dict["Confirm_SaveCrowns"] . "`n"
-        if (botConfig.get("ShinyCheck"))
-            cardDetection .= dict["Confirm_SaveShiny"] . "`n"
-        if (botConfig.get("ImmersiveCheck"))
-            cardDetection .= dict["Confirm_SaveImmersives"] . "`n"
-        if (botConfig.get("InvalidCheck"))
-            cardDetection .= dict["Confirm_IgnoreInvalid"] . "`n"
-
-        if (cardDetection != "") {
-            confirmMsg .= "`n" . dict["Confirm_CardDetection"] . "`n" . cardDetection
-        }
-    }
-
-    if (botConfig.get("s4tEnabled")) {
-        confirmMsg .= "`n" . dict["Confirm_SaveForTrade"] . ": " . dict["Confirm_Enabled"] . "`n"
-        s4tSettings := ""
-        if (botConfig.get("s4t1Star"))
-            s4tSettings .= "• 1 Star`n"
-        if (botConfig.get("s4t3Dmnd"))
-            s4tSettings .= "• 3 Diamond`n"
-        if (botConfig.get("s4t4Dmnd"))
-            s4tSettings .= "• 4 Diamond`n"
-        if (botConfig.get("s4tShiny1Star"))
-            s4tSettings .= "• 1 Star Shiny`n"
-        if (botConfig.get("s4tShiny2Star"))
-            s4tSettings .= "• 2 Star Shiny`n"
-        if (botConfig.get("s4tTrainer"))
-            s4tSettings .= "• 2 Star Trainer`n"
-        if (botConfig.get("s4tRainbow"))
-            s4tSettings .= "• 2 Star Rainbow`n"
-        if (botConfig.get("s4tFullArt"))
-            s4tSettings .= "• 2 Star Full Art`n"
-        if (botConfig.get("s4tImmersive"))
-            s4tSettings .= "• Immersive`n"
-        if (botConfig.get("s4tCrown"))
-            s4tSettings .= "• Crown Rare`n"
-        if (botConfig.get("s4tRGB"))
-            s4tSettings .= "• RGB`n"
-        if (botConfig.get("s4tWishlist"))
-            s4tSettings .= "• Wishlist`n"
-        if (botConfig.get("s4tWP"))
-            s4tSettings .= "• " . dict["Confirm_WonderPick"] . " (" . botConfig.get("s4tWPMinCards") . " " . dict["Confirm_MinCards"] . ")`n"
-
-        confirmMsg .= s4tSettings
-    }
-
-    if ((botConfig.get("s4tSendAccountXml") && botConfig.get("s4tEnabled")) || DiscordShouldSendAccountXml()) {
-        confirmMsg .= "`n" . dict["Confirm_XMLWarning"] . "`n"
-    }
-
     if (botConfig.get("deleteMethod") != "Inject Rewards") {
-        confirmMsg .= "`n" . dict["Confirm_StartBot"]
-
-        MsgBox, 4, Confirm Bot Settings, %confirmMsg%
-        IfMsgBox, No
+        if (!ShowStartBotConfirmDialog())
             return
     }
     if (botConfig.get("deleteMethod") = "Inject Rewards") {
@@ -2368,20 +2544,38 @@ Save:
         irSpecialPackChecked := botConfig.get("claimSpecialPack") ? "Checked" : ""
 
         g_irDialogResult := "cancel"
+        Gui, InjectReqDlg:Destroy
         Gui, InjectReqDlg:New, +AlwaysOnTop +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Inject Rewards Options
-        Gui, InjectReqDlg:Font, s9, Segoe UI
-        Gui, InjectReqDlg:Add, Text, x12 y12 w285, Confirm the actions for 'Inject Rewards'. You can leave every option unchecked to only log in and out.
-        Gui, InjectReqDlg:Add, Checkbox, x12 y60 vui_irSaveFC %irSaveFCChecked%, Save Name + Friend Code
-        Gui, InjectReqDlg:Add, Checkbox, x12 y82 vui_irWP %irWPChecked%, Wonderpick
-        Gui, InjectReqDlg:Add, Checkbox, x12 y104 vui_irDaily %irDailyChecked%, Claim Daily 4 Hourglasses
-        Gui, InjectReqDlg:Add, Checkbox, x12 y126 vui_irClaim %irClaimChecked%, Claim Special Missions
-        Gui, InjectReqDlg:Add, Checkbox, x12 y148 vui_irGift %irGiftChecked%, Receive Gift
-        Gui, InjectReqDlg:Add, Checkbox, x12 y170 vui_irShinedust %irShinedustChecked%, Track Shinedust
-        Gui, InjectReqDlg:Add, Checkbox, x12 y192 vui_irSpecialPack %irSpecialPackChecked%, Claim Special Pack
-        Gui, InjectReqDlg:Add, Button, x12 y226 w80 h26 gInjectReqDlgOK Default, OK
-        Gui, InjectReqDlg:Add, Button, x102 y226 w80 h26 gInjectReqDlgCancel, Cancel
-        PTCGPB_PopupRightOfCtl("ui_StartBotButton", 310, 12, dlgX, dlgY)
-        Gui, InjectReqDlg:Show, x%dlgX% y%dlgY% w310 h268
+        Gui, InjectReqDlg:Color, 0B0C0E, 15171B
+        Ui_AddSectionHeader("InjectReqDlg", 16, 14, 308, "INJECT REWARDS ACTIONS", "4ADE80")
+        Gui, InjectReqDlg:Font, s8 Norm c9AA0A6, Segoe UI
+        Gui, InjectReqDlg:Add, Text, x16 y33 w308, Confirm the actions for 'Inject Rewards' (leave all unchecked to only log in and out):
+        Gui, InjectReqDlg:Font, s9 Norm cWhite, Segoe UI
+        irY := 68
+        Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irSaveFC %irSaveFCChecked%, Save Name + Friend Code
+        irY += 22
+        Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irWP %irWPChecked%, Wonderpick
+        irY += 22
+        Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irDaily %irDailyChecked%, Claim Daily 4 Hourglasses
+        irY += 22
+        Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irClaim %irClaimChecked%, Claim Special Missions
+        irY += 22
+        Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irGift %irGiftChecked%, Receive Gift
+        irY += 22
+        Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irShinedust %irShinedustChecked%, Track Shinedust
+        irY += 22
+        Gui, InjectReqDlg:Add, Checkbox, x16 y%irY% w308 cD8DEE9 vui_irSpecialPack %irSpecialPackChecked%, Claim Special Pack
+        irY += 28
+        Gui, InjectReqDlg:Add, Progress, x16 y%irY% w308 h1 Background22262E c22262E, 100
+        irY += 10
+        Gui, InjectReqDlg:Font, s9 Bold cWhite, Segoe UI
+        Gui, InjectReqDlg:Add, Button, x156 y%irY% w80 h28 gInjectReqDlgOK Default BackgroundTrans, OK
+        Gui, InjectReqDlg:Font, s9 Norm cWhite, Segoe UI
+        Gui, InjectReqDlg:Add, Button, x244 y%irY% w80 h28 gInjectReqDlgCancel BackgroundTrans, Cancel
+        irH := irY + 40
+        PTCGPB_PopupRightOfCtl("ui_StartBotButton", 340, 12, dlgX, dlgY)
+        Ui_ApplyDarkTheme("InjectReqDlg")
+        Gui, InjectReqDlg:Show, x%dlgX% y%dlgY% w340 h%irH%
         irDlgHwnd := WinExist()
         WinWaitClose, ahk_id %irDlgHwnd%
         if (g_irDialogResult = "cancel")
@@ -2401,6 +2595,270 @@ Save:
     AccountMetadata_RepairAccountsFromSnapshot()
     AccountMetadata_Ensure()
     StartBot()
+return
+
+ShowStartBotConfirmDialog() {
+    global botConfig, dict, session, MainGuiName, g_startConfirmResult
+
+    g_startConfirmResult := false
+    method := botConfig.get("deleteMethod")
+
+    isInjectWP := (method = "Inject Wonderpick 96P+")
+    isInject13P := (method = "Inject 13P+")
+    isCreateBots := (method = "Create Bots (13P)")
+    isShopPacks := (method = "Claim Shop Packs")
+    isBattleTut := (method = "Battle Tutorial")
+    isRename := (method = "Rename Account")
+    usesSavedAccounts := !isCreateBots
+    opensPacks := (isInjectWP || isInject13P || isCreateBots)
+    usesS4T := botConfig.get("s4tEnabled") && (isInjectWP || isInject13P || isCreateBots || (isShopPacks && botConfig.get("receiveGift")))
+
+    instText := botConfig.get("Instances") . ((isInjectWP && botConfig.get("runMain")) ? ("  +  " . botConfig.get("Mains") . " Main") : "")
+
+    actionText := ""
+    if (isBattleTut)
+        actionText := "Complete Battle Tutorial on accounts without BT flag"
+    else if (isRename)
+        actionText := "Rename eligible accounts (age & cooldown checked)"
+    else if (isShopPacks)
+        actionText := "Purchase selected shop pack(s) on eligible accounts"
+
+    sortText := ""
+    if (usesSavedAccounts) {
+        sortMap := {"ModifiedAsc": "Oldest First", "ModifiedDesc": "Newest First", "PacksAsc": "Fewest Packs First", "PacksDesc": "Most Packs First", "LastLoginAsc": "Oldest Last Login"}
+        sKey := botConfig.get("injectSortMethod")
+        sortText := sortMap.HasKey(sKey) ? sortMap[sKey] : sKey
+    }
+
+    packChips := []
+    packHeader := "SELECTED PACKS"
+    if (isShopPacks) {
+        packHeader := "SHOP PACKS"
+        shopSelMap := GetSelectedShopPackIDs()
+        for _, pId in session.get("shopPackOrder") {
+            if (shopSelMap.HasKey(pId))
+                packChips.Push({text: (dict["Txt_ShopPack_" . pId] ? dict["Txt_ShopPack_" . pId] : pId), bg: 0x2A2822, border: 0x5A5038, fg: 0xEDE6D6})
+        }
+    } else if (opensPacks) {
+        for pId, val in botConfig.packSettings {
+            if (val)
+                packChips.Push({text: (dict["Txt_" . pId] ? dict["Txt_" . pId] : pId), bg: 0x2A2822, border: 0x5A5038, fg: 0xEDE6D6})
+        }
+    }
+
+    optChips := []
+    optItems := []
+    if (isInjectWP && botConfig.get("packMethod"))
+        optItems.Push("1 Pack Method")
+    if ((isInjectWP || isInject13P) && botConfig.get("openExtraPack"))
+        optItems.Push("Open Extra Pack")
+    if ((isInjectWP || isInject13P) && botConfig.get("spendHourGlass")) {
+        hgTxt := "Spend Hourglasses"
+        if (isInject13P && botConfig.get("hourglassTenPackOpening"))
+            hgTxt .= " (10-pack)"
+        hgLimit := botConfig.get("spendHourglassPackCount") + 0
+        if (hgLimit > 0)
+            hgTxt .= " (limit: " . hgLimit . ")"
+        optItems.Push(hgTxt)
+    }
+    if ((isInjectWP || isInject13P) && botConfig.get("claimSpecialPack"))
+        optItems.Push("Claim Special Pack")
+    if ((isInjectWP || isInject13P) && botConfig.get("claimDailyMission"))
+        optItems.Push("Daily 4 Hourglasses")
+    if ((isInjectWP || isInject13P) && botConfig.get("claimSpecialMissions"))
+        optItems.Push("Special Missions")
+    if ((isInjectWP || isInject13P) && botConfig.get("wonderpickForEventMissions"))
+        optItems.Push("Event Wonder Pick")
+    if ((isInjectWP || isInject13P || isShopPacks) && botConfig.get("receiveGift"))
+        optItems.Push("Receive Gift")
+    if ((isInjectWP || isInject13P) && botConfig.get("ocrShinedust"))
+        optItems.Push("Track Shinedust")
+    if ((isInjectWP || isInject13P || isCreateBots) && botConfig.get("showcaseEnabled"))
+        optItems.Push("Showcase Likes")
+    for _, lbl in optItems
+        optChips.Push({text: lbl, bg: 0x242933, border: 0x3D495E, fg: 0xD8E2F0})
+
+    cdChips := []
+    if (isInjectWP) {
+        if ((botConfig.get("minStars") + 0) > 0)
+            cdChips.Push({text: "Min GP 2★: " . botConfig.get("minStars"), bg: 0x302420, border: 0x6E4234, fg: 0xF5CFC2})
+        if (botConfig.get("InvalidCheck"))
+            cdChips.Push({text: "Ignore Invalid", bg: 0x302420, border: 0x6E4234, fg: 0xF5CFC2})
+        cdSingleDefs := [["FullArtCheck", "Full Art"], ["TrainerCheck", "Trainer"], ["RainbowCheck", "Rainbow"]
+            , ["PseudoGodPack", "Double 2★"], ["WishlistCheck", "Wishlist 2★"], ["CrownCheck", "Crown"]
+            , ["ShinyCheck", "Shiny"], ["ImmersiveCheck", "Immersive"]]
+        for _, def in cdSingleDefs {
+            if (botConfig.get(def[1]))
+                cdChips.Push({text: def[2], bg: 0x2A2322, border: 0x523B38, fg: 0xE6D2CE})
+        }
+    }
+
+    s4tChips := []
+    if (usesS4T) {
+        s4tDefs := [["s4t3Dmnd", "◆◆◆", 0x202A33, 0x3B5973, 0xB8DCFA]
+            , ["s4t4Dmnd", "◆◆◆◆", 0x202A33, 0x3B5973, 0xB8DCFA]
+            , ["s4t1Star", "★", 0x2E281C, 0x6B582C, 0xF2D68A]
+            , ["s4tFullArt", "★★ Full Art", 0x2E281C, 0x6B582C, 0xF2D68A]
+            , ["s4tTrainer", "★★ Trainer", 0x2E281C, 0x6B582C, 0xF2D68A]
+            , ["s4tRainbow", "★★ Rainbow", 0x2E281C, 0x6B582C, 0xF2D68A]
+            , ["s4tShiny1Star", "★ Shiny", 0x2B2233, 0x5E437A, 0xDFB8FF]
+            , ["s4tShiny2Star", "★★ Shiny", 0x2B2233, 0x5E437A, 0xDFB8FF]
+            , ["s4tImmersive", "Immersive", 0x30231D, 0x734935, 0xF7C2A3]
+            , ["s4tCrown", "♚ Crown Rare", 0x30231D, 0x734935, 0xF7C2A3]
+            , ["s4tRGB", "RGB", 0x1E2C29, 0x36665C, 0x9DE0D0]
+            , ["s4tWishlist", "Wishlist", 0x1E2C29, 0x36665C, 0x9DE0D0]]
+        for _, def in s4tDefs {
+            if (botConfig.get(def[1]))
+                s4tChips.Push({text: def[2], bg: def[3], border: def[4], fg: def[5]})
+        }
+        if (isInjectWP && botConfig.get("s4tWP"))
+            s4tChips.Push({text: "WP ≥ " . botConfig.get("s4tWPMinCards"), bg: 0x1E2C29, border: 0x36665C, fg: 0x9DE0D0})
+    }
+
+    showXmlWarn := (usesS4T && botConfig.get("s4tSendAccountXml")) || (isInjectWP && DiscordShouldSendAccountXml())
+
+    winW := 476
+    x0 := 18
+    innerW := 440
+    valX := 112
+    valW := 346
+
+    Gui, StartConfirm:Destroy
+    Gui, StartConfirm:New, +AlwaysOnTop +ToolWindow -MaximizeBox -MinimizeBox +Owner1 +LastFound, Confirm Bot Settings
+    Gui, StartConfirm:Color, 0B0C0E, 15171B
+    Gui, StartConfirm:Font, s9 Norm cWhite, Segoe UI
+
+    y := 14
+    Ui_AddSectionHeader("StartConfirm", x0, y, innerW, "RUN OVERVIEW", "4ADE80")
+    y += 18
+
+    StartConfirm_AddRow(x0, valX, valW, y, "Mode", method, "White", true)
+    if (actionText != "")
+        StartConfirm_AddRow(x0, valX, valW, y, "Action", actionText, "B8BFC9")
+    StartConfirm_AddRow(x0, valX, valW, y, "Instances", instText)
+    if (isCreateBots || isRename) {
+        acctName := botConfig.get("AccountName")
+        acctText := (acctName != "" && acctName != "ERROR") ? ("Prefix """ . acctName . """ (+ random 1-500)") : "Random (usernames.txt)"
+        StartConfirm_AddRow(x0, valX, valW, y, "Account Name", acctText)
+    }
+    if (sortText != "")
+        StartConfirm_AddRow(x0, valX, valW, y, "Sort Order", sortText)
+    if (isInjectWP && (botConfig.get("injectWonderpickMinPacks") + 0) > 0)
+        StartConfirm_AddRow(x0, valX, valW, y, "Min Packs", botConfig.get("injectWonderpickMinPacks"))
+    if (isInjectWP) {
+        groupText := botConfig.get("groupRerollEnabled") ? ("Enabled" . (botConfig.get("autoUseGPTest") ? " + Auto GP Test" : "")) : "Solo"
+        StartConfirm_AddRow(x0, valX, valW, y, "Group Mode", groupText)
+    }
+    if (InStr(method, "Inject") && botConfig.get("forceInjectAccounts"))
+        StartConfirm_AddRow(x0, valX, valW, y, "Force Inject", "Enabled (once per account)", "E5C07B", true)
+    y += 5
+
+    if (packChips.Length() > 0)
+        StartConfirm_AddChipSection(x0, innerW, y, packHeader . " (" . packChips.Length() . ")", "FFD700", packChips)
+
+    if (optChips.Length() > 0)
+        StartConfirm_AddChipSection(x0, innerW, y, "ACTIVE OPTIONS", "7AA2F7", optChips)
+
+    if (cdChips.Length() > 0)
+        StartConfirm_AddChipSection(x0, innerW, y, "CARD DETECTION", "FF5522", cdChips)
+
+    if (usesS4T) {
+        if (s4tChips.Length() > 0) {
+            StartConfirm_AddChipSection(x0, innerW, y, "SAVE FOR TRADE", "5C85FF", s4tChips)
+        } else {
+            y += 10
+            Ui_AddSectionHeader("StartConfirm", x0, y, innerW, "SAVE FOR TRADE", "5C85FF")
+            y += 18
+            Gui, StartConfirm:Font, s9 Norm c9AA0A6, Segoe UI
+            Gui, StartConfirm:Add, Text, x%x0% y%y% w%innerW% +0x80 BackgroundTrans, Enabled (no specific rarities selected)
+            y += 22
+        }
+    }
+
+    if (showXmlWarn) {
+        Gui, StartConfirm:Add, Progress, x%x0% y%y% w%innerW% h1 Background22262E c22262E, 100
+        y += 10
+        Gui, StartConfirm:Font, s9 Bold cE5C07B, Segoe UI
+        Gui, StartConfirm:Add, Text, x%x0% y%y% w%innerW% +0x80 BackgroundTrans, ⚠ Account XML files will be sent to Discord webhooks.
+        y += 24
+    }
+
+    Gui, StartConfirm:Add, Progress, x%x0% y%y% w%innerW% h1 Background22262E c22262E, 100
+    y += 10
+    Gui, StartConfirm:Font, s9 Bold cWhite, Segoe UI
+    Gui, StartConfirm:Add, Button, x256 y%y% w110 h30 Default gStartConfirmOK BackgroundTrans, Start Bot
+    Gui, StartConfirm:Font, s9 Norm cWhite, Segoe UI
+    Gui, StartConfirm:Add, Button, x374 y%y% w84 h30 gStartConfirmCancel BackgroundTrans, Cancel
+    winH := y + 42
+
+    WinGetPos, mwX, mwY, mwW, mwH, ahk_id %MainGuiName%
+    dpiScale := A_ScreenDPI / 96.0
+    physW := Round(winW * dpiScale)
+    physH := Round(winH * dpiScale)
+    dx := mwW ? (mwX + (mwW - physW) // 2) : 120
+    dy := mwH ? (mwY + (mwH - physH) // 2) : 120
+    SysGet, monCount, MonitorCount
+    foundMon := false
+    Loop, %monCount% {
+        SysGet, wa, MonitorWorkArea, %A_Index%
+        if (mwX >= waLeft && mwX < waRight && mwY >= waTop && mwY < waBottom) {
+            foundMon := true
+            break
+        }
+    }
+    if (!foundMon)
+        SysGet, wa, MonitorWorkArea
+    if (dx + physW > waRight)
+        dx := waRight - physW
+    if (dx < waLeft)
+        dx := waLeft
+    if (dy + physH > waBottom)
+        dy := waBottom - physH
+    if (dy < waTop)
+        dy := waTop
+
+    Gui, 1:+Disabled
+    Ui_ApplyDarkTheme("StartConfirm")
+    Gui, StartConfirm:Show, x%dx% y%dy% w%winW% h%winH%
+    confirmHwnd := WinExist()
+    WinWaitClose, ahk_id %confirmHwnd%
+    Gui, 1:-Disabled
+    Gui, 1:Default
+    return g_startConfirmResult
+}
+
+StartConfirm_AddChipSection(x0, innerW, ByRef y, title, titleColor, chips) {
+    y += 10
+    Ui_AddSectionHeader("StartConfirm", x0, y, innerW, title, titleColor)
+    y += 19
+    h := Ui_AddChipCloud("StartConfirm", x0, y, innerW, chips)
+    y += h + 9
+}
+
+StartConfirm_AddRow(x0, valX, valW, ByRef y, label, value, valColor := "D8DEE9", valBold := false) {
+    weight := valBold ? "Bold" : "Norm"
+    h := Ui_MeasureWrappedTextHeight(value, valW, 9, valBold)
+    if (h < 18)
+        h := 18
+    Gui, StartConfirm:Font, s9 Norm c9AA0A6, Segoe UI
+    Gui, StartConfirm:Add, Text, x%x0% y%y% w90 BackgroundTrans, %label%
+    Gui, StartConfirm:Font, s9 %weight% c%valColor%, Segoe UI
+    Gui, StartConfirm:Add, Text, x%valX% y%y% w%valW% h%h% +0x80 BackgroundTrans, %value%
+    y += h + 3
+}
+
+StartConfirmOK:
+    g_startConfirmResult := true
+    Gui, 1:-Disabled
+    Gui, StartConfirm:Destroy
+return
+
+StartConfirmCancel:
+StartConfirmGuiClose:
+StartConfirmGuiEscape:
+    g_startConfirmResult := false
+    Gui, 1:-Disabled
+    Gui, StartConfirm:Destroy
 return
 
 ; =================== Logic - Balance XMLs Button Action ===================
@@ -2435,6 +2893,8 @@ BalanceXMLs:
                 command .= " --ocr-shinedust"
             if (botConfig.get("s4tEnabled"))
                 command .= " --s4t-enabled"
+            if (botConfig.get("claimSpecialPack"))
+                command .= " --claim-special-pack"
             if (botConfig.get("spendHourGlass"))
                 command .= " --spend-hourglass"
             if (botConfig.get("forceInjectAccounts") && InStr(botConfig.get("deleteMethod"), "Inject"))
@@ -2829,10 +3289,12 @@ PTCGPB_SetCockpitLaunchMarker(active := 0) {
 
 PTCGPB_RebuildTrayMenu() {
     global g_botStarted
+    Menu, Tray, DeleteAll
     Menu, Tray, NoStandard
-    if (g_botStarted)
+    if (g_botStarted) {
         Menu, Tray, Add, Open Cockpit, OpenCockpit
-    Menu, Tray, Add
+        Menu, Tray, Add
+    }
     Menu, Tray, Standard
 }
 
@@ -2893,6 +3355,7 @@ return
 
 InjectReqDlgCancel:
 InjectReqDlgGuiClose:
+InjectReqDlgGuiEscape:
     g_irDialogResult := "cancel"
     Gui, InjectReqDlg:Destroy
 return
@@ -2953,10 +3416,10 @@ UpdateReleaseList:
         Gosub, UpdateManagerInstall
         return
     }
+    if (A_GuiEvent != "Normal" && A_GuiEvent != "I" && A_GuiEvent != "K")
+        return
     Gui, UpdateManager:Default
-    notesRow := A_EventInfo
-    if (!notesRow)
-        notesRow := LV_GetNext()
+    notesRow := LV_GetNext(0, "F")
     if (notesRow && IsObject(g_UpdateReleases[notesRow]))
         GuiControl, UpdateManager:, ui_UpdateReleaseNotes, % g_UpdateReleases[notesRow].notes
 return
@@ -2988,7 +3451,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_Mains", "Mains", "Number of Main instances to run.`nName their MuMu instances exactly 'Main', 'Main2', 'Main3', ...")
 
     ; --- Main window: Bot Settings
-    HelpTT_Add("ui_deleteMethod", "deleteMethod", "Bot mode:`n• Create Bots (13P): creates brand-new accounts, opens their packs and saves them as XML.`n• Inject 13P+: loads saved accounts, opens their available packs, then marks them as used.`n• Inject Wonderpick 96P+: loads accounts with at least 'Min Packs' packs, friends your Main(s) and opens packs for God Pack testing; unfriends at the end.`n• Inject Rewards: loads saved accounts only to claim rewards (event missions, gifts) without opening packs; accounts stay available for the other modes.`n• Rename Account: loads saved accounts, opens the profile and renames them using AccountName / usernames list; accounts stay available for the other modes.`n• Claim Shop Packs: loads saved accounts to claim the packs chosen under 'Select Pack' from the shop.")
+    HelpTT_Add("ui_deleteMethod", "deleteMethod", "Bot mode:`n• Create Bots (13P): creates brand-new accounts, opens their packs and saves them as XML.`n• Inject 13P+: loads saved accounts, opens their available packs, then marks them as used.`n• Inject Wonderpick 96P+: loads accounts with at least 'Min Packs' packs, friends your Main(s) and opens packs for God Pack testing; unfriends at the end.`n• Inject Rewards: loads saved accounts only to run selected non-pack actions (missions, gifts, special pack, wonderpick, shinedust, friend info); accounts stay available for the other modes.`n• Rename Account: loads saved accounts, opens the profile and renames them using AccountName / usernames list; accounts stay available for the other modes.`n• Claim Shop Packs: loads saved accounts to claim the packs chosen under 'Select Pack' from the shop.`n• Battle Tutorial: loads saved accounts missing the BT flag, completes the Battle Tutorial, and marks them done; accounts stay available for the other modes.")
     HelpTT_Add("ui_forceInjectAccounts", "forceInjectAccounts", "Overrides all normal injection conditions for each account once.`nAfter an account is injected, its FI metadata flag prevents another forced injection until you clear the force inject flags.")
     HelpTT_Add("ui_injectWonderpickMinPacks", "injectWonderpickMinPacks", "Minimum number of packs a saved account must have to be injected in Wonderpick mode (70-999, default 96).")
     HelpTT_Add("ui_packMethod", "packMethod", "When enabled, the bot opens packs one at a time, removing and re-adding friends between each pack.")
@@ -2997,7 +3460,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_hourglassTenPackOpening", "hourglassTenPackOpening", "When enabled, the bot uses the 10-pack opening mode while spending hourglasses.")
     HelpTT_Add("ui_spendHourglassPackCount", "spendHourglassPackCount", "Number of packs to open when spending hourglasses.`n0 = open as many as the hourglasses allow.")
     HelpTT_Add("ui_SortByDropdown", "SortBy", "Order in which saved accounts are queued for injection (based on account metadata):`n• Oldest/Newest First: by the date the account last pulled a pack.`n• Fewest/Most Packs First: by the account's pack count.`n• Oldest Last Login: accounts not logged into for the longest time first.")
-    HelpTT_Add("ui_AccountName", "AccountName", "Name prefix given to newly created bot accounts.")
+    HelpTT_Add("ui_AccountName", "AccountName", "Name prefix used by Create Bots (13P) and Rename Account (adds a random 1-500 suffix; picks randomly from usernames.txt when empty).")
 
     ; --- Main window: Time Settings
     HelpTT_Add("ui_Delay", "Delay", "Global delay between bot actions, in milliseconds.`nHigher = slower but more reliable (suggested: 250ms).")
@@ -3012,16 +3475,18 @@ HelpTT_Init() {
     HelpTT_Add("ui_S4TButton", "S4T", "Opens Save for Trade settings to get Discord notifications when an account pulls tradeable cards of the rarities you select.")
     HelpTT_Add("ui_GroupRerollButton", "GroupReroll", "Opens group reroll settings: shared ids.txt URLs and automatic God Pack testing.")
     HelpTT_Add("ui_DiscordSettingsButton", "DiscordSettings", "Opens Discord settings: webhooks, user IDs and heartbeat used for notifications.")
+    HelpTT_Add("ui_ShopPackButton", "shopPackSelection", "Choose which shop booster pack(s) to buy in Claim Shop Packs mode.")
+    HelpTT_Add("Clear force inject flags", "clearForceInject", "Clears the FI flag from all saved accounts so 'Force inject accounts' can force-inject them again.")
     HelpTT_Add("ui_StartBotButton", "btn_start", "Saves all settings and starts the instance scripts.")
     HelpTT_Add(dict["btn_balance"], "btn_balance", "Redistributes saved account XML files evenly across the instance folders,`nso every instance has accounts to work on.")
     HelpTT_Add(dict["btn_mumu"], "btn_mumu", "Starts all MuMu Player instances.")
     HelpTT_Add(dict["btn_arrange"], "btn_arrange", "Arranges MuMu instance windows on the selected monitor using the column count on the left.")
-    HelpTT_Add("Open Card Database", "OpenCardDatabase", "Opens the local card database dashboard (collection overview of saved accounts).")
+    HelpTT_Add("ui_OpenCardDbButton", "OpenCardDatabase", "Opens the local card database dashboard (collection overview of saved accounts).")
 
     ; --- Main window: icons (Picture controls are keyed by their image path)
     HelpTT_Add(A_ScriptDir . "\GUI\Images\discord-icon.png", "discordIcon", "Opens the PTCGPB Discord server.")
     HelpTT_Add(A_ScriptDir . "\GUI\Images\help-icon.png", "helpIcon", "Opens the bundled user guide in your browser.")
-    HelpTT_Add("ui_ToolsPicture", "toolsIcon", "Opens Tools && System settings:`nmonitor and MuMu options, OCR language, log level and extra tools.")
+    HelpTT_Add("ui_ToolsPicture", "toolsIcon", "Opens Tools && System settings:`nBot Actions, Special Event Missions, Account Resets, Backups, Display, MuMu, Runtime and Tools.")
 
     ; --- Popup: InjectWP Card Detection
     HelpTT_Add("ui_minStars_Popup", "minStars", "Minimum number of 2-star cards a God Pack must contain to count as valid.")
@@ -3047,7 +3512,7 @@ HelpTT_Init() {
     HelpTT_Add("ui_s4tWPMinCards_Popup", "s4tWPMinCards", "Minimum tradeable cards a pack must contain to be reported when 'Wonder Pick' is enabled (1 or 2).")
     HelpTT_Add("ui_s4tKeepSyntheticScreenshots_Popup", "s4tKeepSyntheticScreenshots", "When enabled, keeps synthetic pack screenshots in the Screenshots folder after sending them to Discord`n(otherwise they are deleted right after sending).")
     HelpTT_Add("ui_s4tUseSyntheticScreenshots_Popup", "s4tUseSyntheticScreenshots", "When enabled, builds pack screenshots from card images instead of capturing the screen when possible (faster and more reliable).")
-    HelpTT_Add("ui_ocrShinedust_Popup", "ocrShinedust", "When enabled, reads the account's shinedust amount via OCR and stores it in the account metadata.")
+    HelpTT_Add("ui_ocrShinedust_Popup", "ocrShinedust", "When enabled, reads the account's shinedust balance and stores it in account metadata.")
 
     ; --- Popup: Discord Settings
     HelpTT_Add("ui_soloDiscordUserId_Popup", "discordUserId", "Your Discord user ID for solo reroll posts; the bot pings this ID when it posts a result.")
@@ -3072,17 +3537,18 @@ HelpTT_Init() {
     HelpTT_Add("ui_inDepthHistoryImport_Popup", "inDepthHistoryImport", "This will recover all entries and also check days that already have entries. It is a slightly more time consuming operation and will run independent of the History flag until disabled.")
     HelpTT_Add("ui_claimSpecialPack_Popup", "claimSpecialPack", "When enabled, accounts become eligible for the weekly special pack. The pack becomes available again every Saturday at 01:00 UTC.")
     HelpTT_Add("ui_claimDailyMission_Popup", "claimDailyMission", "When enabled, claims the daily mission reward of 4 hourglasses on each account.")
-    HelpTT_Add("ui_receiveGift_Popup", "receiveGift", "When enabled, opens received gifts on each account.")
+    HelpTT_Add("ui_receiveGift_Popup", "receiveGift", "When enabled, opens claimable gifts in the Gift Box once per account (until reset), restarting only if more batches remain.")
     HelpTT_Add("ui_slowMotion_Popup", "slowMotion", "When enabled, skips ModMenu speed buttons (1x/2x/3x). Use only if you run the game without speedModMenu.`nLeave off when the game is sped up with the ModMenu.")
     HelpTT_Add("ui_UseSoloIdsFile_Popup", "useSoloIdsFile", "When enabled, solo reroll instances add friends from ids.txt in the bot's folder`n(one 16-digit Friend ID per line) instead of only the Friend ID field.")
     HelpTT_Add("ui_saveAccountFriendInfo_Popup", "saveAccountFriendInfo", "When enabled, saves each account's in-game name and friend code into its metadata.")
-    HelpTT_Add("ui_claimSpecialMissions_Popup", "claimSpecialMissions", "When enabled, claims the rewards of special event missions on each account.")
-    HelpTT_Add("ui_wonderpickForEventMissions_Popup", "wonderpickForEventMissions", "When enabled, performs wonderpicks when an event mission requires them.")
+    HelpTT_Add("ui_claimSpecialMissions_Popup", "claimSpecialMissions", "When enabled, claims special event mission rewards according to each active .sevt event's policy in Special Event Manager.")
+    HelpTT_Add("ui_wonderpickForEventMissions_Popup", "wonderpickForEventMissions", "Global override: performs a Wonder Pick on every eligible account (once every 24h), even if no event mission needs one.`nFor smart per-event Wonder Picks only when incomplete WP missions exist, use 'Auto-do Wonder Pick' in Special Event Manager instead.")
     HelpTT_Add("ui_SelectedMonitorIndex_Popup", "SelectedMonitorIndex", "Monitor on which instance windows are arranged.")
     HelpTT_Add("ui_RowGap_Popup", "RowGap", "Vertical gap in pixels between rows of instance windows.")
     HelpTT_Add("ui_StartOffset_Popup", "StartOffset", "Horizontal offset in pixels applied to the start of every instance window (default 5).")
     HelpTT_Add("ui_folderPath_Popup", "folderPath", "MuMuPlayer installation folder. It is normally detected automatically from the current MuMuPlayer configuration.`nCommon location: C:\Program Files\Netease")
-    HelpTT_Add("ui_clientLanguage_Popup", "clientLanguage", "Language your game client is set to. Also selects the RapidOCR model used when reading CJK account/friend names.")
+    HelpTT_Add("ui_clientLanguage_Popup", "clientLanguage", "Language your game client is set to. Selects the mission title locale and the RapidOCR model used for CJK account/friend names.")
+    HelpTT_Add("ui_BotLanguage_Popup", "BotLanguage", "Language used for the bot's own UI labels and tooltips (restarts the GUI to apply).")
     HelpTT_Add("ui_instanceLaunchDelay_Popup", "instanceLaunchDelay", "Seconds to wait between launching one MuMu instance and the next.")
     HelpTT_Add("ui_stopBeforeDailyResetMin_Popup", "stopBeforeDailyResetMin", "Minutes before the daily reset (06:00 UTC) at which Main.ahk stops itself.`n0 or empty = disabled. Applies when Main is running; it checks continuously, no restart needed.")
     HelpTT_Add("ui_autoLaunchMonitor_Popup", "autoLaunchMonitor", "When enabled, opens the Monitor when the bot starts.`nThe Monitor watches all instances and restarts any that get stuck.")
@@ -3095,12 +3561,61 @@ HelpTT_Init() {
     HelpTT_Add("ui_logLevel_Popup", "logLevel", "Verbosity of the log files: error < warn < info < debug < trace.`nUse 'info' normally; 'debug'/'trace' only when investigating problems.")
 
     ; --- Popup: Tools & System buttons (no v-variable, keyed by their text)
-    HelpTT_Add("Special Event Extractor", "specialEventExtractor", "Opens a tool to capture a special event's missions from the game screen`nand save them as a .sevt file the bot uses to claim that event's rewards.")
+    HelpTT_Add("Manage Special Events", "specialEventManager", "Opens the Special Event Manager to pick game events from the catalog,`nchoose when to claim them, and configure auto Wonder Pick and Thanks.")
     HelpTT_Add("Reset Claim Status", "resetClaimStatus", "Resets the special-mission claim history in account metadata,`nso the bot claims special missions again on every account.")
     HelpTT_Add("Reset Receive Gift Status", "resetReceiveGiftStatus", "Resets the Receive Gift history in account metadata,`nso the bot opens gifts again on every account.")
     HelpTT_Add("Clear Pull History", "clearPullHistory", "Opens reset options for pull history.`nYou can clear pulls and reset the history flag, or reset only the history flag while keeping existing pulls.`nOnly remove pulls when cards are missing in the card database; traded cards and shared cards are always kept.")
+    HelpTT_Add("Backup settings...", "backupSettings", "Opens Backup Settings to configure the shared interval, disk folder, included categories, or run an immediate backup.")
     HelpTT_Add("XML Duplicate Remover", "xmlDuplicateRemover", "Scans Accounts\Saved for duplicate account XMLs and removes them`n(keeps the copy with more packs or the older one).")
     HelpTT_Add("XML Account Manager", "xmlAccountManager", "Analyze, batch-rename, and separate saved account XMLs using JSON metadata.`nRename templates use packCount, flags, friend code, and more.")
+    HelpTT_Add("Version Manager", "versionManager", "Opens Version Manager to switch update channel (stable/beta), view release notes, and install a specific version.")
+    HelpTT_Add("Instance Manager", "instanceManager", "Opens MuMu Instance Manager to view, create, update APK on, or manage your MuMu instances.")
+
+    ; --- Popup: Backup Settings
+    HelpTT_Add("Backup Now", "backupNow", "Runs an immediate backup to Git and/or Disk (whichever is enabled) using the selected categories.")
+    HelpTT_Add("ui_backupAccountsXml", "backupAccountsXml", "Includes saved account XML files (Accounts\Saved\*.xml) in backups.")
+    HelpTT_Add("ui_backupAccountsJson", "backupAccountsJson", "Includes per-account metadata and card JSON files (Accounts\Cards\accounts\*.json) in backups.")
+    HelpTT_Add("ui_backupSettingsIni", "backupSettingsIni", "Includes Settings.ini (your bot configuration) in backups.")
+    HelpTT_Add("ui_backupShowcaseIds", "backupShowcaseIds", "Includes showcase_ids.txt (targets for daily Showcase Likes) in backups.")
+    HelpTT_Add("ui_backupManualVipIds", "backupManualVipIds", "Includes manual_vip_ids.txt (manual VIP friend IDs) in backups.")
+    HelpTT_Add("ui_backupFriendsGPTested", "backupFriendsGPTested", "Includes FriendsGPTested_*.txt history files in backups.")
+    HelpTT_Add("ui_backupSpecialEvents", "backupSpecialEvents", "Includes SpecialEvents .sevt files (Events and PastEvents) in backups.")
+
+    ; --- Popup: Pull History Confirm
+    HelpTT_Add("ui_PullHistClearBtn", "pullHistClearAll", "Deletes stored pulls (keeping traded and shared cards) and resets the History flag so accounts re-import pull history from scratch.")
+    HelpTT_Add("Only clear history flag", "pullHistFlagOnly", "Resets only the History flag while keeping all existing pulls in the database, so accounts re-check recent history without losing stored cards.")
+
+    ; --- Popup: Inject Rewards Options (reuses Tools && System tooltips)
+    g_HelpTT["ui_irSaveFC"] := g_HelpTT["ui_saveAccountFriendInfo_Popup"]
+    g_HelpTT["ui_irWP"] := g_HelpTT["ui_wonderpickForEventMissions_Popup"]
+    g_HelpTT["ui_irDaily"] := g_HelpTT["ui_claimDailyMission_Popup"]
+    g_HelpTT["ui_irClaim"] := g_HelpTT["ui_claimSpecialMissions_Popup"]
+    g_HelpTT["ui_irGift"] := g_HelpTT["ui_receiveGift_Popup"]
+    g_HelpTT["ui_irShinedust"] := g_HelpTT["ui_ocrShinedust_Popup"]
+    g_HelpTT["ui_irSpecialPack"] := g_HelpTT["ui_claimSpecialPack_Popup"]
+
+    ; --- Popup: Version Manager
+    HelpTT_Add("ui_UpdateChannel", "updateChannel", "Release channel to check for updates: 'stable' for official releases, 'beta' for pre-release builds.")
+    HelpTT_Add("ui_AutomaticUpdateChecks", "automaticUpdateChecks", "When enabled, automatically checks GitHub for new releases when PTCGPB starts.")
+
+    ; --- Popup: Special Event Manager
+    HelpTT_Add("se_ResetClaimsBtn", "seResetClaims", "Resets claim history ONLY for the selected saved event across all accounts (unlike the global Reset Claim Status button).")
+    HelpTT_Add("se_DeleteBtn", "seDelete", "Deletes the selected .sevt event file from SpecialEvents\Events.")
+    HelpTT_Add("se_UpdateBtn", "seUpdateCatalog", "Reads the latest event and mission catalog (titles, periods, rewards, missions) from a running MuMu instance.")
+    HelpTT_Add("se_CatalogFilter", "seCatalogFilter", "Filter the game event catalog by event name or group ID.")
+    HelpTT_Add("se_BattleCap", "seBattleCap", "Maximum auto-battle attempts per run for this event (All = no per-run cap).")
+    HelpTT_Add("se_EventName", "seEventName", "Identifier and filename (.sevt) used to track this event in account metadata.")
+    HelpTT_Add("se_ExpiryDate", "seExpiryDate", "UTC expiry date (DD/MM/YYYY). Leave empty for permanent events (no expiry).")
+    HelpTT_Add("se_ExpiryTime", "seExpiryTime", "UTC expiry time (HH:MM:SS, normally 05:59:59 right before the 06:00 UTC daily reset).")
+    HelpTT_Add("se_ClaimPolicy", "seClaimPolicy", "Controls when the bot opens the Missions tab to claim this event:`n• When all completable missions are ready: waits until every bot-completable mission finishes (automatically claims ready valuable rewards during the last 24 hours).`n• As soon as Pack, Hourglass or Shinedust is ready: claims as soon as any Pack, Hourglass, or Shinedust mission is claimable.`n• As soon as any reward is ready: claims whenever >= 1 mission is claimable.")
+    HelpTT_Add("se_ResetBtn", "seResetAutoFill", "Restores the suggested name, expiry, policy, and automation flags (WP, Thanks, Battle, Wishlist, Deck accessories, Gift) from the game catalog.")
+    HelpTT_Add("se_ClaimGiftBox", "seClaimGiftBox", "When enabled, automatically opens the Gift Box after claiming a gift-reward mission for this event (even if global Receive Gift is off).")
+    HelpTT_Add("se_AutoWonderPick", "seAutoWonderPick", "Smart per-event Wonder Pick: automatically performs Wonder Picks (preferring 1-stamina slots while stamina allows) until this event's unfinished Wonder Pick missions finish.")
+    HelpTT_Add("se_AutoSendThanks", "seAutoSendThanks", "Automatically sends the remaining number of Thanks via Community Showcases when this event has unfinished Thanks missions.")
+    HelpTT_Add("se_AutoBattle", "seAutoBattle", "When enabled, accounts with Battle Tutorial completed (BT=1) automatically play Step-Up Battle #1 until this event's solo battle missions finish.")
+    HelpTT_Add("se_AutoWishlist", "seAutoWishlist", "Automatically adds and removes a card on the profile wishlist once to complete profile wishlist event missions.")
+    HelpTT_Add("se_AutoAccessories", "seAutoAccessories", "When enabled, accounts with Battle Tutorial completed (BT=1) apply deck sleeves or a playmat on Step-Up Battle #1 for accessory missions.")
+    HelpTT_Add("se_SaveBtn", "seSaveEvent", "Saves this event configuration as a .sevt file in SpecialEvents\Events.")
 
     OnMessage(0x200, "HelpTT_OnMouseMove")
     OnMessage(0x201, "HelpTT_OnLButtonDown")
@@ -3120,6 +3635,7 @@ HelpTT_Add(ctrlId, helpKey, fallbackText) {
 }
 
 #Include %A_ScriptDir%\Scripts\Include\HelpTooltip.ahk
+#Include %A_ScriptDir%\Scripts\Include\SpecialEventManager.ahk
 
 ; =================== Logic - Save all settings - LEGACY ===================
 SaveAllSettings() {
@@ -3738,7 +4254,7 @@ FindNewestRelease(releases) {
 }
 
 ShowVersionManager() {
-    global botConfig, localVersion
+    global botConfig, localVersion, g_hUpdLV
         , ui_UpdateChannel, ui_AutomaticUpdateChecks
         , ui_UpdateReleaseList, ui_UpdateReleaseNotes
     channel := NormalizeUpdateChannel(botConfig.get("updateChannel"))
@@ -3746,37 +4262,50 @@ ShowVersionManager() {
 
     Gui, UpdateManager:Destroy
     Gui, UpdateManager:New, +ToolWindow -MaximizeBox -MinimizeBox, PTCGPB Version Manager
-    Gui, UpdateManager:Color, 1E1E1E, 333333
-    Gui, UpdateManager:Font, s10 cWhite, Segoe UI
-    Gui, UpdateManager:Add, Text, x15 y15 w260, Installed version: %localVersion%
-    Gui, UpdateManager:Add, Text, x15 y45, Release channel:
-    Gui, UpdateManager:Add, DropDownList, x125 y42 w100 Choose%channelChoice% vui_UpdateChannel, stable|beta
-    checkOptions := (botConfig.get("automaticUpdateChecks") ? "Checked " : "") . "vui_AutomaticUpdateChecks x245 y45 cWhite"
+    Gui, UpdateManager:Color, 0B0C0E, 15171B
+    Ui_AddSectionHeader("UpdateManager", 16, 14, 384, "VERSION && CHANNEL", "7AA2F7")
+    Gui, UpdateManager:Font, s8 Bold c6CC644, Segoe UI
+    Gui, UpdateManager:Add, Text, x406 y14 w158 Right BackgroundTrans, Installed: %localVersion%
+
+    Gui, UpdateManager:Font, s9 Norm cWhite, Segoe UI
+    Gui, UpdateManager:Add, Text, x16 y38 w96 cD0D0D0, Release channel:
+    Gui, UpdateManager:Add, DropDownList, x116 y35 w100 Choose%channelChoice% vui_UpdateChannel Background15171B cWhite, stable|beta
+    checkOptions := (botConfig.get("automaticUpdateChecks") ? "Checked " : "") . "vui_AutomaticUpdateChecks x232 y38 w190 cD8DEE9"
     Gui, UpdateManager:Add, Checkbox, %checkOptions%, Automatic notifications
-    Gui, UpdateManager:Add, Button, x425 y40 w110 h25 gUpdateManagerRefresh, Save && Refresh
-    Gui, UpdateManager:Add, ListView, x15 y80 w520 h250 vui_UpdateReleaseList gUpdateReleaseList AltSubmit -Multi, Version|Channel|Package|Published
-    Gui, UpdateManager:Add, Text, x15 y340 w100, Release notes:
-    Gui, UpdateManager:Add, Edit, x15 y360 w520 h90 vui_UpdateReleaseNotes ReadOnly -Wrap
-    Gui, UpdateManager:Add, Button, x200 y465 w150 h30 gUpdateManagerInstall, Install selected
-    Gui, UpdateManager:Show, w550 h510
+    Gui, UpdateManager:Add, Button, x434 y34 w130 h24 gUpdateManagerRefresh BackgroundTrans, Save && Refresh
+
+    Ui_AddSectionHeader("UpdateManager", 16, 78, 548, "AVAILABLE RELEASES", "FFD700")
+    Gui, UpdateManager:Add, ListView, x16 y96 w548 h230 vui_UpdateReleaseList +Hwndg_hUpdLV gUpdateReleaseList AltSubmit -Multi -LV0x10 +0x8 +NoSortHdr -E0x200 +Border Background15171B cE8E8E8, Version|Channel|Package|Published
+
+    Ui_AddSectionHeader("UpdateManager", 16, 338, 548, "RELEASE NOTES", "E5E9F0")
+    Gui, UpdateManager:Add, Edit, x16 y356 w548 h96 vui_UpdateReleaseNotes ReadOnly -Wrap -E0x200 +HwndhUpdNotes cD8DEE9
+    Ui_AddInputFrame("UpdateManager", 16, 356, 548, 96)
+    SpecialEventMgr_PadEdit(hUpdNotes, 6, 4)
+
+    Gui, UpdateManager:Add, Progress, x16 y464 w548 h1 Background22262E c22262E, 100
+    Gui, UpdateManager:Font, s9 Bold cWhite, Segoe UI
+    Gui, UpdateManager:Add, Button, x346 y474 w130 h28 Default gUpdateManagerInstall BackgroundTrans, Install selected
+    Gui, UpdateManager:Font, s9 Norm cWhite, Segoe UI
+    Gui, UpdateManager:Add, Button, x484 y474 w80 h28 gUpdateManagerGuiClose BackgroundTrans, Close
+    Ui_ApplyDarkTheme("UpdateManager")
+    Gui, UpdateManager:Show, w580 h514
+    Ui_LockListViewHeader(g_hUpdLV)
     PopulateVersionManager(channel)
 }
 
 PopulateVersionManager(channel) {
-    global g_UpdateReleases
+    global g_UpdateReleases, g_hUpdLV
     Gui, UpdateManager:Default
     LV_Delete()
     g_UpdateReleases := FetchReleaseCatalog(NormalizeUpdateChannel(channel), true)
     if (!IsObject(g_UpdateReleases)) {
         g_UpdateReleases := []
+        Ui_FitListViewCols(g_hUpdLV, [145, 75, 0, 130], 3)
         return
     }
     for _, release in g_UpdateReleases
         LV_Add("", release.version, release.channel, release.packageType, release.published)
-    LV_ModifyCol(1, 140)
-    LV_ModifyCol(2, 70)
-    LV_ModifyCol(3, 150)
-    LV_ModifyCol(4, 120)
+    Ui_FitListViewCols(g_hUpdLV, [145, 75, 0, 130], 3)
     if (g_UpdateReleases.MaxIndex()) {
         LV_Modify(1, "Select Focus Vis")
         GuiControl, UpdateManager:, ui_UpdateReleaseNotes, % g_UpdateReleases[1].notes
@@ -4209,6 +4738,7 @@ ErrorHandler(exception) {
     return true
 }
 
+AccountMetadata_StartupSnapshot:
 AccountMetadata_PeriodicSnapshot:
     AccountMetadata_SnapshotAccounts()
 return

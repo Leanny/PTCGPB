@@ -231,3 +231,139 @@ MuMuJsonStringValue(json, key) {
 MuMuQuoteArg(value) {
     return """" . value . """"
 }
+
+MuMu_ExecCapture(cmd) {
+    if (IsFunc("CmdRet"))
+        return Func("CmdRet").Call(cmd)
+    outTmp := A_Temp . "\mumu_cmd_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
+    FileDelete, %outTmp%
+    fullCmd := cmd . " > """ . outTmp . """ 2>&1"
+    RunWait, %A_ComSpec% /c "%fullCmd%", , Hide UseErrorLevel
+    outText := ""
+    if (FileExist(outTmp)) {
+        FileRead, outText, *P65001 %outTmp%
+        FileDelete, %outTmp%
+    }
+    return outText
+}
+
+MuMu_QueryOnlineAdbDevice(adbPath) {
+    devOut := MuMu_ExecCapture("""" . adbPath . """ devices")
+    Loop, Parse, devOut, `n, `r
+    {
+        line := Trim(A_LoopField)
+        if (RegExMatch(line, "^(\S+)\s+device(\s|$)", m))
+            return m1
+    }
+    return ""
+}
+
+MuMu_FindOnlineAdbSerial(adbPath, mumuFolder) {
+    serial := MuMu_QueryOnlineAdbDevice(adbPath)
+    if (serial != "")
+        return serial
+
+    runningEndpoints := []
+    otherEndpoints := []
+    seenEp := {}
+    addEp := ""
+    mgrOut := ""
+    for _, sub in ["\nx_main\MuMuManager.exe", "\shell\MuMuManager.exe"] {
+        candMgr := mumuFolder . sub
+        if (FileExist(candMgr)) {
+            mgrOut := MuMu_ExecCapture("""" . candMgr . """ info -v all")
+            break
+        }
+    }
+
+    if (mgrOut != "") {
+        matchedBlocks := false
+        pos := 1
+        while (foundPos := RegExMatch(mgrOut, "s)""([^""]+)""\s*:\s*\{(.*?)\}", blk, pos)) {
+            matchedBlocks := true
+            objectBody := blk2
+            if (RegExMatch(objectBody, """adb_port""\s*:\s*""?(\d+)""?", portMatch)) {
+                port := portMatch1 + 0
+                if (port > 0) {
+                    host := RegExMatch(objectBody, """adb_host_ip""\s*:\s*""([^""]+)""", ipMatch) ? ipMatch1 : "127.0.0.1"
+                    usePort := (host = "127.0.0.1" || host = "localhost") ? port : 5555
+                    ep := host . ":" . usePort
+                    if (!seenEp.HasKey(ep)) {
+                        seenEp[ep] := true
+                        isRunning := RegExMatch(objectBody, """is_(?:android|process)_started""\s*:\s*true")
+                        if (isRunning)
+                            runningEndpoints.Push(ep)
+                        else
+                            otherEndpoints.Push(ep)
+                    }
+                }
+            }
+            pos := foundPos + StrLen(blk)
+        }
+        if (!matchedBlocks && RegExMatch(mgrOut, """adb_port""\s*:\s*""?(\d+)""?", portMatch)) {
+            port := portMatch1 + 0
+            if (port > 0) {
+                host := RegExMatch(mgrOut, """adb_host_ip""\s*:\s*""([^""]+)""", ipMatch) ? ipMatch1 : "127.0.0.1"
+                usePort := (host = "127.0.0.1" || host = "localhost") ? port : 5555
+                ep := host . ":" . usePort
+                if (!seenEp.HasKey(ep)) {
+                    seenEp[ep] := true
+                    runningEndpoints.Push(ep)
+                }
+            }
+        }
+    }
+
+    if (runningEndpoints.Length() = 0 && otherEndpoints.Length() = 0) {
+        searchDirs := [mumuFolder . "\vms", mumuFolder . "\nx_device\15.0\vms"]
+        for _, baseDir in searchDirs {
+            if (!InStr(FileExist(baseDir), "D"))
+                continue
+            Loop, Files, %baseDir%\extra_config.json, FR
+            {
+                FileRead, cfgText, *P65001 %A_LoopFileFullPath%
+                pos := 1
+                while (p := RegExMatch(cfgText, """adb_(?:host_)?port""\s*:\s*""?(\d+)""?", pm, pos)) {
+                    port := pm1 + 0
+                    if (port > 0) {
+                        ep := "127.0.0.1:" . port
+                        if (!seenEp.HasKey(ep)) {
+                            seenEp[ep] := true
+                            otherEndpoints.Push(ep)
+                        }
+                    }
+                    pos := p + StrLen(pm)
+                }
+            }
+        }
+    }
+
+    for _, epList in [runningEndpoints, otherEndpoints] {
+        for _, ep in epList {
+            MuMu_ExecCapture("""" . adbPath . """ connect " . ep)
+            serial := MuMu_QueryOnlineAdbDevice(adbPath)
+            if (serial != "")
+                return serial
+        }
+    }
+    return MuMu_QueryOnlineAdbDevice(adbPath)
+}
+
+MuMu_EnsureAdbRoot(adbPath, serial) {
+    if (serial = "")
+        return false
+    idOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell id")
+    if (InStr(idOut, "uid=0("))
+        return true
+
+    MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " root")
+    Loop, 8 {
+        Sleep, 350
+        if (InStr(serial, ":"))
+            MuMu_ExecCapture("""" . adbPath . """ connect " . serial)
+        idOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell id")
+        if (InStr(idOut, "uid=0("))
+            return true
+    }
+    return false
+}

@@ -86,8 +86,11 @@ HelpTT_ShowWindow(text) {
         Gui, HelpTTWin:Font, s9 cD8DEE9, Segoe UI
         Gui, HelpTTWin:Add, Text, BackgroundTrans %widthOpt%, %text%
         Gui, HelpTTWin:Show, Hide
-        WinGetPos,,, ttW, ttH, ahk_id %hHelpTTWin%
-        if (ttW <= 540 || widthOpt != "")
+        VarSetCapacity(rcTT, 16, 0)
+        DllCall("GetWindowRect", "Ptr", hHelpTTWin, "Ptr", &rcTT)
+        ttW := NumGet(rcTT, 8, "Int") - NumGet(rcTT, 0, "Int")
+        ttH := NumGet(rcTT, 12, "Int") - NumGet(rcTT, 4, "Int")
+        if (ttW <= Round(540 * A_ScreenDPI / 96.0) || widthOpt != "")
             break
         widthOpt := "w520" ; wrap overly wide tooltips on a second pass
     }
@@ -98,12 +101,16 @@ HelpTT_ShowWindow(text) {
     mx := NumGet(pt, 0, "Int")
     my := NumGet(pt, 4, "Int")
     SysGet, monCount, MonitorCount
-    waLeft := 0, waTop := 0, waRight := A_ScreenWidth, waBottom := A_ScreenHeight
+    foundMon := false
     Loop, %monCount% {
         SysGet, wa, MonitorWorkArea, %A_Index%
-        if (mx >= waLeft && mx <= waRight && my >= waTop && my <= waBottom)
+        if (mx >= waLeft && mx <= waRight && my >= waTop && my <= waBottom) {
+            foundMon := true
             break
+        }
     }
+    if (!foundMon)
+        SysGet, wa, MonitorWorkArea
     x := mx + 14
     y := my + 20
     if (x + ttW > waRight)

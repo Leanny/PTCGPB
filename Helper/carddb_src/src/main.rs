@@ -2377,7 +2377,21 @@ fn merge_flags(base_obj: &mut Map<String, Value>, patch_flags: &Value) {
     let flags_obj = flags.as_object_mut().expect("flags object");
 
     for (flag, patch_flag) in patch_flags {
-        if flag_is_meaningful(patch_flag) {
+        let is_cleared = patch_flag
+            .get("cleared")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            != 0
+            || patch_flag
+                .get("cleared")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        if is_cleared {
+            flags_obj.insert(
+                flag.clone(),
+                json!({ "value": 0, "setAt": "", "validUntil": "" }),
+            );
+        } else if flag_is_meaningful(patch_flag) {
             flags_obj.insert(flag.clone(), patch_flag.clone());
         } else {
             flags_obj
@@ -2791,7 +2805,16 @@ fn needs_special_mission_claim(
 }
 
 fn parse_special_event_file(path: &Path) -> Option<ActiveSpecialEvent> {
-    let content = fs::read_to_string(path).ok()?;
+    let raw = fs::read(path).ok()?;
+    let content = if raw.len() >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
+        let words: Vec<u16> = raw[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&words)
+    } else {
+        String::from_utf8_lossy(&raw).into_owned()
+    };
     let mut in_target_info = false;
     let mut event_name = String::new();
     let mut expiry_date = String::new();
@@ -2843,8 +2866,7 @@ fn parse_special_event_file(path: &Path) -> Option<ActiveSpecialEvent> {
         } else if key.eq_ignore_ascii_case("AutoAccessories") {
             auto_accessories = value.parse::<i64>().is_ok_and(|v| v != 0);
         } else if (key.eq_ignore_ascii_case("MasterGroupId")
-            || key.eq_ignore_ascii_case("MissionGroupId")
-            || key.eq_ignore_ascii_case("ClaimPolicy"))
+            || key.eq_ignore_ascii_case("MissionGroupId"))
             && !value.is_empty()
         {
             is_modern = true;

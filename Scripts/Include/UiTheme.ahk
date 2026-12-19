@@ -595,7 +595,7 @@ Ui_GetCachedPen(bgr, width := 1) {
 }
 
 Ui_ListViewSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
-    global g_DarkListViews
+    global g_DarkListViews, g_DarkLVCellColors
 
     if (uMsg = 0x4E) { ; WM_NOTIFY from SysHeader32
         code := NumGet(lParam + 0, A_PtrSize * 2, "Int")
@@ -755,7 +755,7 @@ Ui_HandleListViewCustomDraw(lParam) {
     code := NumGet(lParam + 0, A_PtrSize * 2, "Int")
     if (code != -12) ; NM_CUSTOMDRAW
         return ""
-    hCtrl := NumGet(lParam + 0, 0, "Ptr")
+    hCtrl := Ui_NormalizeHwnd(NumGet(lParam + 0, 0, "UPtr"))
     if (!IsObject(g_DarkListViews) || !g_DarkListViews.HasKey(hCtrl))
         return ""
     stage := NumGet(lParam + 0, A_PtrSize * 3, "UInt")
@@ -1403,7 +1403,7 @@ Ui_FitListViewCols(hwnd, colWidths, flexCol) {
         w[flexCol] := (flexW >= minFlex) ? flexW : minFlex
         Loop, %colCnt% {
             colIdx := A_Index - 1
-            SendMessage, 0x101E, %colIdx%, % w[A_Index], , ahk_id %hwnd%
+            DllCall("SendMessage", "Ptr", hwnd, "UInt", 0x101E, "Ptr", colIdx, "Ptr", w[A_Index], "Ptr")
         }
         VarSetCapacity(rc2, 16, 0)
         if (!DllCall("GetClientRect", "Ptr", hwnd, "Ptr", &rc2))
@@ -1438,6 +1438,13 @@ Ui_RepadEdits() {
 Ui_PadEditNow(hwnd, leftPad, topPad) {
     if (!hwnd || !DllCall("IsWindow", "Ptr", hwnd))
         return
+    fnGet := (A_PtrSize = 8) ? "GetWindowLongPtr" : "GetWindowLong"
+    style := DllCall(fnGet, "Ptr", hwnd, "Int", -16, "Ptr")
+    if (!(style & 0x0004)) { ; Single-line Edit ignores EM_SETRECT; use EM_SETMARGINS
+        mVal := ((leftPad & 0xFFFF) << 16) | (leftPad & 0xFFFF)
+        DllCall("SendMessage", "Ptr", hwnd, "UInt", 0x00D3, "Ptr", 3, "Ptr", mVal)
+        return
+    }
     VarSetCapacity(rc, 16, 0)
     if (!DllCall("GetClientRect", "Ptr", hwnd, "Ptr", &rc))
         return
@@ -1489,7 +1496,7 @@ Ui_HandleCustomDraw(lParam) {
     code := NumGet(lParam + 0, A_PtrSize * 2, "Int")
     if (code != -12) ; NM_CUSTOMDRAW
         return ""
-    hCtrl := NumGet(lParam + 0, 0, "Ptr")
+    hCtrl := Ui_NormalizeHwnd(NumGet(lParam + 0, 0, "UPtr"))
     if (!IsObject(g_DarkButtons) || !g_DarkButtons.HasKey(hCtrl))
         return ""
     stage := NumGet(lParam + 0, A_PtrSize * 3, "UInt")
@@ -1571,6 +1578,8 @@ Ui_HandleCustomDraw(lParam) {
             penBorder := penNorm
             txtCol := 0xE8E8E8
         }
+        if (!(state & 0x1) && IsObject(g_DarkBtnColors) && g_DarkBtnColors.HasKey(hCtrl))
+            txtCol := g_DarkBtnColors[hCtrl]
     }
 
     brCorner := (IsObject(g_DarkBtnBg) && g_DarkBtnBg.HasKey(hCtrl)) ? Ui_GetCachedBrush(g_DarkBtnBg[hCtrl]) : brBg

@@ -107,19 +107,9 @@
         if(this.expiryDate = "" || this.expiryTime = "")
             return true
 
-        waitTime := -5
-        currentDateTime := A_Now
-        offset := SpecialEvent_GetLocalUtcOffsetHours()
-        expireEventTime := this.expiryDate . this.expiryTime
-
-        expireEventTime += offset, Hours
-        expireEventTime += waitTime, Minutes
-
-        if (currentDateTime <= expireEventTime)
-        {
-            return false
-        }
-        return true
+        expireEventUtc := this.expiryDate . this.expiryTime
+        expireEventUtc += -5, Minutes
+        return (A_NowUTC > expireEventUtc)
     }
 
     getGameDayKey(timestamp := "") {
@@ -1190,6 +1180,37 @@ SpecialEvent_NormalizeClaimPolicy(raw) {
     return "any"
 }
 
+SpecialEvent_ReadSevtValue(filePath, section, key, defaultVal := "") {
+    if (!FileExist(filePath))
+        return defaultVal
+    FileRead, raw, *P65001 %filePath%
+    if (raw = "")
+        return defaultVal
+    inSection := false
+    targetSec := Trim(section)
+    targetKey := Trim(key)
+    Loop, Parse, raw, `n, `r
+    {
+        line := Trim(A_LoopField)
+        if (line = "" || SubStr(line, 1, 1) = ";")
+            continue
+        if (SubStr(line, 1, 1) = "[" && SubStr(line, 0) = "]") {
+            secName := Trim(SubStr(line, 2, StrLen(line) - 2))
+            inSection := (secName = targetSec)
+            continue
+        }
+        if (!inSection)
+            continue
+        eqPos := InStr(line, "=")
+        if (!eqPos)
+            continue
+        curKey := Trim(SubStr(line, 1, eqPos - 1))
+        if (curKey = targetKey)
+            return Trim(SubStr(line, eqPos + 1))
+    }
+    return defaultVal
+}
+
 SpecialEvent_ReadClaimPolicy(filePath) {
     IniRead, raw, %filePath%, TargetInfo, ClaimPolicy, any
     if (raw = "ERROR" || raw = "")
@@ -1382,4 +1403,59 @@ SpecialEvent_SaveOcrSevt(filePath, eventName, expiryDate, expiryTime, claimSteps
     f.Write(content)
     f.Close()
     return true
+}
+
+SpecialEvent_MapLangToLocale(lang) {
+    raw := Trim(lang)
+    if (raw = "")
+        return ""
+    StringLower, low, raw
+    norm := RegExReplace(low, "[^a-z]", "")
+    if (InStr(norm, "english") || SubStr(norm, 1, 2) = "en")
+        return "en_US"
+    if (InStr(norm, "italian") || SubStr(norm, 1, 2) = "it")
+        return "it_IT"
+    if (InStr(norm, "german") || InStr(norm, "deutsch") || SubStr(norm, 1, 2) = "de")
+        return "de_DE"
+    if (InStr(norm, "french") || InStr(norm, "francais") || SubStr(norm, 1, 2) = "fr")
+        return "fr_FR"
+    if (InStr(norm, "spanish") || InStr(norm, "espanol") || SubStr(norm, 1, 2) = "es")
+        return "es_ES"
+    if (InStr(norm, "portug") || SubStr(norm, 1, 2) = "pt")
+        return "pt_BR"
+    if (InStr(norm, "japan") || SubStr(norm, 1, 2) = "ja" || SubStr(norm, 1, 2) = "jp")
+        return "ja_JP"
+    if (InStr(norm, "korean") || SubStr(norm, 1, 2) = "ko")
+        return "ko_KR"
+    if (InStr(norm, "chinese") || InStr(norm, "chines") || SubStr(norm, 1, 2) = "zh" || SubStr(norm, 1, 2) = "cn")
+        return "zh_TW"
+    return ""
+}
+
+SpecialEvent_FoldLatinDiacritics(s) {
+    static table := "ß>ss`nẞ>ss`nœ>oe`nŒ>oe`næ>ae`nÆ>ae`n"
+        . "à>a`ná>a`nâ>a`nã>a`nä>a`nå>a`nā>a`nă>a`ną>a`n"
+        . "À>a`nÁ>a`nÂ>a`nÃ>a`nÄ>a`nÅ>a`nĀ>a`nĂ>a`nĄ>a`n"
+        . "ç>c`nć>c`nč>c`nÇ>c`nĆ>c`nČ>c`n"
+        . "è>e`né>e`nê>e`në>e`nē>e`nĕ>e`nė>e`nę>e`ně>e`n"
+        . "È>e`nÉ>e`nÊ>e`nË>e`nĒ>e`nĔ>e`nĖ>e`nĘ>e`nĚ>e`n"
+        . "ì>i`ní>i`nî>i`nï>i`nī>i`nĭ>i`nį>i`nı>i`n"
+        . "Ì>i`nÍ>i`nÎ>i`nÏ>i`nĪ>i`nĬ>i`nĮ>i`nİ>i`n"
+        . "ñ>n`nń>n`nň>n`nÑ>n`nŃ>n`nŇ>n`n"
+        . "ò>o`nó>o`nô>o`nõ>o`nö>o`nø>o`nō>o`nŏ>o`nő>o`n"
+        . "Ò>o`nÓ>o`nÔ>o`nÕ>o`nÖ>o`nØ>o`nŌ>o`nŎ>o`nŐ>o`n"
+        . "ù>u`nú>u`nû>u`nü>u`nū>u`nŭ>u`nů>u`nű>u`nų>u`n"
+        . "Ù>u`nÚ>u`nÛ>u`nÜ>u`nŪ>u`nŬ>u`nŮ>u`nŰ>u`nŲ>u`n"
+        . "ý>y`nÿ>y`nÝ>y`nŸ>y`n"
+        . "š>s`nŠ>s`nž>z`nŽ>z`nď>d`nĎ>d`nť>t`nŤ>t`nĺ>l`nĹ>l`nŕ>r`nŔ>r"
+    Loop, Parse, table, `n
+        s := StrReplace(s, SubStr(A_LoopField, 1, 1), SubStr(A_LoopField, 3))
+    return s
+}
+
+SpecialEvent_FormatDateEu(ymd) {
+    s := Trim(ymd)
+    if (!RegExMatch(s, "^(\d{4})(\d{2})(\d{2})", m))
+        return ""
+    return m3 . "/" . m2 . "/" . m1
 }

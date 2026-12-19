@@ -109,7 +109,7 @@ WonderPick_FindVisibleSlot(preferCost1 := false, ByRef outSlotX := "", ByRef out
         return false
 
     yBias := MuMuBias()
-    yStart := 140 + yBias
+    yStart := 195 + yBias
     yEnd := 450 + yBias
     pills := []
     inCluster := false
@@ -156,6 +156,8 @@ WonderPick_FindVisibleSlot(preferCost1 := false, ByRef outSlotX := "", ByRef out
 
     candidates := []
     for _, pillY in pills {
+        if (pillY < 195)
+            continue
         py := pillY + yBias
         whiteFlank := 0
         for _, fx in [110, 114, 118, 156, 160, 164] {
@@ -203,11 +205,13 @@ WonderPick_FindVisibleSlot(preferCost1 := false, ByRef outSlotX := "", ByRef out
 
         isCost1 := ((maxX - minX + 1) <= 4)
         tapY := pillY - 35
-        if (tapY < 155)
-            tapY := 155
+        if (tapY < 160)
+            tapY := 160
         else if (tapY > 430)
             tapY := 430
-        candidates.Push({x: 30, y: tapY, isCost1: isCost1})
+        if (tapY > pillY - 25)
+            continue
+        candidates.Push({x: 75, y: tapY, isCost1: isCost1})
     }
 
     if (candidates.Length() = 0)
@@ -236,6 +240,10 @@ WonderPick_ReturnToList(timeoutSec := 45) {
 
     startTick := A_TickCount
     Loop {
+        elapsedSec := (A_TickCount - startTick) // 1000
+        if (elapsedSec >= timeoutSec)
+            return false
+
         if (FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, 0, , true)) {
             Sleep, 800
             if (FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, 0, , true))
@@ -341,6 +349,7 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     offListNoModalTicks := 0
+    sameSlotTaps := 0
     Loop {
         if (TryWonderPickDexSwipeRegister()) {
             pickAlreadyRevealed := true
@@ -350,12 +359,25 @@ WonderPick_ExecuteSinglePick(preferCost1 := false, stayOnList := false) {
         if (onWpList) {
             offListNoModalTicks := 0
             if (slotX != "" && slotY != "") {
+                sameSlotTaps++
+                if (sameSlotTaps >= 3) {
+                    slotX := ""
+                    slotY := ""
+                    sameSlotTaps := 0
+                    adbSwipe("270 620 270 420 300")
+                    Sleep, 800
+                    if (!WonderPick_FindVisibleSlot(preferCost1 || stamina = 1, slotX, slotY) && stamina >= 2)
+                        WonderPick_FindVisibleSlot(false, slotX, slotY)
+                    continue
+                }
                 adbClick_wbb(slotX, slotY)
             } else {
+                sameSlotTaps := 0
                 adbClick_wbb(30, 390) ; first wonderpick slot
                 adbClick_wbb(250, 460) ; backup, second wonderpick slot
             }
         } else {
+            sameSlotTaps := 0
             if (FindOrLoseImage("Common_CloseAlertWindowInMain", 0, 0, , true)) {
                 adbClick_wbb(75, 365)
                 Sleep, 800

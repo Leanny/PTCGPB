@@ -990,24 +990,28 @@ ReceiveGiftExtended(ignoreRFlag := false) {
         }
 
         elapsedSeconds := (A_TickCount - session.get("failSafe")) // 1000
-        pi := GetPtcgpbPresentsInfo(1, 200)
-        if (IsObject(pi) && pi.ok) {
-            hasPresentInfo := true
-            analysis := ReceiveGift_AnalyzePresents(pi)
-            foundClaimable := analysis.hasClaimable
-            if (!foundClaimable)
-                session.set("receiveGiftVerifiedEmpty", true)
-            session.set("giftMoreLikely", (foundClaimable && !analysis.singleBatchPacks) ? true : false)
-            LogInfo("ReceiveGiftExtended: RAM inbox | packs=" . analysis.packCount . " (total=" . analysis.packTotal . ", distinct=" . analysis.distinctPackIdCount . ", maxPerId=" . analysis.maxPerPackId . (analysis.missingPackId ? ", missingId=1" : "") . ") | other=" . analysis.otherClaimableCount . (analysis.emptyCount > 0 ? " | empty=" . analysis.emptyCount : "") . " | partial=" . (pi.partial ? 1 : 0) . " | giftMoreLikely=" . (session.get("giftMoreLikely") ? 1 : 0))
-            break
+        if (leftHome) {
+            pi := GetPtcgpbPresentsInfo(1, 200)
+            if (IsObject(pi) && pi.ok) {
+                hasPresentInfo := true
+                analysis := ReceiveGift_AnalyzePresents(pi)
+                foundClaimable := analysis.hasClaimable
+                if (!foundClaimable)
+                    session.set("receiveGiftVerifiedEmpty", true)
+                session.set("giftMoreLikely", (foundClaimable && !analysis.singleBatchPacks) ? true : false)
+                LogInfo("ReceiveGiftExtended: RAM inbox | packs=" . analysis.packCount . " (total=" . analysis.packTotal . ", distinct=" . analysis.distinctPackIdCount . ", maxPerId=" . analysis.maxPerPackId . (analysis.missingPackId ? ", missingId=1" : "") . ") | other=" . analysis.otherClaimableCount . (analysis.emptyCount > 0 ? " | empty=" . analysis.emptyCount : "") . " | partial=" . (pi.partial ? 1 : 0) . " | giftMoreLikely=" . (session.get("giftMoreLikely") ? 1 : 0))
+                break
+            }
         }
 
         if (elapsedSeconds >= 4) {
             if (FindOrLoseImage("Gift_Claimable", 0, 0, 15)) {
+                leftHome := true
                 foundClaimable := true
                 break
             }
             if (elapsedSeconds >= 5 && FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25)) {
+                leftHome := true
                 foundClaimable := false
                 session.set("giftMoreLikely", false)
                 session.set("receiveGiftVerifiedEmpty", true)
@@ -1055,9 +1059,9 @@ ReceiveGiftExtended(ignoreRFlag := false) {
                 Delay(0.8)
                 dismissedPopup := true
                 sawNonPackPopup := true
-                if (hasPresentInfo && analysis.packCount = 0) {
+                if (!hasPresentInfo || analysis.packCount = 0) {
                     reDone := FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25) ? true : false
-                    if (!reDone) {
+                    if (!reDone && hasPresentInfo && analysis.packCount = 0) {
                         rePi := GetPtcgpbPresentsInfo(1, 200)
                         if (IsObject(rePi) && rePi.ok && !ReceiveGift_AnalyzePresents(rePi).hasClaimable)
                             reDone := true
@@ -1086,8 +1090,8 @@ ReceiveGiftExtended(ignoreRFlag := false) {
             if (A_Index < 5)
                 Delay(0.6)
         }
-        if (!claimConfirmed && !nonPackDone && hasPresentInfo && analysis.packCount = 0) {
-            if (FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25) || (sawNonPackPopup && !dismissedPopup)) {
+        if (!claimConfirmed && !nonPackDone && (!hasPresentInfo || analysis.packCount = 0)) {
+            if (FindOrLoseImage("Gift_ClaimedAll", 0, 0, 25) || (hasPresentInfo && sawNonPackPopup && !dismissedPopup)) {
                 LogInfo("ReceiveGiftExtended: non-pack gift claim complete (no further popup/packs)")
                 session.set("giftMoreLikely", false)
                 nonPackDone := true

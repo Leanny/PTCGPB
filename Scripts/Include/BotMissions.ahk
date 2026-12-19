@@ -294,7 +294,10 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
             if ((claimDaily && !dailyClaimed) || (ocrAvailable && landedTargets.Length() > 0)) {
                 landed := Missions_WaitForLandedTab(locale, ocrAvailable, (claimDaily && !dailyClaimed), (landedTargets.Length() > 0))
                 if (IsObject(landed)) {
-                    if (landed.kind = "daily_needle") {
+                    if (landed.kind = "aborted") {
+                        LogWarn("Missions: aborted mission claim after MissionDeck failsafe")
+                        return
+                    } else if (landed.kind = "daily_needle") {
                         LogInfo("Missions: landed directly on Daily Missions, claiming without List navigation")
                         ClaimDailyOnCurrentTab(dailyClaimItems, dailyMasterGid)
                         dailyClaimed := true
@@ -325,7 +328,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                         LogInfo("Missions: already on Daily Missions after previous claim, claiming without List navigation")
                         ClaimDailyOnCurrentTab(dailyClaimItems, dailyMasterGid)
                         dailyClaimed := true
-                    } else if (Missions_OpenTabFromList(dailyTitlesInfo.index, dailyTitlesInfo.header, locale, "Daily Missions")) {
+                    } else if (Missions_OpenTabFromList(dailyTitlesInfo.index, dailyTitlesInfo.header, locale, "Daily Missions") = 1) {
                         ClaimDailyOnCurrentTab(dailyClaimItems, dailyMasterGid)
                         dailyClaimed := true
                     }
@@ -350,16 +353,23 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
 
                         evHeader := specialEventObj.getTitleForLocale(locale.file)
                         evIndex := specialEventObj.getIndexTitleForLocale(locale.file)
-                        if (!Missions_OpenTabFromList(evIndex, evHeader, locale, specialEventName)) {
-                            if (!specialEventObj.hasImageNeedles) {
+                        openRes := Missions_OpenTabFromList(evIndex, evHeader, locale, specialEventName)
+                        if (openRes != 1) {
+                            if (openRes = 0 && !specialEventObj.hasImageNeedles) {
                                 LogInfo("Missions: event tile not found in List for '" . specialEventName . "' (locale=" . locale.file . "), marking done")
                                 eventResult[specialEventName] := true
                                 missingFromListEvents[specialEventName] := true
+                            } else if (openRes = -1) {
+                                LogWarn("Missions: transient List navigation failure for '" . specialEventName . "' (locale=" . locale.file . "), not marking done")
                             }
                             continue
                         }
 
-                        Missions_ClaimOpenedSpecialEvent(specialEventName, specialEventObj, eventResult, evHeader, locale, helperClaims, eliteDeckClaim, claimedEventsThisRun, claimedGiftEventsThisRun, specialDone, eliteDeckRestart)
+                        claimedOk := Missions_ClaimOpenedSpecialEvent(specialEventName, specialEventObj, eventResult, evHeader, locale, helperClaims, eliteDeckClaim, claimedEventsThisRun, claimedGiftEventsThisRun, specialDone, eliteDeckRestart)
+                        if (!claimedOk && !eliteDeckRestart && !specialDone && !(eventResult.HasKey(specialEventName) && eventResult[specialEventName])) {
+                            if (Missions_OpenTabFromList(evIndex, evHeader, locale, specialEventName) = 1)
+                                Missions_ClaimOpenedSpecialEvent(specialEventName, specialEventObj, eventResult, evHeader, locale, helperClaims, eliteDeckClaim, claimedEventsThisRun, claimedGiftEventsThisRun, specialDone, eliteDeckRestart)
+                        }
                         if (eliteDeckRestart)
                             break
                     }
@@ -437,9 +447,6 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                                         Missions_RecordClaimedEvent(claimedEventName, evObjLegacy, claimedEventsThisRun, claimedGiftEventsThisRun, "", false)
                                         if (HelperHasCardResult()) {
                                             eliteDeckRestart := true
-                                            specialDone := true
-                                        }
-                                        if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
                                             specialDone := true
                                         }
                                         break
@@ -873,7 +880,21 @@ Missions_MaybeDoAutoWonderPick(helperClaims, advance, ByRef accountMeta) {
         if (!FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true))
             GoToMain()
         FindImageAndClick("WonderPick_WonderPickButtonInHome", 59, 429)
-        wpRes := DoWonderPickOnly(maxWp, false)
+        setFlagOnSuccess := botConfig.get("wonderpickForEventMissions") ? true : false
+        wpRes := DoWonderPickOnly(maxWp, setFlagOnSuccess)
+        session.set("autoWonderPickDoneThisRun", 1)
+        if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "") {
+            metaPath := A_ScriptDir . "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName")
+            accountMeta := AccountMetadata_Get(session.get("scriptName"), session.get("accountFileName"), metaPath)
+        }
+        return (IsObject(wpRes) ? (wpRes.picked > 0) : true)
+    }
+    if (botConfig.get("wonderpickForEventMissions") = 1) {
+        LogInfo("Missions: no incomplete AutoWonderPick missions remain; running fallback Wonder Pick")
+        if (!FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true))
+            GoToMain()
+        FindImageAndClick("WonderPick_WonderPickButtonInHome", 59, 429)
+        wpRes := DoWonderPickOnly(1, true)
         session.set("autoWonderPickDoneThisRun", 1)
         if (session.get("injectMethod") && session.get("loadedAccount") && session.get("accountFileName") != "") {
             metaPath := A_ScriptDir . "\..\Accounts\Saved\" . session.get("scriptName") . "\" . session.get("accountFileName")
@@ -2055,6 +2076,11 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
     failSafeTime := 0
     changedWindow := 0
     Loop {
+        if (A_Index >= 2 && matchMode != "needle" && FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)) {
+            SkipCardReveal(false)
+            eventResult[specialEventName] := true
+            return true
+        }
         if (A_Index >= 2 && FindOrLoseImage("Mission_DailyMissionImage", 0, 0, , true))
             return Missions_HandleDailyAutoSwitch(specialEventName, specialEventObj, eventResult, claimItems, masterGroupId)
         adbClick_wbb(175, 422)
@@ -2107,20 +2133,26 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
             }
         }
 
+        checkedTab := false
         stillOnTab := true
         if (matchMode = "needle") {
+            checkedTab := true
             stillOnTab := (specialEventObj.isExistNeedleInScreen(session.get("winTitle")) = 2)
         } else {
-            if (FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0))
+            if (FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0)) {
+                checkedTab := true
                 stillOnTab := false
-            else if (Mod(A_Index, 2) = 0)
+            } else if (Mod(A_Index, 2) = 0 || changedWindow > 0) {
+                checkedTab := true
                 stillOnTab := Missions_CheckCurrentHeader(expectedHeader, locale)
+            }
         }
 
-        if (stillOnTab) {
-            changedWindow := 0
-        } else {
-            changedWindow += 1
+        if (checkedTab) {
+            if (stillOnTab)
+                changedWindow := 0
+            else
+                changedWindow += 1
         }
 
         if (changedWindow > 3) {
@@ -2177,26 +2209,11 @@ ClaimVisibleEventRewards(eventResult) {
 }
 
 Missions_LocaleForLang(lang) {
-    lang := Trim(lang)
-    if (RegExMatch(lang, "i)^en"))
-        return {file: "en_US", ocr: "en"}
-    if (RegExMatch(lang, "i)^it"))
-        return {file: "it_IT", ocr: "it"}
-    if (RegExMatch(lang, "i)^de"))
-        return {file: "de_DE", ocr: "de"}
-    if (RegExMatch(lang, "i)^fr"))
-        return {file: "fr_FR", ocr: "fr"}
-    if (RegExMatch(lang, "i)^es"))
-        return {file: "es_ES", ocr: "es"}
-    if (RegExMatch(lang, "i)^pt"))
-        return {file: "pt_BR", ocr: "pt"}
-    if (RegExMatch(lang, "i)^(ja|jp)"))
-        return {file: "ja_JP", ocr: "ja"}
-    if (RegExMatch(lang, "i)^ko"))
-        return {file: "ko_KR", ocr: "ko"}
-    if (RegExMatch(lang, "i)^(zh|cn)"))
-        return {file: "zh_TW", ocr: "zh-Hant-TW"}
-    return ""
+    static ocrMap := {en_US: "en", it_IT: "it", de_DE: "de", fr_FR: "fr", es_ES: "es", pt_BR: "pt", ja_JP: "ja", ko_KR: "ko", zh_TW: "zh-Hant-TW"}
+    loc := SpecialEvent_MapLangToLocale(lang)
+    if (loc = "" || !ocrMap.HasKey(loc))
+        return ""
+    return {file: loc, ocr: ocrMap[loc]}
 }
 
 Missions_GetAccountLocale() {
@@ -2216,24 +2233,7 @@ Missions_GetAccountLocale() {
 }
 
 Missions_OcrFold(s) {
-    static table := "ß>ss`nẞ>ss`nœ>oe`nŒ>oe`næ>ae`nÆ>ae`n"
-        . "à>a`ná>a`nâ>a`nã>a`nä>a`nå>a`nā>a`nă>a`ną>a`n"
-        . "À>a`nÁ>a`nÂ>a`nÃ>a`nÄ>a`nÅ>a`nĀ>a`nĂ>a`nĄ>a`n"
-        . "ç>c`nć>c`nč>c`nÇ>c`nĆ>c`nČ>c`n"
-        . "è>e`né>e`nê>e`në>e`nē>e`nĕ>e`nė>e`nę>e`ně>e`n"
-        . "È>e`nÉ>e`nÊ>e`nË>e`nĒ>e`nĔ>e`nĖ>e`nĘ>e`nĚ>e`n"
-        . "ì>i`ní>i`nî>i`nï>i`nī>i`nĭ>i`nį>i`nı>i`n"
-        . "Ì>i`nÍ>i`nÎ>i`nÏ>i`nĪ>i`nĬ>i`nĮ>i`nİ>i`n"
-        . "ñ>n`nń>n`nň>n`nÑ>n`nŃ>n`nŇ>n`n"
-        . "ò>o`nó>o`nô>o`nõ>o`nö>o`nø>o`nō>o`nŏ>o`nő>o`n"
-        . "Ò>o`nÓ>o`nÔ>o`nÕ>o`nÖ>o`nØ>o`nŌ>o`nŎ>o`nŐ>o`n"
-        . "ù>u`nú>u`nû>u`nü>u`nū>u`nŭ>u`nů>u`nű>u`nų>u`n"
-        . "Ù>u`nÚ>u`nÛ>u`nÜ>u`nŪ>u`nŬ>u`nŮ>u`nŰ>u`nŲ>u`n"
-        . "ý>y`nÿ>y`nÝ>y`nŸ>y`n"
-        . "š>s`nŠ>s`nž>z`nŽ>z`nď>d`nĎ>d`nť>t`nŤ>t`nĺ>l`nĹ>l`nŕ>r`nŔ>r"
-    Loop, Parse, table, `n
-        s := StrReplace(s, SubStr(A_LoopField, 1, 1), SubStr(A_LoopField, 3))
-    return s
+    return SpecialEvent_FoldLatinDiacritics(s)
 }
 
 Missions_OcrUpper(s) {
@@ -2250,11 +2250,71 @@ Missions_OcrNorm(s) {
     return RegExReplace(Missions_OcrUpper(Missions_OcrFold(s)), "[^\p{L}\p{N}]", "")
 }
 
+Missions_HasAnyAutoWonderPickEvent(accountMeta := "") {
+    global session
+    evList := IsObject(session) ? session.get("specialEventList") : ""
+    if (!IsObject(evList))
+        return false
+    nowStamp := AccountMetadata_Now()
+    seMap := (IsObject(accountMeta) && IsObject(accountMeta["specialEvents"])) ? accountMeta["specialEvents"] : ""
+    for evName, evObj in evList {
+        if (!IsObject(evObj) || !evObj.autoWonderPick || evObj.isExpiredSpecialEvent())
+            continue
+        if (IsObject(seMap) && seMap.HasKey(evName) && IsObject(seMap[evName])) {
+            prog := seMap[evName]
+            if (prog["done"])
+                continue
+            if (prog["nextCheckAt"] != "" && nowStamp < prog["nextCheckAt"])
+                continue
+        }
+        return true
+    }
+    return false
+}
+
+Missions_ExtractDigits(s) {
+    out := []
+    pos := 1
+    while (p := RegExMatch(s, "\d+", m, pos)) {
+        out.Push(m)
+        pos := p + StrLen(m)
+    }
+    return out
+}
+
 Missions_TitleMatch(ocrText, expectedTitle, allowPrefix := true) {
     no := Missions_OcrNorm(ocrText)
     ne := Missions_OcrNorm(expectedTitle)
     if (no = "" || ne = "")
         return false
+
+    digitsO := Missions_ExtractDigits(no)
+    digitsE := Missions_ExtractDigits(ne)
+    if (!allowPrefix) {
+        jO := "", jE := ""
+        for _, d in digitsO
+            jO .= (jO != "" ? "|" : "") . d
+        for _, d in digitsE
+            jE .= (jE != "" ? "|" : "") . d
+        if (jO != jE)
+            return false
+    } else {
+        hasEndO := RegExMatch(no, "(\d+)$", numO)
+        hasEndE := RegExMatch(ne, "(\d+)$", numE)
+        if (hasEndO && hasEndE && numO1 != numE1)
+            return false
+        if (hasEndO && !hasEndE)
+            return false
+        if (digitsO.Length() > 0) {
+            setE := {}
+            for _, d in digitsE
+                setE[d] := true
+            for _, d in digitsO {
+                if (!setE.HasKey(d))
+                    return false
+            }
+        }
+    }
 
     isCjk := RegExMatch(ne, "[\x{3040}-\x{30FF}\x{4E00}-\x{9FFF}\x{AC00}-\x{D7AF}]") ? true : false
     minLen := isCjk ? 2 : 4
@@ -2384,7 +2444,36 @@ Missions_ClaimOpenedSpecialEvent(specialEventName, specialEventObj, eventResult,
 
     mGid := specialEventObj.getMasterGroupId()
     evClaimItems := (IsObject(helperClaims) && helperClaims.ok && mGid != "" && helperClaims.byGroup.HasKey(mGid)) ? helperClaims.byGroup[mGid] : ""
+    effectiveClaimItems := evClaimItems
+    if (IsObject(helperClaims) && helperClaims.ok && mGid != "" && IsObject(evClaimItems) && IsObject(helperClaims.stepsByGroup) && helperClaims.stepsByGroup.HasKey(mGid)) {
+        stepIdSet := {}
+        for _, st in helperClaims.stepsByGroup[mGid] {
+            if (st.id != "")
+                stepIdSet[st.id] := true
+        }
+        nonStepClaimables := 0
+        seenItems := {}
+        effList := []
+        for _, cid in evClaimItems {
+            if (cid != "") {
+                effList.Push(cid)
+                seenItems[cid] := true
+                if (SubStr(cid, 1, 9) != "MI_GR_RS_" && !stepIdSet.HasKey(cid))
+                    nonStepClaimables++
+            }
+        }
+        if (nonStepClaimables > 0) {
+            for _, st in helperClaims.stepsByGroup[mGid] {
+                if (st.id != "" && !seenItems.HasKey(st.id) && (st.cleared + 0) < (st.needed + 0) && ((st.cleared + 0) + nonStepClaimables) >= (st.needed + 0)) {
+                    effList.Push(st.id)
+                    seenItems[st.id] := true
+                }
+            }
+        }
+        effectiveClaimItems := effList
+    }
 
+    resultOk := false
     if (eliteDeckClaim && specialEventObj.isEliteDeck) {
         session.set("failSafe", A_TickCount)
         parkTime := 0
@@ -2392,13 +2481,12 @@ Missions_ClaimOpenedSpecialEvent(specialEventName, specialEventObj, eventResult,
         Loop {
             if (ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, "ocr", evHeader, locale, evClaimItems, mGid)) {
                 parked := true
-                Missions_RecordClaimedEvent(specialEventName, specialEventObj, claimedEventsThisRun, claimedGiftEventsThisRun, evClaimItems, true)
+                resultOk := true
+                Missions_RecordClaimedEvent(specialEventName, specialEventObj, claimedEventsThisRun, claimedGiftEventsThisRun, effectiveClaimItems, true)
                 if (HelperHasCardResult()) {
                     eliteDeckRestart := true
                     specialDone := true
                 }
-                if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, parkTime, , true))
-                    specialDone := true
                 break
             }
             Delay(1)
@@ -2408,11 +2496,13 @@ Missions_ClaimOpenedSpecialEvent(specialEventName, specialEventObj, eventResult,
                 break
         }
     } else if (ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, "ocr", evHeader, locale, evClaimItems, mGid)) {
-        Missions_RecordClaimedEvent(specialEventName, specialEventObj, claimedEventsThisRun, claimedGiftEventsThisRun, evClaimItems, true)
+        resultOk := true
+        Missions_RecordClaimedEvent(specialEventName, specialEventObj, claimedEventsThisRun, claimedGiftEventsThisRun, effectiveClaimItems, true)
     }
 
     if (isAllEventGotReward(eventResult))
         specialDone := true
+    return resultOk
 }
 
 Missions_EnsureListTab() {
@@ -2423,6 +2513,11 @@ Missions_EnsureListTab() {
 
     startTick := A_TickCount
     Loop {
+        elapsed := (A_TickCount - startTick) // 1000
+        if (elapsed >= 20) {
+            LogWarn("Missions_EnsureListTab: timed out waiting for ListActivated")
+            return false
+        }
         if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
             adbClick_wbb(137, 389)
             Delay(1)
@@ -2447,10 +2542,6 @@ Missions_EnsureListTab() {
         Delay(1.5)
         elapsed := (A_TickCount - startTick) // 1000
         CreateStatusMessage("Activating List tab...(" . elapsed . "/20 seconds)")
-        if (elapsed >= 20) {
-            LogWarn("Missions_EnsureListTab: timed out waiting for ListActivated")
-            return false
-        }
     }
 }
 
@@ -2467,7 +2558,7 @@ Missions_WaitForLandedTab(locale, ocrAvailable, checkDailyNeedle, hasOcrTargets)
     Loop {
         if (FindOrLoseImage("MissionDeck", 0, 0)) {
             HandleMissionDeckFailsafe()
-            return {kind: "none", hdr: ""}
+            return {kind: "aborted", hdr: ""}
         }
         if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
             adbClick_wbb(137, 389)
@@ -2623,39 +2714,55 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
     global session
 
     if (expectedHeaderTitle = "" && expectedIndexTitle = "")
-        return false
+        return 0
     if (expectedHeaderTitle = "")
         expectedHeaderTitle := expectedIndexTitle
     if (expectedIndexTitle = "")
         expectedIndexTitle := expectedHeaderTitle
 
     if (!Missions_EnsureListTab())
-        return false
+        return -1
 
     prevSig := ""
     didScroll := false
-    Loop, 4 {
+    rejectedTiles := {}
+    missTapCount := {}
+    scrollCount := 0
+    iterCount := 0
+    while (iterCount < 8 && scrollCount < 4) {
+        iterCount++
         if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
             adbClick_wbb(137, 389)
             Delay(1)
         }
 
         shotFile := A_Temp . "\missionlist_" . session.get("scriptName") . ".png"
+        FileDelete, %shotFile%
         adbTakeScreenshot(shotFile)
         if (!FileExist(shotFile))
-            return false
+            return -1
         words := RapidOcr_Run(shotFile, locale.ocr, 15, 165, 510, 615)
         FileDelete, %shotFile%
         if (!IsObject(words))
-            return false
+            return -1
 
         tiles := Missions_GroupListTiles(words)
-        sig := "", matchedTile := ""
+        sig := "", matchedTile := "", bestScore := -1
+        normIdx := Missions_OcrNorm(expectedIndexTitle)
+        normHdr := Missions_OcrNorm(expectedHeaderTitle)
         for _, tile in tiles {
-            sig .= Missions_OcrNorm(tile.text) . "|"
-            if (!IsObject(matchedTile)
-                && (Missions_TitleMatch(tile.text, expectedIndexTitle, true)
-                || (expectedHeaderTitle != expectedIndexTitle && Missions_TitleMatch(tile.text, expectedHeaderTitle, true)))) {
+            tn := Missions_OcrNorm(tile.text)
+            sig .= tn . "|"
+            if (tn = "" || rejectedTiles.HasKey(tn))
+                continue
+            if (!(Missions_TitleMatch(tile.text, expectedIndexTitle, true)
+                || (expectedHeaderTitle != expectedIndexTitle && Missions_TitleMatch(tile.text, expectedHeaderTitle, true))))
+                continue
+            score := Max(SimilarityScore(tn, normIdx), (normHdr != "" ? SimilarityScore(tn, normHdr) : 0))
+            if (tn = normIdx || (normHdr != "" && tn = normHdr))
+                score := 2.0
+            if (score > bestScore) {
+                bestScore := score
                 matchedTile := tile
             }
         }
@@ -2666,22 +2773,32 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
             LogInfo("Missions: tapping List tile '" . matchedTile.text . "' -> target '" . targetLabel . "'")
             adbClick_wbb(winX, winY)
             if (Missions_VerifyTabHeader(expectedHeaderTitle, locale))
-                return true
+                return 1
 
-            LogWarn("Missions: header check mismatch after tapping '" . matchedTile.text . "' for '" . targetLabel . "', retrying List")
+            tileKey := Missions_OcrNorm(matchedTile.text)
+            stillOnList := FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0)
+            if (stillOnList) {
+                cnt := missTapCount.HasKey(tileKey) ? (missTapCount[tileKey] + 1) : 1
+                missTapCount[tileKey] := cnt
+                if (cnt >= 2)
+                    rejectedTiles[tileKey] := true
+                LogWarn("Missions: tap on '" . matchedTile.text . "' stayed on List (" . cnt . "/2) for '" . targetLabel . "', retrying")
+            } else {
+                LogWarn("Missions: header check mismatch after tapping '" . matchedTile.text . "' for '" . targetLabel . "', retrying List")
+                rejectedTiles[tileKey] := true
+            }
             if (!Missions_EnsureListTab())
-                return false
-            adbClick_wbb(winX, winY)
-            if (Missions_VerifyTabHeader(expectedHeaderTitle, locale))
-                return true
-            return false
+                return -1
+            prevSig := ""
+            continue
         }
 
-        if (A_Index > 1 && sig != "" && sig = prevSig)
+        if (scrollCount > 0 && sig != "" && sig = prevSig)
             break
         prevSig := sig
 
-        if (A_Index < 4) {
+        scrollCount++
+        if (scrollCount < 4) {
             adbSwipe("270 680 270 280 450")
             didScroll := true
             Delay(1)
@@ -2693,7 +2810,7 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
             Delay(0.6)
         }
     }
-    return false
+    return 0
 }
 
 ; Failsafe if Missions page lands on 'Deck' mission tutorial.

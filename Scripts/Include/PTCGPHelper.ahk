@@ -181,14 +181,18 @@ EnsurePTCGPBHelperInstalled() {
                 LogWarn("Stale ptcgpb helper on device (lacks 'mission' mode); attempting upgrade", "ADB.txt")
                 if (DownloadPTCGPBHelperToFile(helperUrl, localPath)) {
                     FileGetSize, helperSize, %localPath%
+                    pushed := false
                     if (helperSize >= minHelperSize && helperSize != remoteSize) {
-                        if (PtcgpbHelper_PushAndVerify(localPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize)) {
+                        pushed := PtcgpbHelper_PushAndVerify(localPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize)
+                        if (pushed)
                             LogInfo("ptcgpb helper upgraded on device to support 'mission' mode")
-                            session.set("ptcgpbHelperVerified", true)
-                            return true
-                        }
                     } else {
                         LogWarn("ptcgpb helper on device lacks 'mission' support and remote binary is unchanged/unavailable", "ADB.txt")
+                    }
+                    FileDelete, %localPath%
+                    if (pushed) {
+                        session.set("ptcgpbHelperVerified", true)
+                        return true
                     }
                 } else {
                     LogWarn("ptcgpb helper on device lacks 'mission' support and remote binary is unchanged/unavailable", "ADB.txt")
@@ -214,10 +218,13 @@ EnsurePTCGPBHelperInstalled() {
 
     FileGetSize, helperSize, %localPath%
     if (helperSize < minHelperSize) {
+        FileDelete, %localPath%
         LogWarn("Downloaded ptcgpb helper is unexpectedly small: " . helperSize . " bytes")
         return false
     }
-    if (!PtcgpbHelper_PushAndVerify(localPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize))
+    pushed := PtcgpbHelper_PushAndVerify(localPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize)
+    FileDelete, %localPath%
+    if (!pushed)
         return false
 
     LogInfo("ptcgpb helper installed via Windows download and adb push")
