@@ -18,7 +18,7 @@ BattleMgr_Open(popupX := "", popupY := "", keepCfg := false) {
     global g_bmMainHwnd, g_bmCtxRow
     global bm_StatusText, bm_UpdateBtn, bm_EnableStepUp, bm_EnableRandom, bm_EnableEvent
     global bm_CatBtnStepUp, bm_CatBtnRandom, bm_CatBtnEvent
-    global bm_RentalDeckDDL
+    global bm_RentalDeckDDL, bm_FarmRandomTasks, bm_RandomTasksHint
     global bm_TitleHeader, bm_BadgeText, bm_PeriodText
     global bm_QuickAllAutoBtn, bm_QuickAllFastBtn, bm_QuickResetBtn
     global bm_Diff1DDL, bm_Diff2DDL, bm_Diff3DDL, bm_Diff4DDL
@@ -62,8 +62,8 @@ BattleMgr_Open(popupX := "", popupY := "", keepCfg := false) {
     Gui, BattleMgr:Add, Button, x40 y164 w332 h30 Left gBattleMgr_SelectRandom vbm_CatBtnRandom BackgroundTrans, Random Battles
 
     if (hasEvents) {
-        Gui, BattleMgr:Add, Checkbox, % (g_bmCfg.enableEvent ? "Checked " : "") . "x16 y206 w20 h18 gBattleMgr_OnCatToggle vbm_EnableEvent"
-        Gui, BattleMgr:Add, Button, x40 y200 w332 h30 Left gBattleMgr_SelectEvent vbm_CatBtnEvent BackgroundTrans, Drop Events
+        Gui, BattleMgr:Add, Checkbox, x16 y206 w20 h18 Disabled gBattleMgr_OnCatToggle vbm_EnableEvent
+        Gui, BattleMgr:Add, Button, x40 y200 w332 h30 Left gBattleMgr_SelectEvent vbm_CatBtnEvent BackgroundTrans, Drop Events (Preview)
         nextY := 246
     } else {
         nextY := 210
@@ -73,6 +73,16 @@ BattleMgr_Open(popupX := "", popupY := "", keepCfg := false) {
     Gui, BattleMgr:Font, s9 Norm cWhite, Segoe UI
     ddlY := nextY + 18
     Gui, BattleMgr:Add, DropDownList, x16 y%ddlY% w356 AltSubmit +Hwndg_bmDeckDDLHwnd gBattleMgr_OnDeckChanged vbm_RentalDeckDDL Background15171B cWhite, Recommended (Auto)
+
+    extraY := ddlY + 38
+    Ui_AddSectionHeader("BattleMgr", 16, extraY, 356, "EXTRA REWARDS", "E5C07B")
+    chkY := extraY + 20
+    hintY := extraY + 40
+    Gui, BattleMgr:Font, s9 Norm cWhite, Segoe UI
+    Gui, BattleMgr:Add, Checkbox, % (g_bmCfg.farmRandomTasks ? "Checked " : "") . "x16 y" . chkY . " w356 h18 gBattleMgr_OnRandomTasksToggle vbm_FarmRandomTasks", Farm Random Battle Hourglass tasks
+    Gui, BattleMgr:Font, s8 Norm c9AA0A6, Segoe UI
+    Gui, BattleMgr:Add, Text, x34 y%hintY% w338 +0x80 c9AA0A6 vbm_RandomTasksHint, Repeats enabled Random tiers until +HG point tasks complete
+    Gui, BattleMgr:Font, s9 Norm cWhite, Segoe UI
 
     ; === Vertical Divider ===
     Gui, BattleMgr:Add, Progress, x384 y16 w1 h490 Background22262E c22262E, 100
@@ -110,7 +120,7 @@ BattleMgr_Open(popupX := "", popupY := "", keepCfg := false) {
     Gui, BattleMgr:Add, DropDownList, x%d3X% y164 w%ddlW% AltSubmit +Hwndg_bmDiff3Hwnd gBattleMgr_OnTierChanged vbm_Diff3DDL Background15171B cWhite, Auto|Fast|Skip
     Gui, BattleMgr:Add, DropDownList, x%d4X% y164 w%ddlW% AltSubmit +Hwndg_bmDiff4Hwnd gBattleMgr_OnTierChanged vbm_Diff4DDL Background15171B cWhite, Auto|Fast|Skip
     Gui, BattleMgr:Font, s8 Norm c9AA0A6, Segoe UI
-    Gui, BattleMgr:Add, Text, x396 y192 w568 +0x80 c9AA0A6, Auto: plays battle with rental deck   |   Fast: instant clear via app restart
+    Gui, BattleMgr:Add, Text, x396 y192 w568 +0x80 c9AA0A6, Auto: plays battle with rental deck   |   Fast: instant clear (Sandslash deck)
 
     Ui_AddSectionHeader("BattleMgr", 396, 212, 568, "BATTLES", "7AA2F7")
     Gui, BattleMgr:Font, s8 Norm c9AA0A6, Segoe UI
@@ -152,14 +162,15 @@ BattleMgr_Open(popupX := "", popupY := "", keepCfg := false) {
 
 BattleMgr_InitComboHeights() {
     global g_bmDeckDDLHwnd, g_bmDiff1Hwnd, g_bmDiff2Hwnd, g_bmDiff3Hwnd, g_bmDiff4Hwnd
+    dpiScale := A_ScreenDPI / 96.0
     for _, h in [g_bmDeckDDLHwnd, g_bmDiff1Hwnd, g_bmDiff2Hwnd, g_bmDiff3Hwnd, g_bmDiff4Hwnd] {
         if (!h)
             continue
-        SendMessage, 0x0153, -1, 18, , ahk_id %h%
-        SendMessage, 0x0153, 0, 22, , ahk_id %h%
+        DllCall("SendMessage", "Ptr", h, "UInt", 0x0153, "Ptr", -1, "Ptr", Round(18 * dpiScale), "Ptr")
+        DllCall("SendMessage", "Ptr", h, "UInt", 0x0153, "Ptr", 0, "Ptr", Round(22 * dpiScale), "Ptr")
     }
     if (g_bmDeckDDLHwnd)
-        SendMessage, 0x0160, 356, 0, , ahk_id %g_bmDeckDDLHwnd%
+        DllCall("SendMessage", "Ptr", g_bmDeckDDLHwnd, "UInt", 0x0160, "Ptr", Round(356 * dpiScale), "Ptr", 0, "Ptr")
 }
 
 BattleMgr_FitBattlesCols() {
@@ -182,7 +193,9 @@ BattleMgr_RefreshAll() {
 }
 
 BattleMgr_RefreshCatalogStatus() {
-    global g_bmCat
+    global g_bmCat, g_bmCfg
+
+    GuiControl, % "BattleMgr:Enable" . (IsObject(g_bmCfg) && g_bmCfg.enableRandom ? 1 : 0), bm_FarmRandomTasks
 
     if (!IsObject(g_bmCat) || !g_bmCat.ok) {
         GuiControl, BattleMgr:+cE5C07B, bm_StatusText
@@ -213,12 +226,16 @@ BattleMgr_RefreshCatalogStatus() {
     if (evCnt > 0)
         statusStr .= ", " . evCnt . " Event"
     statusStr .= ", " . rdCnt . " Rental"
+    needsWarn := false
     if (fresh.expiredGroups > 0) {
         statusStr .= " (" . fresh.expiredGroups . " expired)"
-        GuiControl, BattleMgr:+cE5C07B, bm_StatusText
-    } else {
-        GuiControl, BattleMgr:+c9AA0A6, bm_StatusText
+        needsWarn := true
     }
+    if (BattleCatalog_NeedsUpgrade(g_bmCat)) {
+        statusStr .= " (v" . (g_bmCat.version + 0) . " - update for HG tasks)"
+        needsWarn := true
+    }
+    GuiControl, % "BattleMgr:+c" . (needsWarn ? "E5C07B" : "9AA0A6"), bm_StatusText
     GuiControl, BattleMgr:, bm_StatusText, %statusStr%
 }
 
@@ -329,7 +346,7 @@ BattleMgr_RefreshCategoryButtons() {
         expired := (IsObject(grp) && BattleCatalog_IsGroupExpired(grp))
         catSum := BattleConfig_ComputeRewardSummary(g_bmCfg, g_bmCat, kind)
 
-        statusTag := expired ? "Expired" : (enabled ? (catSum.enabledCount . "/" . cnt) : "Off")
+        statusTag := expired ? "Expired" : (kind = "event" ? "Preview" : (enabled ? (catSum.enabledCount . "/" . cnt) : "Off"))
         btnTxt := " " . BattleMgr_KindLabel(kind) . "  |  " . statusTag
         if (endsStr != "")
             btnTxt .= "  |  Ends " . endsStr
@@ -381,6 +398,8 @@ BattleMgr_FormatRewardListShort(rewards) {
         return "-"
     parts := []
     for _, rw in rewards {
+        if (rw.HasKey("scheduleActive") && !rw.scheduleActive)
+            continue
         lbl := Trim(rw.label)
         if (lbl = "")
             continue
@@ -416,8 +435,8 @@ BattleMgr_RefreshCategoryDetail() {
     titleTxt := BattleMgr_KindLabel(kind)
     periodTxt := "No active events in catalog"
     catExpired := (IsObject(grp) && BattleCatalog_IsGroupExpired(grp))
-    badgeTxt := catExpired ? "EXPIRED" : (catEnabled ? "ENABLED" : "DISABLED")
-    badgeCol := catExpired ? "E5C07B" : (catEnabled ? "6CC644" : "9AA0A6")
+    badgeTxt := catExpired ? "EXPIRED" : (kind = "event" ? "PREVIEW ONLY" : (catEnabled ? "ENABLED" : "DISABLED"))
+    badgeCol := catExpired ? "E5C07B" : (kind = "event" ? "E5C07B" : (catEnabled ? "6CC644" : "9AA0A6"))
 
     if (IsObject(grp)) {
         grpTitle := BattleCatalog_GetLocalizedTitle(grp.titles, "")
@@ -449,6 +468,7 @@ BattleMgr_RefreshCategoryDetail() {
     GuiControl, BattleMgr:Choose, bm_Diff3DDL, % BattleMgr_MethodIdxFromStr(g_bmCfg.strategy[prefix . "_3"])
     GuiControl, BattleMgr:Choose, bm_Diff4DDL, % BattleMgr_MethodIdxFromStr(g_bmCfg.strategy[prefix . "_4"])
 
+    Gui, BattleMgr:Default
     Gui, BattleMgr:ListView, bm_BattlesLV
     prevSel := LV_GetNext(0, "F")
     LV_Delete()
@@ -465,6 +485,11 @@ BattleMgr_RefreshCategoryDetail() {
             modeText := isBlocked ? "Blocked" : BattleMgr_FormatMethodDisplay(effM, isOvr, catEnabled)
             bTitle := BattleCatalog_GetLocalizedTitle(b.titles, b.battleId)
             rwShort := BattleMgr_FormatRewardListShort(b.clearRewards)
+            if (BattleConfig_RandomTasksEnabled(g_bmCfg, b)) {
+                thg := BattleConfig_BattleHourglassTaskSum(b)
+                if (thg > 0)
+                    rwShort := (rwShort = "-" ? "" : rwShort . " ") . "(+" . thg . " HG tasks)"
+            }
             diffLbl := (b.difficultyLabel != "") ? b.difficultyLabel : ("T" . b.difficulty)
 
             rowIdx := LV_Add("", idx, diffLbl, bTitle, rwShort, modeText)
@@ -503,8 +528,12 @@ BattleMgr_RefreshCategoryRewards() {
     catSum := BattleConfig_ComputeRewardSummary(g_bmCfg, g_bmCat, g_bmSelKind)
 
     chips := []
-    if (catSum.packHg > 0)
-        chips.Push({text: "Pack Hourglass x" . BattleMgr_FormatInt(catSum.packHg), bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+    if (catSum.packHg > 0) {
+        phgText := "Pack Hourglass x" . BattleMgr_FormatInt(catSum.packHg)
+        if (catSum.taskPackHg > 0)
+            phgText .= " (+" . BattleMgr_FormatInt(catSum.taskPackHg) . " tasks)"
+        chips.Push({text: phgText, bg: 0x16263A, border: 0x2F5B8C, fg: 0x9CDCFE})
+    }
     if (catSum.wonderHg > 0)
         chips.Push({text: "Wonder Hourglass x" . BattleMgr_FormatInt(catSum.wonderHg), bg: 0x1E2538, border: 0x42527A, fg: 0xC5D4F7})
     if (catSum.shinedust > 0)
@@ -524,7 +553,7 @@ BattleMgr_RefreshCategoryRewards() {
 }
 
 BattleMgr_RefreshGlobalSummary() {
-    global g_bmCfg, g_bmCat
+    global g_bmCfg, g_bmCat, g_bmSelKind
 
     sum := BattleConfig_ComputeRewardSummary(g_bmCfg, g_bmCat)
 
@@ -538,7 +567,18 @@ BattleMgr_RefreshGlobalSummary() {
             warnStr := "Blocked: " . missing.Length() . " battles require " . missName . " (currently skipped)."
         GuiControl, BattleMgr:, bm_PrereqWarn, %warnStr%
     } else {
-        GuiControl, BattleMgr:, bm_PrereqWarn,
+        tipStr := ""
+        if (g_bmSelKind = "event") {
+            tipStr := "Drop Events are shown for catalog preview; runtime automation is not enabled yet."
+        } else if (g_bmCfg.farmRandomTasks && g_bmCfg.enableRandom && IsObject(g_bmCat) && g_bmCat.ok) {
+            for _, rb in g_bmCat.allBattles {
+                if (rb.kind = "random" && BattleConfig_RandomTasksEnabled(g_bmCfg, rb) && BattleConfig_EffectiveMethod(g_bmCfg, rb) = "auto") {
+                    tipStr := "Tip: Fast mode recommended for Random Battle Hourglass tasks."
+                    break
+                }
+            }
+        }
+        GuiControl, BattleMgr:, bm_PrereqWarn, %tipStr%
     }
 
     if (sum.enabledCount > 0) {
@@ -581,6 +621,7 @@ BattleMgr_SelectCategory(kind) {
     g_bmSelKind := kind
     BattleMgr_RefreshCategoryButtons()
     BattleMgr_RefreshCategoryDetail()
+    BattleMgr_RefreshGlobalSummary()
 }
 
 BattleMgr_SelectStepUp:
@@ -599,8 +640,16 @@ BattleMgr_OnCatToggle:
     Gui, BattleMgr:Submit, NoHide
     g_bmCfg.enableStepUp := bm_EnableStepUp ? 1 : 0
     g_bmCfg.enableRandom := bm_EnableRandom ? 1 : 0
-    if (BattleMgr_HasDropEvents())
-        g_bmCfg.enableEvent := bm_EnableEvent ? 1 : 0
+    g_bmCfg.enableEvent := 0
+    GuiControl, % "BattleMgr:Enable" . (g_bmCfg.enableRandom ? 1 : 0), bm_FarmRandomTasks
+    BattleMgr_RefreshCategoryButtons()
+    BattleMgr_RefreshCategoryDetail()
+    BattleMgr_RefreshGlobalSummary()
+return
+
+BattleMgr_OnRandomTasksToggle:
+    Gui, BattleMgr:Submit, NoHide
+    g_bmCfg.farmRandomTasks := bm_FarmRandomTasks ? 1 : 0
     BattleMgr_RefreshCategoryButtons()
     BattleMgr_RefreshCategoryDetail()
     BattleMgr_RefreshGlobalSummary()
@@ -729,6 +778,7 @@ return
 
 BattleMgr_OnBattlesLV:
     if (A_GuiEvent = "DoubleClick") {
+        Gui, BattleMgr:Default
         Gui, BattleMgr:ListView, bm_BattlesLV
         row := A_EventInfo + 0
         if (row < 1 || row > g_bmBattleRows.Length())
@@ -745,6 +795,7 @@ BattleMgr_OnBattlesLV:
             nextMode := "auto"
         BattleMgr_SetRowOverride(row, nextMode)
     } else if (A_GuiEvent = "RightClick") {
+        Gui, BattleMgr:Default
         Gui, BattleMgr:ListView, bm_BattlesLV
         row := A_EventInfo
         if (row < 1 || row > g_bmBattleRows.Length())
@@ -762,117 +813,13 @@ BattleMgr_OnBattlesLV:
     }
 return
 
-BattleMgr_ExecCapture(cmd) {
-    if (IsFunc("CmdRet"))
-        return Func("CmdRet").Call(cmd)
-    outTmp := A_Temp . "\bm_cmd_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
-    FileDelete, %outTmp%
-    fullCmd := cmd . " > """ . outTmp . """ 2>&1"
-    RunWait, %A_ComSpec% /c "%fullCmd%", , Hide UseErrorLevel
-    outText := ""
-    if (FileExist(outTmp)) {
-        FileRead, outText, *P65001 %outTmp%
-        FileDelete, %outTmp%
-    }
-    return outText
-}
-
-BattleMgr_QueryOnlineDevice(adbPath) {
-    devOut := BattleMgr_ExecCapture("""" . adbPath . """ devices")
-    Loop, Parse, devOut, `n, `r
-    {
-        line := Trim(A_LoopField)
-        if (RegExMatch(line, "^(\S+)\s+device(\s|$)", m))
-            return m1
-    }
-    return ""
-}
-
-BattleMgr_FindOnlineAdbSerial(adbPath, mumuFolder) {
-    serial := BattleMgr_QueryOnlineDevice(adbPath)
-    if (serial != "")
-        return serial
-
-    endpoints := {}
-    mgrOut := ""
-    if (IsFunc("MuMuManagerCommand")) {
-        mgrOut := Func("MuMuManagerCommand").Call("info -v all", true)
-    } else {
-        for _, sub in ["\nx_main\MuMuManager.exe", "\shell\MuMuManager.exe"] {
-            candMgr := mumuFolder . sub
-            if (FileExist(candMgr)) {
-                mgrOut := BattleMgr_ExecCapture("""" . candMgr . """ info -v all")
-                break
-            }
-        }
-    }
-
-    if (mgrOut != "") {
-        pos := 1
-        while (foundPos := RegExMatch(mgrOut, "s)""([^""]+)""\s*:\s*\{(.*?)\}", blk, pos)) {
-            objectBody := blk2
-            if (RegExMatch(objectBody, """adb_port""\s*:\s*""?(\d+)""?", portMatch)) {
-                port := portMatch1 + 0
-                if (port > 0) {
-                    host := RegExMatch(objectBody, """adb_host_ip""\s*:\s*""([^""]+)""", ipMatch) ? ipMatch1 : "127.0.0.1"
-                    usePort := (host = "127.0.0.1" || host = "localhost") ? port : 5555
-                    endpoints[host . ":" . usePort] := true
-                }
-            }
-            pos := foundPos + StrLen(blk)
-        }
-    }
-
-    if (!endpoints.Count()) {
-        searchDirs := [mumuFolder . "\vms", mumuFolder . "\nx_device\15.0\vms"]
-        for _, baseDir in searchDirs {
-            if (!InStr(FileExist(baseDir), "D"))
-                continue
-            Loop, Files, %baseDir%\extra_config.json, FR
-            {
-                FileRead, cfgText, *P65001 %A_LoopFileFullPath%
-                pos := 1
-                while (p := RegExMatch(cfgText, """adb_(?:host_)?port""\s*:\s*""?(\d+)""?", pm, pos)) {
-                    port := pm1 + 0
-                    if (port > 0)
-                        endpoints["127.0.0.1:" . port] := true
-                    pos := p + StrLen(pm)
-                }
-            }
-        }
-    }
-
-    for ep, _ in endpoints
-        BattleMgr_ExecCapture("""" . adbPath . """ connect " . ep)
-
-    return BattleMgr_QueryOnlineDevice(adbPath)
-}
-
-BattleMgr_EnsureAdbRoot(adbPath, serial) {
-    if (serial = "")
-        return false
-    idOut := BattleMgr_ExecCapture("""" . adbPath . """ -s " . serial . " shell id")
-    if (InStr(idOut, "uid=0("))
-        return true
-
-    BattleMgr_ExecCapture("""" . adbPath . """ -s " . serial . " root")
-    Loop, 8 {
-        Sleep, 350
-        if (InStr(serial, ":"))
-            BattleMgr_ExecCapture("""" . adbPath . """ connect " . serial)
-        idOut := BattleMgr_ExecCapture("""" . adbPath . """ -s " . serial . " shell id")
-        if (InStr(idOut, "uid=0("))
-            return true
-    }
-    return false
-}
-
 BattleMgr_UpdateCatalog:
     BattleMgr_RunUpdateCatalog()
 return
 
 BattleMgr_RunUpdateCatalog() {
-    global botConfig, g_bmCat, g_bmMainHwnd
+    global botConfig, g_bmCat, g_bmCfg, g_bmMainHwnd
+    global bm_EnableStepUp, bm_EnableRandom, bm_EnableEvent, bm_FarmRandomTasks
 
     hadEvents := BattleMgr_HasDropEvents()
 
@@ -891,7 +838,7 @@ BattleMgr_RunUpdateCatalog() {
         return
     }
 
-    serial := BattleMgr_FindOnlineAdbSerial(adbPath, mumuFolder)
+    serial := MuMu_FindOnlineAdbSerial(adbPath, mumuFolder)
     if (serial = "") {
         MsgBox, 48, Update from Game Failed, No running MuMu instance found via ADB.`n`nMake sure at least one instance is running, then try again.
         return
@@ -918,79 +865,129 @@ BattleMgr_RunUpdateCatalog() {
     isSuccess := false
     exitCode := -1
     outText := ""
+    errMsg := ""
     try {
-        BattleMgr_EnsureAdbRoot(adbPath, serial)
+        MuMu_EnsureAdbRoot(adbPath, serial)
+        MuMu_EnsurePtcgpbHelper(adbPath, serial, false)
 
         remoteJson := "/data/local/tmp/battles_locale.json"
         localJson := BattleCatalog_Path()
         localTmp := localJson . ".tmp"
-        FileDelete, %localTmp%
-
         outTmp := A_Temp . "\battle_catalog_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
-        FileDelete, %outTmp%
         cmd := """" . adbPath . """ -s " . serial . " shell ""/data/ptcgp/ptcgpb battle-catalog --out " . remoteJson . " --force"" > """ . outTmp . """ 2>&1"
-        RunWait, %A_ComSpec% /c "%cmd%", , Hide UseErrorLevel
-        exitCode := ErrorLevel
-        if (FileExist(outTmp)) {
-            FileRead, outText, *P65001 %outTmp%
-            FileDelete, %outTmp%
-        }
 
-        if (InStr(outText, "unknown mode") || InStr(outText, "No such file") || InStr(outText, "not found")) {
-            BattleMgr_RefreshCatalogStatus()
-            MsgBox, 48, Update from Game Failed, % "The on-device helper (/data/ptcgp/ptcgpb) on " . serial . " is missing or does not support 'battle-catalog'.`n`nDetails:`n" . Trim(outText)
-            return
-        }
+        upgradeTried := false
+        Loop, 2 {
+            if (FileExist(localTmp))
+                FileDelete, %localTmp%
+            if (FileExist(outTmp))
+                FileDelete, %outTmp%
+            RunWait, %A_ComSpec% /c "%cmd%", , Hide UseErrorLevel
+            exitCode := ErrorLevel
+            outText := ""
+            if (FileExist(outTmp)) {
+                FileRead, outText, *P65001 %outTmp%
+                if (FileExist(outTmp))
+                    FileDelete, %outTmp%
+            }
 
-        isSuccess := (exitCode = 0 || RegExMatch(outText, """status""\s*:\s*""(updated|up_to_date)"""))
-        if (isSuccess) {
+            if (InStr(outText, "unknown mode") || InStr(outText, "No such file") || InStr(outText, "not found")) {
+                if (A_Index = 1 && !upgradeTried) {
+                    upgradeTried := true
+                    if (MuMu_EnsurePtcgpbHelper(adbPath, serial, true))
+                        continue
+                }
+                errMsg := "The on-device helper (/data/ptcgp/ptcgpb) on " . serial . " is missing or does not support 'battle-catalog'.`n`nDetails:`n" . Trim(outText)
+                break
+            }
+
+            isSuccess := (exitCode = 0 || RegExMatch(outText, """status""\s*:\s*""(updated|up_to_date|kept_existing)"""))
+            if (!isSuccess) {
+                rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
+                RunWait, %rmCmd%, , Hide UseErrorLevel
+                break
+            }
+
             pullCmd := """" . adbPath . """ -s " . serial . " pull " . remoteJson . " """ . localTmp . """"
             RunWait, %pullCmd%, , Hide UseErrorLevel
             pullExit := ErrorLevel
             rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
             RunWait, %rmCmd%, , Hide UseErrorLevel
-            FileGetSize, pulledSize, %localTmp%
+            pulledSize := 0
+            if (FileExist(localTmp))
+                FileGetSize, pulledSize, %localTmp%
             if (pullExit != 0 || !FileExist(localTmp) || pulledSize <= 200) {
-                FileDelete, %localTmp%
-                BattleMgr_RefreshCatalogStatus()
-                MsgBox, 48, Update from Game Failed, % "battle-catalog succeeded on " . serial . " but pulling " . remoteJson . " failed (exit=" . pullExit . ", size=" . pulledSize . ")."
-                return
+                if (FileExist(localTmp))
+                    FileDelete, %localTmp%
+                isSuccess := false
+                errMsg := "battle-catalog succeeded on " . serial . " but pulling " . remoteJson . " failed (exit=" . pullExit . ", size=" . pulledSize . ")."
+                break
+            }
+            if (!BattleCatalog_ShouldReplaceExisting(localJson, localTmp)) {
+                if (FileExist(localTmp))
+                    FileDelete, %localTmp%
+                errMsg := "The extracted catalog from " . serial . " is missing core battle tables; kept the existing complete battles_locale.json."
+                break
             }
             SplitPath, localJson, , helperDir
             if (helperDir != "" && !FileExist(helperDir))
                 FileCreateDir, %helperDir%
-            FileMove, %localTmp%, %localJson%, 1
-            if (ErrorLevel) {
-                FileDelete, %localTmp%
-                BattleMgr_RefreshCatalogStatus()
-                MsgBox, 48, Update from Game Failed, % "Failed to move pulled catalog file to " . localJson . "."
-                return
+            moveOk := true
+            try {
+                FileMove, %localTmp%, %localJson%, 1
+            } catch {
+                moveOk := false
             }
-        } else {
-            rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
-            RunWait, %rmCmd%, , Hide UseErrorLevel
+            if (!moveOk || ErrorLevel) {
+                if (FileExist(localTmp))
+                    FileDelete, %localTmp%
+                isSuccess := false
+                errMsg := "Failed to move pulled catalog file to " . localJson . "."
+                break
+            }
+            pulledCat := BattleCatalog_Load(true)
+            if (A_Index = 1 && !upgradeTried && BattleCatalog_NeedsUpgrade(pulledCat)) {
+                upgradeTried := true
+                if (MuMu_EnsurePtcgpbHelper(adbPath, serial, true))
+                    continue
+            }
+            break
         }
+    } catch e {
+        isSuccess := false
+        errMsg := "Unexpected error during catalog refresh: " . (IsObject(e) ? e.Message : e)
     } finally {
         if (acquiredMutex)
             DllCall("ReleaseMutex", "Ptr", hMutex)
         if (hMutex)
             DllCall("CloseHandle", "Ptr", hMutex)
-        GuiControl, BattleMgr:Enable, bm_UpdateBtn
+        if (g_bmMainHwnd && WinExist("ahk_id " . g_bmMainHwnd))
+            GuiControl, BattleMgr:Enable, bm_UpdateBtn
     }
 
+    uiAlive := (g_bmMainHwnd && WinExist("ahk_id " . g_bmMainHwnd))
+    if (errMsg != "") {
+        if (uiAlive)
+            BattleMgr_RefreshCatalogStatus()
+        MsgBox, 48, Update from Game Failed, %errMsg%
+        return
+    }
     if (!isSuccess) {
-        BattleMgr_RefreshCatalogStatus()
+        if (uiAlive)
+            BattleMgr_RefreshCatalogStatus()
         MsgBox, 48, Update from Game Failed, % "Failed to extract solo battles from MuMu (" . serial . ").`n`nExit code: " . exitCode . "`nDetails:`n" . Trim(outText)
         return
     }
 
     g_bmCat := BattleCatalog_Load(true)
-    if (BattleMgr_HasDropEvents() != hadEvents && g_bmMainHwnd && WinExist("ahk_id " . g_bmMainHwnd)) {
+    if (!g_bmMainHwnd || !WinExist("ahk_id " . g_bmMainHwnd))
+        return
+    if (BattleMgr_HasDropEvents() != hadEvents) {
         Gui, BattleMgr:Submit, NoHide
         g_bmCfg.enableStepUp := bm_EnableStepUp ? 1 : 0
         g_bmCfg.enableRandom := bm_EnableRandom ? 1 : 0
-        if (hadEvents)
-            g_bmCfg.enableEvent := bm_EnableEvent ? 1 : 0
+        g_bmCfg.farmRandomTasks := bm_FarmRandomTasks ? 1 : 0
+        g_bmCfg.enableEvent := 0
         WinGetPos, curX, curY,,, ahk_id %g_bmMainHwnd%
         BattleMgr_Open(curX, curY, true)
         return
@@ -1002,12 +999,13 @@ BattleMgr_Save:
     Gui, BattleMgr:Submit, NoHide
     g_bmCfg.enableStepUp := bm_EnableStepUp ? 1 : 0
     g_bmCfg.enableRandom := bm_EnableRandom ? 1 : 0
-    if (BattleMgr_HasDropEvents())
-        g_bmCfg.enableEvent := bm_EnableEvent ? 1 : 0
+    g_bmCfg.farmRandomTasks := bm_FarmRandomTasks ? 1 : 0
+    g_bmCfg.enableEvent := 0
     g_bmCfg.requireBT := 1
     BattleConfig_Save(g_bmCfg)
     if (IsFunc("UpdateBattleMgrButtonText"))
         Func("UpdateBattleMgrButtonText").Call()
+    g_bmMainHwnd := 0
     Gui, BattleMgr:Destroy
     if (g_bmStandaloneExitOnClose)
         ExitApp
@@ -1015,6 +1013,7 @@ return
 
 BattleMgrGuiEscape:
 BattleMgrGuiClose:
+    g_bmMainHwnd := 0
     Gui, BattleMgr:Destroy
     if (g_bmStandaloneExitOnClose)
         ExitApp

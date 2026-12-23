@@ -26,26 +26,7 @@ SB_DisplayName(battleObj) {
 }
 
 SB_FoldLatinDiacritics(s) {
-    static groups := ""
-    if (!IsObject(groups)) {
-        groups := [["ss", [0x00DF, 0x1E9E]]
-            , ["oe", [0x0153, 0x0152]]
-            , ["ae", [0x00E6, 0x00C6]]
-            , ["a",  [0x00E0, 0x00E1, 0x00E2, 0x00E3, 0x00E4, 0x00E5, 0x00C0, 0x00C1, 0x00C2, 0x00C3, 0x00C4, 0x00C5]]
-            , ["c",  [0x00E7, 0x00C7]]
-            , ["e",  [0x00E8, 0x00E9, 0x00EA, 0x00EB, 0x00C8, 0x00C9, 0x00CA, 0x00CB]]
-            , ["i",  [0x00EC, 0x00ED, 0x00EE, 0x00EF, 0x00CC, 0x00CD, 0x00CE, 0x00CF]]
-            , ["n",  [0x00F1, 0x00D1]]
-            , ["o",  [0x00F2, 0x00F3, 0x00F4, 0x00F5, 0x00F6, 0x00F8, 0x00D2, 0x00D3, 0x00D4, 0x00D5, 0x00D6, 0x00D8]]
-            , ["u",  [0x00F9, 0x00FA, 0x00FB, 0x00FC, 0x00D9, 0x00DA, 0x00DB, 0x00DC]]
-            , ["y",  [0x00FD, 0x00FF, 0x00DD, 0x0178]]]
-    }
-    for _, grp in groups {
-        rep := grp[1]
-        for _, cp in grp[2]
-            s := StrReplace(s, Chr(cp), rep)
-    }
-    return s
+    return SpecialEvent_FoldLatinDiacritics(s)
 }
 
 SB_NormOcrText(s) {
@@ -80,6 +61,32 @@ SB_IsInCategoryLobby(cap := "") {
     return true
 }
 
+SB_PersistCompletedRandomTasks(targets, cfg, ramTryCounts, clearedSet) {
+    global session
+    if (!IsObject(targets) || !IsObject(ramTryCounts) || !IsObject(clearedSet))
+        return 0
+    doneKeys := []
+    for _, t in targets {
+        b := t.battle
+        if (!IsObject(b) || !BattleConfig_RandomTasksEnabled(cfg, b))
+            continue
+        bid := b.battleId
+        if (!ramTryCounts.HasKey(bid))
+            continue
+        doneKey := SB_RandomTasksDoneKey(bid)
+        if (clearedSet.HasKey(doneKey))
+            continue
+        tState := SB_GetPendingHourglassTasks(b, ramTryCounts, clearedSet)
+        if (tState.pendingCount <= 0) {
+            clearedSet[doneKey] := true
+            doneKeys.Push(doneKey)
+        }
+    }
+    if (doneKeys.Length() > 0)
+        AccountMetadata_MarkSoloBattlesCleared(session.get("scriptName"), session.get("accountFileName"), doneKeys, session.get("loadedAccount"))
+    return doneKeys.Length()
+}
+
 SB_ShouldAutoRefreshCatalog(rawTick, nowTick, intervalMs := 900000) {
     if (rawTick = "")
         return true
@@ -92,24 +99,47 @@ SB_ShouldAutoRefreshCatalog(rawTick, nowTick, intervalMs := 900000) {
 SB_SortOcrWordsReadingOrder(ByRef words) {
     if (!IsObject(words) || words.Length() <= 1)
         return
+    ; Sort all words by y ascending first
     Loop, % words.Length() {
         i := A_Index
         if (i = 1)
             continue
         cur := words[i]
-        curRow := cur.y // 10
         j := i - 1
-        while (j >= 1) {
-            jRow := words[j].y // 10
-            if (jRow > curRow || (jRow = curRow && words[j].x > cur.x)) {
-                words[j + 1] := words[j]
-                j--
-            } else {
-                break
-            }
+        while (j >= 1 && words[j].y > cur.y) {
+            words[j + 1] := words[j]
+            j--
         }
         words[j + 1] := cur
     }
+    ; Cluster consecutive words within 10px of the line's top y, then sort each line by x
+    lines := []
+    for _, w in words {
+        if (lines.Length() = 0 || Abs(w.y - lines[lines.Length()].topY) > 10) {
+            lines.Push({topY: w.y, items: [w]})
+        } else {
+            lines[lines.Length()].items.Push(w)
+        }
+    }
+    sorted := []
+    for _, ln in lines {
+        items := ln.items
+        Loop, % items.Length() {
+            i := A_Index
+            if (i = 1)
+                continue
+            cur := items[i]
+            j := i - 1
+            while (j >= 1 && items[j].x > cur.x) {
+                items[j + 1] := items[j]
+                j--
+            }
+            items[j + 1] := cur
+        }
+        for _, w in items
+            sorted.Push(w)
+    }
+    words := sorted
 }
 
 SB_ResumePopupOpen(cap := "") {
@@ -770,10 +800,13 @@ SB_OpenRentalDecksModal(cfg) {
 }
 
 SB_ConfirmDeckModal(cfg) {
+    global session
     deadline := A_TickCount + 8000
     nextTap := 0
     confirmed := false
     while (A_TickCount <= deadline) {
+        if (IsObject(session))
+            writeLastActivityEpoch(session.get("scriptName"), 4000)
         if (BTT_PrepScreenOpen() && !BTT_DeckModalOpen()) {
             confirmed := true
             break
@@ -783,6 +816,15 @@ SB_ConfirmDeckModal(cfg) {
             nextTap := A_TickCount + 1400
         }
         Sleep, 150
+    }
+    if (!confirmed) {
+        BTT_DevTap(140, 908)
+        cancelDeadline := A_TickCount + 5000
+        while (A_TickCount <= cancelDeadline && !BTT_PrepScreenOpen()) {
+            if (IsObject(session))
+                writeLastActivityEpoch(session.get("scriptName"), 4000)
+            Sleep, 150
+        }
     }
     SetGameSpeed(SB_BattleSpeed())
     return confirmed
@@ -870,6 +912,7 @@ SB_SelectDeckForAuto(cfg, cat, battleObj := "") {
             words := RapidOcr_Run(shot, langTag, 20, 360, 500, 440)
             FileDelete, %shot%
             if (IsObject(words)) {
+                SB_SortOcrWordsReadingOrder(words)
                 ; Check left column (x < 270) and right column (x >= 270) in top & bottom halves
                 for _, rowBand in [{y1: 360, y2: 660, cy: 520}, {y1: 661, y2: 800, cy: 740}] {
                     for _, colBand in [{x1: 20, x2: 269, cx: 144}, {x1: 270, x2: 520, cx: 396}] {
@@ -947,6 +990,7 @@ SB_AdvancePostVictoryToLobby(timeoutSec := 65, isRandom := false, errTickBefore 
 
     deadline := A_TickCount + (timeoutSec * 1000)
     cleanLobbyFrames := 0
+    battleActTicks := 0
     nextTap := 0
     while (A_TickCount <= deadline) {
         writeLastActivityEpoch(session.get("scriptName"), 4000)
@@ -986,14 +1030,24 @@ SB_AdvancePostVictoryToLobby(timeoutSec := 65, isRandom := false, errTickBefore 
 
         if (A_TickCount >= nextTap) {
             if (BTT_Match("BattleToast")) {
+                battleActTicks := 0
                 BTT_DevTap(270, 770)
                 nextTap := A_TickCount + 950
             } else if (BTT_PrepScreenOpen()) {
+                battleActTicks := 0
                 BTT_DevTap(270, 912)
                 nextTap := A_TickCount + 1400
             } else if (!BTT_Match("BattleActivated")) {
+                battleActTicks := 0
                 BTT_DevTap(355, 905)
                 nextTap := A_TickCount + 950
+            } else {
+                battleActTicks++
+                if (battleActTicks >= 3) {
+                    BTT_DevTap(387, 708)
+                    nextTap := A_TickCount + 1200
+                    battleActTicks := 0
+                }
             }
         }
         Sleep, 200
@@ -1022,7 +1076,7 @@ SB_ExecuteAutoBattle(cfg, cat, battleObj, ByRef autoDeckState) {
         }
         if (deckOk) {
             autoDeckState := (deckMode = "recommended") ? (isRandom ? "first_rental" : "recommended") : "fixed"
-        } else if (deckMode != "recommended") {
+        } else if (deckMode = "current") {
             autoDeckState := "fixed"
         }
     }
@@ -1031,7 +1085,8 @@ SB_ExecuteAutoBattle(cfg, cat, battleObj, ByRef autoDeckState) {
     Sleep, 300
 
     navFailCount := 0
-    Loop {
+    maxAttempts := 6
+    Loop, %maxAttempts% {
         attempt := A_Index
         ; Ensure we are on prep screen if retrying after a loss that returned to lobby or recovery
         if (!BTT_PrepScreenOpen()) {
@@ -1120,6 +1175,7 @@ SB_ExecuteAutoBattle(cfg, cat, battleObj, ByRef autoDeckState) {
                 if (A_TickCount >= nextPidCheck) {
                     if (getPTCGPAppPid() = "") {
                         SB_Warn("Game process exited during Auto-Battle on " . battleObj.battleId)
+                        adbWriteRaw("rm -f /data/data/jp.pokemon.pokemontcgp/files/UserPreferences/v1/SoloBattleResumeUserPrefs")
                         startPTCGPApp()
                         waitForAppBootScreen()
                         SetConfiguredGameSpeed()
@@ -1356,7 +1412,131 @@ SB_RamClearedMap(ramStatus) {
     return m
 }
 
-SB_SyncRamClearedStatus(ByRef clearedSet, maxAttempts := 2) {
+SB_SelectSandslashDeck() {
+    global session
+    SetGameSpeed(1)
+    Sleep, 400
+
+    deadline := A_TickCount + 8000
+    nextTap := 0
+    modalOpen := false
+    while (A_TickCount <= deadline) {
+        writeLastActivityEpoch(session.get("scriptName"), 4000)
+        if (!BTT_PrepScreenOpen() && BTT_DeckModalOpen()) {
+            modalOpen := true
+            break
+        }
+        if (BTT_DeckEditorOpen()) {
+            BTT_DevTap(140, 910)
+            Sleep, 1000
+        }
+        if (A_TickCount >= nextTap) {
+            BTT_DevTap(270, 620)
+            nextTap := A_TickCount + 1400
+        }
+        Sleep, 150
+    }
+    if (!modalOpen) {
+        SB_Warn("Fast mode: deck modal did not open for 01 Sandslash Deck; keeping current deck")
+        SetConfiguredGameSpeed()
+        return false
+    }
+    Sleep, 400
+
+    if (BTT_RentalTabActive()) {
+        deadline := A_TickCount + 6000
+        nextTap := 0
+        myTab := false
+        while (A_TickCount <= deadline) {
+            writeLastActivityEpoch(session.get("scriptName"), 4000)
+            if (!BTT_RentalTabActive()) {
+                myTab := true
+                break
+            }
+            if (A_TickCount >= nextTap) {
+                BTT_DevTap(140, 822)
+                nextTap := A_TickCount + 1200
+            }
+            Sleep, 150
+        }
+        if (!myTab) {
+            SB_Warn("Fast mode: My Decks tab did not activate; cancelling deck modal")
+            BTT_DevTap(140, 908)
+            cancelDeadline := A_TickCount + 5000
+            while (A_TickCount <= cancelDeadline && !BTT_PrepScreenOpen()) {
+                writeLastActivityEpoch(session.get("scriptName"), 4000)
+                Sleep, 200
+            }
+            SetConfiguredGameSpeed()
+            return false
+        }
+        Sleep, 400
+    }
+
+    ; Select guaranteed starter slot 01 Sandslash Deck (top-right slot on My Decks)
+    BTT_DevTap(398, 370)
+    Sleep, 350
+
+    deadline := A_TickCount + 10000
+    nextTap := 0
+    confirmed := false
+    while (A_TickCount <= deadline) {
+        writeLastActivityEpoch(session.get("scriptName"), 4000)
+        if (BTT_PrepScreenOpen() && !BTT_DeckModalOpen()) {
+            confirmed := true
+            break
+        }
+        if (A_TickCount >= nextTap) {
+            BTT_DevTap(395, 908)
+            nextTap := A_TickCount + 1400
+        }
+        Sleep, 150
+    }
+    if (!confirmed) {
+        BTT_DevTap(140, 908)
+        cancelDeadline := A_TickCount + 5000
+        while (A_TickCount <= cancelDeadline && !BTT_PrepScreenOpen()) {
+            writeLastActivityEpoch(session.get("scriptName"), 4000)
+            Sleep, 150
+        }
+    }
+    SetConfiguredGameSpeed()
+    if (confirmed)
+        SB_Log("Fast mode: selected 01 Sandslash Deck")
+    else
+        SB_Warn("Fast mode: confirm OK timed out selecting 01 Sandslash Deck")
+    return confirmed
+}
+
+SB_RandomTasksDoneKey(battleId) {
+    return battleId . "#tasks"
+}
+
+SB_GetPendingHourglassTasks(battleObj, ramTryCounts := "", clearedSet := "") {
+    res := {pendingCount: 0, remPoints: 0, maxTarget: 0}
+    if (!IsObject(battleObj) || !IsObject(battleObj.hourglassTasks) || battleObj.hourglassTasks.Length() = 0)
+        return res
+    bid := battleObj.battleId
+    hasRamForBattle := (IsObject(ramTryCounts) && ramTryCounts.HasKey(bid))
+    if (!hasRamForBattle && IsObject(clearedSet) && clearedSet.HasKey(SB_RandomTasksDoneKey(bid)))
+        return res
+    for _, tk in battleObj.hourglassTasks {
+        tid := tk.battleTryId
+        target := tk.targetCount + 0
+        if (target > res.maxTarget)
+            res.maxTarget := target
+        cur := (hasRamForBattle && ramTryCounts[bid].HasKey(tid)) ? (ramTryCounts[bid][tid] + 0) : 0
+        if (cur < target) {
+            res.pendingCount++
+            diff := target - cur
+            if (diff > res.remPoints)
+                res.remPoints := diff
+        }
+    }
+    return res
+}
+
+SB_SyncRamClearedStatus(ByRef clearedSet, maxAttempts := 2, ByRef ramTryCounts := "") {
     global session
     ramStatus := GetPtcgpbSoloBattleStatus(maxAttempts)
     if (!IsObject(ramStatus) || !ramStatus.ok)
@@ -1368,13 +1548,17 @@ SB_SyncRamClearedStatus(ByRef clearedSet, maxAttempts := 2) {
                 clearedSet[bid] := true
         }
     }
+    if (IsObject(ramStatus.tryCounts))
+        ramTryCounts := ramStatus.tryCounts
     return ramStatus
 }
 
-SB_PrereqsMet(battleObj, clearedSet) {
+SB_PrereqsMet(battleObj, clearedSet, cat := "", expiredIds := "") {
     if (!IsObject(battleObj.openConditions) || battleObj.openConditions.Length() = 0)
         return true
     for _, reqId in battleObj.openConditions {
+        if (IsObject(cat) && (!cat.byId.HasKey(reqId) || (IsObject(expiredIds) && expiredIds.HasKey(reqId))))
+            continue
         if (!clearedSet.HasKey(reqId))
             return false
     }
@@ -1386,9 +1570,9 @@ BotSoloBattles_Run() {
 
     cfg := BattleConfig_Load()
     cat := BattleCatalog_Load()
-    if (!IsObject(cat) || !cat.ok || BattleCatalog_IsAllExpired(cat)) {
+    if (BattleCatalog_NeedsRefresh(cat)) {
         if (SB_ShouldAutoRefreshCatalog(session.get("lastBattleCatalogAutoRefreshTick"), A_TickCount, 900000)) {
-            SB_Log("Helper\battles_locale.json missing or expired; auto-refreshing from game data...")
+            SB_Log("Helper\battles_locale.json missing, expired, or outdated (v<" . BattleCatalog_ExpectedVersion() . "); auto-refreshing from game data...")
             session.set("lastBattleCatalogAutoRefreshTick", A_TickCount)
             if (RefreshPtcgpbBattleCatalog(true))
                 cat := BattleCatalog_Load(true)
@@ -1403,20 +1587,42 @@ BotSoloBattles_Run() {
         return true
     }
 
-    targets := BattleConfig_GetTargetBattles(cfg, cat)
-    if (!IsObject(targets) || targets.Length() = 0) {
-        SB_Log("0 enabled battles configured in BattleManager.ini; skipping")
+    rawTargets := BattleConfig_GetTargetBattles(cfg, cat)
+    expiredIds := BattleConfig_GetExpiredBattleMap(cat)
+    blockedMap := BattleConfig_GetBlockedMap(cfg, cat)
+    targets := []
+    if (IsObject(rawTargets)) {
+        for _, t in rawTargets {
+            b := IsObject(t) ? t.battle : ""
+            if (!IsObject(b) || b.kind = "event" || blockedMap.HasKey(b.battleId))
+                continue
+            targets.Push(t)
+        }
+    }
+    if (targets.Length() = 0) {
+        SB_Log("0 reachable enabled battles configured in BattleManager.ini; skipping")
         return true
     }
 
     clearedSet := SB_GetClearedSetFromAccountMeta(session.get("scriptName"), session.get("accountFileName"), session.get("loadedAccount"))
-    ramInitial := SB_SyncRamClearedStatus(clearedSet, 2)
+    ramTryCounts := {}
+    ramInitial := SB_SyncRamClearedStatus(clearedSet, 2, ramTryCounts)
 
+    SB_PersistCompletedRandomTasks(targets, cfg, ramTryCounts, clearedSet)
     pending := []
     autoCnt := 0
     fastCnt := 0
     for _, t in targets {
-        if (clearedSet.HasKey(t.battle.battleId))
+        b := t.battle
+        bid := b.battleId
+        needClear := !clearedSet.HasKey(bid)
+        tasksEnabled := BattleConfig_RandomTasksEnabled(cfg, b)
+        needTasks := false
+        if (tasksEnabled) {
+            tState := SB_GetPendingHourglassTasks(b, ramTryCounts, clearedSet)
+            needTasks := (tState.pendingCount > 0)
+        }
+        if (!needClear && !needTasks)
             continue
         pending.Push(t)
         if (t.method = "auto")
@@ -1443,101 +1649,222 @@ BotSoloBattles_Run() {
 
     ; Re-sync RAM after entering Solo Hub if initial probe ran before Solo state loaded
     if (!IsObject(ramInitial) || !ramInitial.ok) {
-        ramHub := SB_SyncRamClearedStatus(clearedSet, 2)
+        ramHub := SB_SyncRamClearedStatus(clearedSet, 2, ramTryCounts)
         if (IsObject(ramHub) && ramHub.ok) {
             SB_Log("Solo Hub RAM sync: cleared=" . ramHub.clearedCount . "/" . ramHub.total)
+            SB_PersistCompletedRandomTasks(targets, cfg, ramTryCounts, clearedSet)
         }
     }
 
     currentKind := ""
     autoDeckState := ""
+    fastDeckSelected := false
     fastWonIds := []
     allOk := true
 
     for idx, t in targets {
         b := t.battle
         bid := b.battleId
-        if (clearedSet.HasKey(bid))
+        needClear := !clearedSet.HasKey(bid)
+        tasksEnabled := BattleConfig_RandomTasksEnabled(cfg, b)
+        needTasks := (tasksEnabled && SB_GetPendingHourglassTasks(b, ramTryCounts, clearedSet).pendingCount > 0)
+        if (!needClear && !needTasks)
             continue
 
-        if (!SB_PrereqsMet(b, clearedSet)) {
+        if (needClear && !SB_PrereqsMet(b, clearedSet, cat, expiredIds)) {
             SB_Warn("Skipping " . bid . " because prerequisite battle is not cleared")
             allOk := false
             continue
         }
 
-        if (currentKind = b.kind && BTT_PrepScreenOpen())
-            SB_ClosePrepToLobby(6000)
+        won := !needClear
+        if (needClear) {
+            if (currentKind = b.kind && BTT_PrepScreenOpen())
+                SB_ClosePrepToLobby(6000)
 
-        if (currentKind != b.kind || !SB_IsInCategoryLobby()) {
-            if (!SB_EnterCategoryLobby(b.kind)) {
+            if (currentKind != b.kind || !SB_IsInCategoryLobby()) {
+                if (!SB_EnterCategoryLobby(b.kind)) {
+                    allOk := false
+                    currentKind := ""
+                    continue
+                }
+                currentKind := b.kind
+            }
+
+            if (!SB_OpenTargetBattle(b)) {
                 allOk := false
                 currentKind := ""
                 continue
             }
-            currentKind := b.kind
-        }
 
-        if (!SB_OpenTargetBattle(b)) {
-            allOk := false
-            currentKind := ""
-            continue
-        }
-
-        won := false
-        if (t.method = "fast") {
-            maxFastAttempts := 2
-            Loop, %maxFastAttempts% {
-                fastAttempt := A_Index
-                if (fastAttempt > 1) {
-                    SB_Log("Retrying Fast battle " . bid . " (attempt " . fastAttempt . "/" . maxFastAttempts . ")")
-                    if (BTT_PrepScreenOpen())
-                        SB_ClosePrepToLobby(6000)
-                    if (!SB_IsInCategoryLobby()) {
-                        if (!BTT_Match("StepUp"))
-                            BTT_ReturnHomeFromBattle()
-                        if (!SB_EnterCategoryLobby(b.kind)) {
+            if (t.method = "fast") {
+                maxFastAttempts := 2
+                Loop, %maxFastAttempts% {
+                    fastAttempt := A_Index
+                    if (fastAttempt > 1) {
+                        SB_Log("Retrying Fast battle " . bid . " (attempt " . fastAttempt . "/" . maxFastAttempts . ")")
+                        if (BTT_PrepScreenOpen())
+                            SB_ClosePrepToLobby(6000)
+                        if (!SB_IsInCategoryLobby()) {
+                            if (!BTT_Match("StepUp"))
+                                BTT_ReturnHomeFromBattle()
+                            if (!SB_EnterCategoryLobby(b.kind)) {
+                                currentKind := ""
+                                break
+                            }
+                            currentKind := b.kind
+                        }
+                        if (!SB_OpenTargetBattle(b)) {
                             currentKind := ""
                             break
+                        }
+                    }
+                    if (!fastDeckSelected) {
+                        if (SB_SelectSandslashDeck()) {
+                            fastDeckSelected := true
+                            autoDeckState := ""
+                        } else {
+                            SB_Warn("Fast mode aborted attempt on " . bid . " because 01 Sandslash Deck selection failed")
+                            won := false
+                            currentKind := ""
+                            continue
+                        }
+                    }
+                    won := SB_ExecuteFastBattle(cfg, b)
+                    if (BTT_PrepScreenOpen())
+                        SB_ClosePrepToLobby(6000)
+                    ; App was restarted by Fast mode and Victory returned straight to the same category lobby
+                    currentKind := SB_IsInCategoryLobby() ? b.kind : ""
+                    if (won)
+                        break
+                }
+            } else {
+                fastDeckSelected := false
+                won := SB_ExecuteAutoBattle(cfg, cat, b, autoDeckState)
+            }
+
+            if (won) {
+                clearedSet[bid] := true
+                if (t.method = "fast") {
+                    fastWonIds.Push(bid)
+                    SB_Log("Completed " . bid . " via fast (pending final RAM sync)")
+                } else {
+                    AccountMetadata_MarkSoloBattlesCleared(session.get("scriptName"), session.get("accountFileName"), [bid], session.get("loadedAccount"))
+                    SB_Log("Cleared " . bid . " via " . t.method)
+                }
+            } else {
+                allOk := false
+                currentKind := ""
+                SB_Warn("Failed battle " . bid . " via " . t.method)
+                if (idx < targets.Length() && !SB_IsInCategoryLobby() && !BTT_Match("StepUp"))
+                    BTT_ReturnHomeFromBattle()
+            }
+        }
+
+        if (won && tasksEnabled) {
+            ramTaskInit := SB_SyncRamClearedStatus(clearedSet, 2, ramTryCounts)
+            taskState := SB_GetPendingHourglassTasks(b, ramTryCounts, clearedSet)
+            if (taskState.pendingCount <= 0 && (IsObject(ramTaskInit) && ramTaskInit.ok)) {
+                doneKey := SB_RandomTasksDoneKey(bid)
+                if (!clearedSet.HasKey(doneKey)) {
+                    clearedSet[doneKey] := true
+                    AccountMetadata_MarkSoloBattlesCleared(session.get("scriptName"), session.get("accountFileName"), [doneKey], session.get("loadedAccount"))
+                }
+                SB_Log("Random Hourglass tasks already complete for " . bid)
+            } else if (!IsObject(ramTaskInit) || !ramTaskInit.ok) {
+                SB_Warn("Random Hourglass task RAM sync unavailable on " . bid . "; skipping extra task loop for now")
+                allOk := false
+            } else {
+                SB_Log("Farming Random Hourglass tasks for " . bid . " | pending=" . taskState.pendingCount . " remPts=" . taskState.remPoints . " method=" . t.method)
+                prevRemPts := taskState.remPoints
+                estPtsPerWin := 3
+                estRem := taskState.remPoints
+                winsSinceRam := 0
+                maxExtraWins := Ceil(taskState.remPoints / 3.0) + 4
+                extraWins := 0
+                consecFails := 0
+                while (extraWins < maxExtraWins && consecFails < 2) {
+                    if (currentKind = b.kind && BTT_PrepScreenOpen())
+                        SB_ClosePrepToLobby(6000)
+                    if (currentKind != b.kind || !SB_IsInCategoryLobby()) {
+                        if (!SB_EnterCategoryLobby(b.kind)) {
+                            currentKind := ""
+                            consecFails++
+                            continue
                         }
                         currentKind := b.kind
                     }
                     if (!SB_OpenTargetBattle(b)) {
                         currentKind := ""
-                        break
+                        consecFails++
+                        continue
+                    }
+                    if (t.method = "fast") {
+                        if (!fastDeckSelected) {
+                            if (SB_SelectSandslashDeck()) {
+                                fastDeckSelected := true
+                                autoDeckState := ""
+                            } else {
+                                SB_Warn("Random task Fast attempt aborted on " . bid . " because 01 Sandslash Deck selection failed")
+                                consecFails++
+                                currentKind := ""
+                                continue
+                            }
+                        }
+                        exWon := SB_ExecuteFastBattle(cfg, b)
+                        if (BTT_PrepScreenOpen())
+                            SB_ClosePrepToLobby(6000)
+                        currentKind := SB_IsInCategoryLobby() ? b.kind : ""
+                    } else {
+                        fastDeckSelected := false
+                        exWon := SB_ExecuteAutoBattle(cfg, cat, b, autoDeckState)
+                    }
+                    if (!exWon) {
+                        consecFails++
+                        SB_Warn("Random task run failed on " . bid . " (" . consecFails . "/2)")
+                        if (!SB_IsInCategoryLobby() && !BTT_Match("StepUp"))
+                            BTT_ReturnHomeFromBattle()
+                        continue
+                    }
+                    consecFails := 0
+                    extraWins++
+                    winsSinceRam++
+                    estRem -= estPtsPerWin
+                    if (extraWins = 1 || estRem <= 0 || Mod(extraWins, 5) = 0) {
+                        ramSync := SB_SyncRamClearedStatus(clearedSet, 2, ramTryCounts)
+                        if (!IsObject(ramSync) || !ramSync.ok) {
+                            SB_Warn("Random Hourglass task RAM sync failed transiently on " . bid . "; continuing")
+                            continue
+                        }
+                        taskState := SB_GetPendingHourglassTasks(b, ramTryCounts, clearedSet)
+                        if (taskState.pendingCount <= 0) {
+                            doneKey := SB_RandomTasksDoneKey(bid)
+                            clearedSet[doneKey] := true
+                            AccountMetadata_MarkSoloBattlesCleared(session.get("scriptName"), session.get("accountFileName"), [doneKey], session.get("loadedAccount"))
+                            SB_Log("Completed all Random Hourglass tasks for " . bid . " after " . extraWins . " extra win(s)")
+                            break
+                        }
+                        gained := prevRemPts - taskState.remPoints
+                        if (gained <= 0) {
+                            SB_Warn("Random Hourglass tasks made no RAM progress on " . bid . " (remPts=" . taskState.remPoints . "); stopping extra runs")
+                            break
+                        }
+                        estPtsPerWin := Max(1, gained / winsSinceRam)
+                        prevRemPts := taskState.remPoints
+                        winsSinceRam := 0
+                        estRem := taskState.remPoints
+                        maxExtraWins := extraWins + Ceil(taskState.remPoints / estPtsPerWin) + 4
                     }
                 }
-                won := SB_ExecuteFastBattle(cfg, b)
-                if (BTT_PrepScreenOpen())
-                    SB_ClosePrepToLobby(6000)
-                ; App was restarted by Fast mode and Victory returned straight to the same category lobby
-                currentKind := SB_IsInCategoryLobby() ? b.kind : ""
-                if (won)
-                    break
+                if (taskState.pendingCount > 0) {
+                    SB_Warn("Random Hourglass tasks still pending on " . bid . " | pending=" . taskState.pendingCount . " remPts=" . taskState.remPoints)
+                    allOk := false
+                }
             }
-        } else {
-            won := SB_ExecuteAutoBattle(cfg, cat, b, autoDeckState)
-        }
-
-        if (won) {
-            clearedSet[bid] := true
-            if (t.method = "fast") {
-                fastWonIds.Push(bid)
-                SB_Log("Completed " . bid . " via fast (pending final RAM sync)")
-            } else {
-                AccountMetadata_MarkSoloBattlesCleared(session.get("scriptName"), session.get("accountFileName"), [bid], session.get("loadedAccount"))
-                SB_Log("Cleared " . bid . " via " . t.method)
-            }
-        } else {
-            allOk := false
-            currentKind := ""
-            SB_Warn("Failed battle " . bid . " via " . t.method)
-            if (idx < targets.Length() && !SB_IsInCategoryLobby() && !BTT_Match("StepUp"))
-                BTT_ReturnHomeFromBattle()
         }
     }
 
-    ramFinal := SB_SyncRamClearedStatus(clearedSet, 2)
+    ramFinal := SB_SyncRamClearedStatus(clearedSet, 2, ramTryCounts)
     ramConfirmed := SB_RamClearedMap(ramFinal)
     if (IsObject(ramFinal) && ramFinal.ok) {
         unconfirmedFast := []
@@ -1564,6 +1891,16 @@ BotSoloBattles_Run() {
                     currentKind := ""
                     continue
                 }
+                if (!fastDeckSelected) {
+                    if (SB_SelectSandslashDeck()) {
+                        fastDeckSelected := true
+                        autoDeckState := ""
+                    } else {
+                        SB_Warn("Targeted Fast recovery aborted on " . bid . " because 01 Sandslash Deck selection failed")
+                        currentKind := ""
+                        continue
+                    }
+                }
                 recWon := SB_ExecuteFastBattle(cfg, b)
                 if (BTT_PrepScreenOpen())
                     SB_ClosePrepToLobby(6000)
@@ -1571,7 +1908,7 @@ BotSoloBattles_Run() {
                 if (recWon)
                     clearedSet[bid] := true
             }
-            ramRetry := SB_SyncRamClearedStatus(clearedSet, 2)
+            ramRetry := SB_SyncRamClearedStatus(clearedSet, 2, ramTryCounts)
             if (IsObject(ramRetry) && ramRetry.ok) {
                 ramFinal := ramRetry
                 ramConfirmed := SB_RamClearedMap(ramFinal)

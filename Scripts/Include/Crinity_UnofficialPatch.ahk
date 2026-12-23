@@ -337,6 +337,12 @@ startPreProcess(methodType){
         clickX := 186
         clickY := 512
     }
+    else if(methodType = "Solo Battles"){
+        findImageName := "Home"
+        needleName := "Friend_BottomDarkHomeIcon"
+        clickX := 33
+        clickY := 511
+    }
 
     findImageName .= "`n(Selected pack: " . session.get("openPack") . ")"
 

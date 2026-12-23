@@ -954,6 +954,8 @@ AccountEligibility_SoloBattlesEligibleWithContext(accountMeta, cfg, cat, targets
 
     if (!IsObject(cat) || !cat.ok || BattleCatalog_IsAllExpired(cat))
         return true
+    if (IsObject(cfg) && cfg.farmRandomTasks && cfg.enableRandom && BattleCatalog_NeedsUpgrade(cat))
+        return true
 
     if (!IsObject(targets) || targets.Length() = 0)
         return false
@@ -977,7 +979,14 @@ AccountEligibility_SoloBattlesEligibleWithContext(accountMeta, cfg, cat, targets
             if (!IsObject(b) || b.kind = "event")
                 continue
             bid := b.battleId
-            if (bid = "" || reachable.HasKey(bid))
+            if (bid = "")
+                continue
+            if (clearedSet.HasKey(bid)) {
+                if (BattleConfig_RandomTasksEnabled(cfg, b) && !clearedSet.HasKey(bid . "#tasks"))
+                    return true
+                continue
+            }
+            if (reachable.HasKey(bid))
                 continue
             prereqsOk := true
             if (IsObject(b.openConditions)) {

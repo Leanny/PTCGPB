@@ -282,6 +282,174 @@ RunAllTests() {
     Test_AssertEq(BattleMgr_FormatRewardListShort(bSample.clearRewards), "Pack Hourglass x12, EXP x100", "FormatRewardListShort joins clear rewards")
     Test_AssertEq(BattleMgr_FormatBattleName(bSample), "Expert - Mega Delphox ex Deck", "FormatBattleName prepends difficulty label")
 
+    ; --- 8. Random Battle Hourglass Tasks & FarmRandomTasks Config ---
+    tasksJson := "{""hourglassTasks"":[{""battleTryId"":""RB_BT_3"",""targetCount"":3,""packHourglass"":2},{""battleTryId"":""RB_BT_5"",""targetCount"":5,""packHourglass"":3}]}"
+    parsedTasks := BattleCatalog_ParseHourglassTasksArray(tasksJson, "hourglassTasks")
+    Test_AssertEq(parsedTasks.Length(), 2, "ParseHourglassTasksArray parses 2 entries")
+    Test_AssertEq(parsedTasks[1].battleTryId, "RB_BT_3", "ParseHourglassTasksArray preserves battleTryId")
+    Test_AssertEq(parsedTasks[2].packHourglass, 3, "ParseHourglassTasksArray preserves packHourglass")
+
+    cfgDef := BattleConfig_Default()
+    Test_AssertEq(cfgDef.farmRandomTasks, 0, "BattleConfig_Default sets farmRandomTasks=0 (opt-in)")
+    cfgDef.farmRandomTasks := 1
+    BattleConfig_Save(cfgDef)
+    cfgReload := BattleConfig_Load()
+    Test_AssertEq(cfgReload.farmRandomTasks, 1, "BattleConfig Save/Load roundtrips FarmRandomTasks=1")
+
+    ; Synthetic catalog matching C2 Random Battle Pack Hourglass tasks (+1, +3, +13, +25 = +42 HG)
+    rCat := {ok: true, stepUpGroups: [], randomGroups: [], eventGroups: [], allBattles: [], byId: {}}
+    mkRand := {1: {id: "RB_1", hg: [{battleTryId: "B1", targetCount: 3, packHourglass: 1}]}
+        , 2: {id: "RB_2", hg: [{battleTryId: "I1", targetCount: 3, packHourglass: 1}, {battleTryId: "I2", targetCount: 5, packHourglass: 2}]}
+        , 3: {id: "RB_3", hg: [{battleTryId: "A1", targetCount: 3, packHourglass: 2}, {battleTryId: "A2", targetCount: 5, packHourglass: 3}, {battleTryId: "A3", targetCount: 10, packHourglass: 4}, {battleTryId: "A4", targetCount: 15, packHourglass: 4}]}
+        , 4: {id: "RB_4", hg: [{battleTryId: "E1", targetCount: 10, packHourglass: 3}, {battleTryId: "E2", targetCount: 20, packHourglass: 5}, {battleTryId: "E3", targetCount: 30, packHourglass: 5}, {battleTryId: "E4", targetCount: 40, packHourglass: 6}, {battleTryId: "E5", targetCount: 50, packHourglass: 6}]}}
+    rGrp := {groupId: "RG_TEST", kind: "random", expiryDate: "20990101", expiryTime: "060000", battles: []}
+    Loop, 4 {
+        bInfo := mkRand[A_Index]
+        bo := {battleId: bInfo.id, kind: "random", groupId: "RG_TEST", difficulty: A_Index, openConditions: [], clearRewards: [{itemType: 4, itemId: "PACK_CHARGER_100030", amount: 12}], hourglassTasks: bInfo.hg}
+        rGrp.battles.Push(bo)
+        rCat.allBattles.Push(bo)
+        rCat.byId[bo.battleId] := bo
+    }
+    suOnly := {battleId: "SU_TKT", kind: "stepup", groupId: "SG_TEST", difficulty: 1, openConditions: [], clearRewards: [], hourglassTasks: [{battleTryId: "SU1", targetCount: 1, packHourglass: 5}]}
+    rCat.allBattles.Push(suOnly)
+    rCat.byId["SU_TKT"] := suOnly
+    rCat.randomGroups.Push(rGrp)
+
+    rCfg := BattleConfig_Default()
+    rCfg.enableStepUp := 1
+    rCfg.enableRandom := 1
+    rCfg.strategy["Random_1"] := "fast"
+    rCfg.strategy["Random_2"] := "fast"
+    rCfg.strategy["Random_3"] := "fast"
+    rCfg.strategy["Random_4"] := "skip"
+    rCfg.farmRandomTasks := 0
+    sOff := BattleConfig_ComputeRewardSummary(rCfg, rCat, "random")
+    Test_AssertEq(sOff.taskPackHg, 0, "farmRandomTasks=0 adds 0 taskPackHg")
+    Test_AssertEq(sOff.packHg, 36, "farmRandomTasks=0 counts only clear rewards (36 HG)")
+
+    rCfg.farmRandomTasks := 1
+    sNoExp := BattleConfig_ComputeRewardSummary(rCfg, rCat, "random")
+    Test_AssertEq(sNoExp.taskPackHg, 17, "farmRandomTasks=1 with Expert=skip adds 17 taskPackHg")
+    Test_AssertEq(sNoExp.packHg, 53, "farmRandomTasks=1 with Expert=skip totals 53 packHg")
+
+    rCfg.strategy["Random_4"] := "fast"
+    sAll := BattleConfig_ComputeRewardSummary(rCfg, rCat, "random")
+    Test_AssertEq(sAll.taskPackHg, 42, "farmRandomTasks=1 with all 4 tiers adds 42 taskPackHg")
+    Test_AssertEq(sAll.packHg, 90, "farmRandomTasks=1 with all 4 tiers totals 90 packHg")
+
+    sStep := BattleConfig_ComputeRewardSummary(rCfg, rCat, "stepup")
+    Test_AssertEq(sStep.taskPackHg, 0, "Step-Up battles never include Random Hourglass task rewards")
+
+    Test_AssertTrue(InStr(BattleConfig_GetSummaryLabel(rCfg, rCat), "+HG tasks") > 0, "SummaryLabel appends +HG tasks when enabled")
+
+    ; Pending task computation from RAM BattleTry counts
+    pend0 := SB_GetPendingHourglassTasks(rCat.byId["RB_2"], {}, {})
+    Test_AssertEq(pend0.pendingCount, 2, "RB_2 with empty RAM counts has 2 pending tasks")
+    Test_AssertEq(pend0.remPoints, 5, "RB_2 with empty RAM counts needs 5 points")
+
+    pend1 := SB_GetPendingHourglassTasks(rCat.byId["RB_2"], {"RB_2": {"I1": 3, "I2": 3}}, {})
+    Test_AssertEq(pend1.pendingCount, 1, "RB_2 with I1=3, I2=3 has 1 pending task")
+    Test_AssertEq(pend1.remPoints, 2, "RB_2 with I1=3, I2=3 needs 2 remaining points")
+
+    pend2 := SB_GetPendingHourglassTasks(rCat.byId["RB_2"], {"RB_2": {"I1": 3, "I2": 5}}, {})
+    Test_AssertEq(pend2.pendingCount, 0, "RB_2 with I1=3, I2=5 has 0 pending tasks")
+
+    Test_AssertEq(cat.version, 2, "BattleCatalog_Load reads version=2 from v2 JSON")
+    Test_AssertTrue(BattleCatalog_NeedsUpgrade(cat), "BattleCatalog_NeedsUpgrade returns true for v2 catalog")
+    Test_AssertTrue(BattleCatalog_NeedsRefresh(cat, "20261215120000"), "BattleCatalog_NeedsRefresh returns true for non-expired v2 catalog")
+
+    v3Json := StrReplace(BuildSampleCatalogJson("20991231", "20261201060000", "20991231055959", "Deck Delta"), """version"": 2", """version"": 3", , 1)
+    WriteUtf8NoBom(altCatPath, v3Json)
+    savedBaseV3 := g_TestBaseDir
+    g_TestBaseDir := altBaseDir
+    cat3 := BattleCatalog_Load(true)
+    g_TestBaseDir := savedBaseV3
+    Test_AssertEq(cat3.version, 3, "BattleCatalog_Load reads version=3 from v3 JSON")
+    Test_AssertTrue(BattleCatalog_NeedsUpgrade(cat3), "BattleCatalog_NeedsUpgrade returns true for v3 catalog (expects v4)")
+    Test_AssertTrue(BattleCatalog_NeedsRefresh(cat3, "20261215120000"), "BattleCatalog_NeedsRefresh returns true for active v3 catalog")
+
+    v4Json := StrReplace(BuildSampleCatalogJson("20991231", "20261201060000", "20991231055959", "Deck Delta"), """version"": 2", """version"": 4", , 1)
+    WriteUtf8NoBom(altCatPath, v4Json)
+    savedBaseV4 := g_TestBaseDir
+    g_TestBaseDir := altBaseDir
+    cat4 := BattleCatalog_Load(true)
+    g_TestBaseDir := savedBaseV4
+    Test_AssertEq(cat4.version, 4, "BattleCatalog_Load reads version=4 from v4 JSON")
+    Test_AssertTrue(!BattleCatalog_NeedsUpgrade(cat4), "BattleCatalog_NeedsUpgrade returns false for v4 catalog")
+    Test_AssertTrue(!BattleCatalog_NeedsRefresh(cat4, "20261215120000"), "BattleCatalog_NeedsRefresh returns false for active v4 catalog")
+    Test_AssertTrue(BattleCatalog_NeedsRefresh(cat4, "21000101000000"), "BattleCatalog_NeedsRefresh returns true for expired v4 catalog")
+
+    ; rewardChangesAt due vs future
+    cat4Rc := cat4.Clone()
+    cat4Rc.rewardChangesAt := ["2026-12-20 06:00:00"]
+    Test_AssertTrue(!BattleCatalog_NeedsRefresh(cat4Rc, "20261219120000"), "rewardChangesAt in future does not trigger refresh")
+    Test_AssertTrue(BattleCatalog_NeedsRefresh(cat4Rc, "20261220060000"), "rewardChangesAt reached triggers refresh")
+
+    ; BattleCatalog_ShouldReplaceExisting protects complete catalog from partial missingTables candidate
+    partialPath := altBaseDir . "\partial.json"
+    partialJson := "{""version"": 4, ""missingTables"": [""SoloStepupBattle""], ""stepUpGroups"": [], ""randomGroups"": [], ""eventGroups"": []}"
+    WriteUtf8NoBom(partialPath, partialJson)
+    Test_AssertTrue(!BattleCatalog_ShouldReplaceExisting(altCatPath, partialPath), "ShouldReplaceExisting keeps complete catalog over partial missingTables candidate")
+    Test_AssertTrue(BattleCatalog_ShouldReplaceExisting(partialPath, altCatPath), "ShouldReplaceExisting replaces partial catalog with complete candidate")
+
+    ; scheduleActive: false filtered in reward summary and short formatting
+    rwList := [{itemType: 4, itemId: "PACK_CHARGER", amount: 2, label: "2x Pack HG", scheduleActive: true}
+        , {itemType: 4, itemId: "PACK_CHARGER", amount: 10, label: "10x Off-Sched HG", scheduleActive: false}]
+    Test_AssertEq(BattleMgr_FormatRewardListShort(rwList), "2x Pack HG", "FormatRewardListShort skips scheduleActive=false rewards")
+    schedB := {battleId: "S_1", kind: "stepup", difficulty: 1, clearRewards: rwList}
+    schedCat := {ok: true, allBattles: [schedB], byId: {"S_1": schedB}, stepUpGroups: [{kind: "stepup", battles: [schedB]}], randomGroups: [], eventGroups: []}
+    schedCfg := BattleConfig_Default()
+    schedSum := BattleConfig_ComputeRewardSummary(schedCfg, schedCat)
+    Test_AssertEq(schedSum.packHg, 2, "ComputeRewardSummary skips scheduleActive=false rewards")
+
+    ; SB_SortOcrWordsReadingOrder clusters words across a 10px bucket boundary (y=399 vs y=400)
+    ocrBoundary := [{text: "Right", x: 180, y: 399, w: 50, h: 20}, {text: "Left", x: 40, y: 400, w: 40, h: 20}]
+    SB_SortOcrWordsReadingOrder(ocrBoundary)
+    Test_AssertEq(ocrBoundary[1].text . " " . ocrBoundary[2].text, "Left Right", "SortOcrWordsReadingOrder preserves Left-to-Right order across 10px boundary")
+
+    cat := BattleCatalog_Load(true)
+    pendDone := SB_GetPendingHourglassTasks(rCat.byId["RB_2"], {}, {"RB_2#tasks": true})
+    Test_AssertEq(pendDone.pendingCount, 0, "RB_2 marked #tasks done with no RAM entry reports 0 pending")
+
+    ; Eligibility for Random Hourglass tasks and v3 catalog upgrade trigger
+    rCat.version := 4
+    rCat.stepUpGroups := []
+    rCat.eventGroups := []
+    rGrp.openAt := "20261201060000"
+    rGrp.closeAt := "20991231055959"
+    rTargets := BattleConfig_GetTargetBattles(rCfg, rCat, "20261215120000")
+    metaClearedNoTasks := {"flags": {"bt": {"value": true}}, "clearedSoloBattles": ["RB_1", "RB_2", "RB_3", "RB_4"]}
+    metaClearedAllTasks := {"flags": {"bt": {"value": true}}, "clearedSoloBattles": ["RB_1", "RB_2", "RB_3", "RB_4", "RB_1#tasks", "RB_2#tasks", "RB_3#tasks", "RB_4#tasks"]}
+
+    rCfg.farmRandomTasks := 1
+    Test_AssertTrue(AccountEligibility_SoloBattlesEligibleWithContext(metaClearedNoTasks, rCfg, rCat, rTargets), "Random cleared without #tasks stays eligible when farmRandomTasks=1")
+    Test_AssertTrue(!AccountEligibility_SoloBattlesEligibleWithContext(metaClearedAllTasks, rCfg, rCat, rTargets), "Random cleared with all #tasks done is ineligible when farmRandomTasks=1")
+
+    rCfg.farmRandomTasks := 0
+    Test_AssertTrue(!AccountEligibility_SoloBattlesEligibleWithContext(metaClearedNoTasks, rCfg, rCat, rTargets), "Random cleared without #tasks is ineligible when farmRandomTasks=0")
+
+    rCatV3 := rCat.Clone()
+    rCatV3.version := 3
+    rCfg.farmRandomTasks := 1
+    Test_AssertTrue(AccountEligibility_SoloBattlesEligibleWithContext(metaClearedAllTasks, rCfg, rCatV3, rTargets), "v3 catalog stays eligible when farmRandomTasks=1 to trigger v4 upgrade")
+    rCfg.farmRandomTasks := 0
+    Test_AssertTrue(!AccountEligibility_SoloBattlesEligibleWithContext(metaClearedAllTasks, rCfg, rCatV3, rTargets), "v3 catalog does not force upgrade when farmRandomTasks=0")
+
+    ; Regression: SB_PrereqsMet ignores non-catalog and expired openConditions
+    extCat := {byId: {"SU_ACTIVE": true}}
+    extExpired := {"SU_EXPIRED": true}
+    bExt := {openConditions: ["EXTERNAL_TUTORIAL_FLAG", "SU_EXPIRED"]}
+    Test_AssertTrue(SB_PrereqsMet(bExt, {}, extCat, extExpired), "SB_PrereqsMet ignores external and expired openConditions")
+    bReqActive := {openConditions: ["SU_ACTIVE"]}
+    Test_AssertTrue(!SB_PrereqsMet(bReqActive, {}, extCat, extExpired), "SB_PrereqsMet still enforces active catalog prerequisite")
+    Test_AssertTrue(SB_PrereqsMet(bReqActive, {"SU_ACTIVE": true}, extCat, extExpired), "SB_PrereqsMet passes when active catalog prerequisite is cleared")
+
+    ; Regression: BattleConfig_GetSummaryLabel loads cfg when omitted and shows +HG tasks
+    rCfg.enableRandom := 1
+    rCfg.farmRandomTasks := 1
+    BattleConfig_Save(rCfg)
+    Test_AssertTrue(InStr(BattleConfig_GetSummaryLabel("", rCat), "+HG tasks") > 0, "GetSummaryLabel with empty cfg loads config and includes +HG tasks")
+
     FileRemoveDir, %g_TestBaseDir%, 1
     FileRemoveDir, %altBaseDir%, 1
 }
@@ -460,7 +628,17 @@ MuMuFindAdbPath(p*) {
 MuMuResolveFolder(p*) {
     return ""
 }
-EnsurePTCGPBHelperInstalled() {
+MuMu_FindOnlineAdbSerial(p*) {
+    return ""
+}
+MuMu_EnsureAdbRoot(p*) {
+    return false
+}
+MuMu_EnsurePtcgpbHelper(p*) {
+    return false
+}
+EnsurePTCGPBHelperInstalled(forceUpgradeCheck := false, ByRef outUpgraded := false) {
+    outUpgraded := false
     return false
 }
 ExtractAllAccountMetadataFromDirectory(p*) {

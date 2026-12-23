@@ -2254,9 +2254,9 @@ OpenBattleManager:
     HelpTT_DismissForClick()
     LogUserAction("Open battle manager")
     if (A_GuiControl = "ui_BattleMgrButton")
-        PTCGPB_PopupRightOfCtl("ui_BattleMgrButton", 980, 12, popupX, popupY)
+        PTCGPB_PopupRightOfCtl("ui_BattleMgrButton", 980, 12, popupX, popupY, 566)
     else
-        PTCGPB_PopupRightOfCtl("ui_ToolsPicture", 980, 12, popupX, popupY)
+        PTCGPB_PopupRightOfCtl("ui_ToolsPicture", 980, 12, popupX, popupY, 566)
     BattleMgr_Open(popupX, popupY)
 return
 

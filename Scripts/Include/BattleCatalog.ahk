@@ -121,6 +121,21 @@ BattleCatalog_ParseRewardsArray(ByRef body, fieldName) {
     return rewards
 }
 
+BattleCatalog_ParseHourglassTasksArray(ByRef body, fieldName := "hourglassTasks") {
+    tasks := []
+    arrBody := BattleCatalog_ExtractArrayBody(body, fieldName)
+    if (arrBody = "")
+        return tasks
+    for _, objBody in BattleCatalog_SplitTopLevelObjects(arrBody) {
+        tid := SpecialEvent_ReadJsonFieldStr(objBody, "battleTryId")
+        target := SpecialEvent_ReadJsonFieldInt(objBody, "targetCount", 0)
+        hg := SpecialEvent_ReadJsonFieldInt(objBody, "packHourglass", 0)
+        if (tid != "" && hg > 0)
+            tasks.Push({battleTryId: tid, targetCount: target, packHourglass: hg})
+    }
+    return tasks
+}
+
 BattleCatalog_ParseGroupEntries(ByRef body) {
     entries := []
     arrBody := BattleCatalog_ExtractArrayBody(body, "battles")
@@ -142,6 +157,7 @@ BattleCatalog_ParseGroupEntries(ByRef body) {
         b.requiredPower := SpecialEvent_ReadJsonFieldInt(objBody, "requiredPower", 0)
         b.openConditions := SpecialEvent_ReadJsonStringArray(objBody, "openConditions")
         b.battleTryCount := SpecialEvent_ReadJsonFieldInt(objBody, "battleTryCount", 0)
+        b.hourglassTasks := BattleCatalog_ParseHourglassTasksArray(objBody, "hourglassTasks")
         b.clearRewards := BattleCatalog_ParseRewardsArray(objBody, "clearRewards")
         b.dropRewards := BattleCatalog_ParseRewardsArray(objBody, "dropRewards")
         entries.Push(b)
@@ -257,6 +273,68 @@ BattleCatalog_ParseUILabels(ByRef jsonText) {
     return res
 }
 
+BattleCatalog_ExpectedVersion() {
+    return 4
+}
+
+BattleCatalog_ParseFileInfo(path) {
+    empty := {ok: false, version: 0, extractedAt: "", rewardChangesAt: [], missingTables: [], battleCount: 0}
+    if (path = "" || !FileExist(path))
+        return empty
+    FileRead, jsonText, *P65001 %path%
+    if (Trim(jsonText) = "")
+        return empty
+    version := SpecialEvent_ReadJsonFieldInt(jsonText, "version", 0)
+    extractedAt := SpecialEvent_ReadJsonFieldStr(jsonText, "extractedAt")
+    rewardChangesAt := SpecialEvent_ReadJsonStringArray(jsonText, "rewardChangesAt")
+    missingTables := SpecialEvent_ReadJsonStringArray(jsonText, "missingTables")
+    stepUpGroups := BattleCatalog_ParseGroupsSection(jsonText, "stepUpGroups")
+    randomGroups := BattleCatalog_ParseGroupsSection(jsonText, "randomGroups")
+    eventGroups := BattleCatalog_ParseGroupsSection(jsonText, "eventGroups")
+    battleCount := 0
+    for _, grpList in [stepUpGroups, randomGroups, eventGroups] {
+        for _, g in grpList {
+            if (IsObject(g.battles))
+                battleCount += g.battles.Length()
+        }
+    }
+    return {ok: true, version: version, extractedAt: extractedAt, rewardChangesAt: rewardChangesAt, missingTables: missingTables, battleCount: battleCount}
+}
+
+BattleCatalog_HasMissingCoreTable(missingTables) {
+    static core := {"SoloStepupBattleGroup": true
+        , "SoloStepupBattle": true
+        , "SoloRandomBattleEventGroup": true
+        , "SoloRandomBattle": true
+        , "SoloRandomBattleCampaignDetail": true
+        , "SoloEventBattleGroup": true
+        , "SoloEventBattle": true
+        , "SoloBattleTry": true}
+    if (!IsObject(missingTables))
+        return false
+    for _, tbl in missingTables {
+        if (core.HasKey(Trim(tbl)))
+            return true
+    }
+    return false
+}
+
+BattleCatalog_ShouldReplaceExisting(existingPath, candidatePath) {
+    if (!FileExist(existingPath))
+        return true
+    cand := BattleCatalog_ParseFileInfo(candidatePath)
+    if (!cand.ok)
+        return false
+    exist := BattleCatalog_ParseFileInfo(existingPath)
+    if (!exist.ok || exist.battleCount <= 0)
+        return true
+    existHasMissing := BattleCatalog_HasMissingCoreTable(exist.missingTables)
+    candHasMissing := BattleCatalog_HasMissingCoreTable(cand.missingTables)
+    if (!existHasMissing && (cand.battleCount <= 0 || candHasMissing))
+        return false
+    return true
+}
+
 BattleCatalog_Load(forceReload := false) {
     static cached := "", cachedMtime := "", cachedSize := -1, cachedPath := ""
 
@@ -269,7 +347,7 @@ BattleCatalog_Load(forceReload := false) {
     if (!forceReload && IsObject(cached) && path = cachedPath && curMtime = cachedMtime && curSize = cachedSize)
         return cached
 
-    empty := {ok: false, path: path, extractedAt: "", uiLabels: {recommended: {}, difficulties: {}}, stepUpGroups: [], randomGroups: [], eventGroups: [], rentalDecks: [], allBattles: [], byId: {}, rentalById: {}}
+    empty := {ok: false, version: 0, path: path, extractedAt: "", rewardChangesAt: [], missingTables: [], uiLabels: {recommended: {}, difficulties: {}}, stepUpGroups: [], randomGroups: [], eventGroups: [], rentalDecks: [], allBattles: [], byId: {}, rentalById: {}}
     if (!FileExist(path)) {
         cached := empty
         cachedMtime := curMtime
@@ -287,7 +365,10 @@ BattleCatalog_Load(forceReload := false) {
         return cached
     }
 
+    version := SpecialEvent_ReadJsonFieldInt(jsonText, "version", 0)
     extractedAt := SpecialEvent_ReadJsonFieldStr(jsonText, "extractedAt")
+    rewardChangesAt := SpecialEvent_ReadJsonStringArray(jsonText, "rewardChangesAt")
+    missingTables := SpecialEvent_ReadJsonStringArray(jsonText, "missingTables")
     uiLabels := BattleCatalog_ParseUILabels(jsonText)
     stepUpGroups := BattleCatalog_ParseGroupsSection(jsonText, "stepUpGroups")
     randomGroups := BattleCatalog_ParseGroupsSection(jsonText, "randomGroups")
@@ -312,8 +393,11 @@ BattleCatalog_Load(forceReload := false) {
         rentalById[d.rentalDeckId] := d
 
     res := {ok: true
+        , version: version
         , path: path
         , extractedAt: extractedAt
+        , rewardChangesAt: rewardChangesAt
+        , missingTables: missingTables
         , uiLabels: uiLabels
         , stepUpGroups: stepUpGroups
         , randomGroups: randomGroups
@@ -330,30 +414,7 @@ BattleCatalog_Load(forceReload := false) {
 }
 
 BattleCatalog_MapLangToLocale(lang) {
-    raw := Trim(lang)
-    if (raw = "")
-        return ""
-    StringLower, low, raw
-    norm := RegExReplace(low, "[^a-z]", "")
-    if (InStr(norm, "english") || SubStr(norm, 1, 2) = "en")
-        return "en_US"
-    if (InStr(norm, "italian") || SubStr(norm, 1, 2) = "it")
-        return "it_IT"
-    if (InStr(norm, "german") || InStr(norm, "deutsch") || SubStr(norm, 1, 2) = "de")
-        return "de_DE"
-    if (InStr(norm, "french") || InStr(norm, "francais") || SubStr(norm, 1, 2) = "fr")
-        return "fr_FR"
-    if (InStr(norm, "spanish") || InStr(norm, "espanol") || SubStr(norm, 1, 2) = "es")
-        return "es_ES"
-    if (InStr(norm, "portug") || SubStr(norm, 1, 2) = "pt")
-        return "pt_BR"
-    if (InStr(norm, "japan") || SubStr(norm, 1, 2) = "ja" || SubStr(norm, 1, 2) = "jp")
-        return "ja_JP"
-    if (InStr(norm, "korean") || SubStr(norm, 1, 2) = "ko")
-        return "ko_KR"
-    if (InStr(norm, "chinese") || InStr(norm, "chines") || SubStr(norm, 1, 2) = "zh" || SubStr(norm, 1, 2) = "cn")
-        return "zh_TW"
-    return ""
+    return SpecialEvent_MapLangToLocale(lang)
 }
 
 BattleCatalog_GetClientLocaleKey() {
@@ -401,10 +462,7 @@ BattleCatalog_GetLocalizedTitle(titlesObj, fallback := "", localeOverride := "")
 }
 
 BattleCatalog_FormatDateEU(yyyymmdd) {
-    s := Trim(yyyymmdd)
-    if (!RegExMatch(s, "^(\d{4})(\d{2})(\d{2})", m))
-        return ""
-    return m3 . "/" . m2 . "/" . m1
+    return SpecialEvent_FormatDateEu(yyyymmdd)
 }
 
 BattleCatalog_FormatDateTimeEU(isoOrCompact) {
@@ -476,6 +534,29 @@ BattleCatalog_IsAllExpired(cat, nowUtc := "") {
     return fresh.allExpired ? true : false
 }
 
+BattleCatalog_HasDueRewardChange(cat, nowUtc := "") {
+    if (!IsObject(cat) || !cat.ok || !IsObject(cat.rewardChangesAt) || cat.rewardChangesAt.Length() = 0)
+        return false
+    nowCompact := (nowUtc != "") ? RegExReplace(nowUtc, "\D", "") : BattleCatalog_GetUtcTimestampCompact()
+    if (StrLen(nowCompact) < 14)
+        nowCompact := BattleCatalog_GetUtcTimestampCompact()
+    nowCompact := SubStr(nowCompact, 1, 14)
+    for _, ts in cat.rewardChangesAt {
+        tsCompact := RegExReplace(Trim(ts), "\D", "")
+        if (StrLen(tsCompact) >= 14 && SubStr(tsCompact, 1, 14) <= nowCompact)
+            return true
+    }
+    return false
+}
+
+BattleCatalog_NeedsUpgrade(cat) {
+    return (IsObject(cat) && cat.ok && (cat.version + 0) < BattleCatalog_ExpectedVersion())
+}
+
+BattleCatalog_NeedsRefresh(cat, nowUtc := "") {
+    return (!IsObject(cat) || !cat.ok || BattleCatalog_IsAllExpired(cat, nowUtc) || BattleCatalog_NeedsUpgrade(cat) || BattleCatalog_HasDueRewardChange(cat, nowUtc))
+}
+
 BattleConfig_Default() {
     strategy := {"StepUp_1": "auto"
         , "StepUp_2": "auto"
@@ -492,6 +573,7 @@ BattleConfig_Default() {
     return {enableStepUp: 1
         , enableRandom: 1
         , enableEvent: 0
+        , farmRandomTasks: 0
         , rentalDeckMode: "recommended"
         , rentalDeckId: ""
         , requireBT: 1
@@ -527,6 +609,8 @@ BattleConfig_Load() {
     cfg.enableRandom := (v + 0) ? 1 : 0
     IniRead, v, %iniPath%, General, EnableEvent, 0
     cfg.enableEvent := (v + 0) ? 1 : 0
+    IniRead, v, %iniPath%, General, FarmRandomTasks, 0
+    cfg.farmRandomTasks := (v + 0) ? 1 : 0
     IniRead, v, %iniPath%, General, RentalDeckMode, recommended
     cfg.rentalDeckMode := BattleConfig_NormalizeDeckMode(v)
     IniRead, v, %iniPath%, General, RentalDeckId, %A_Space%
@@ -565,6 +649,7 @@ BattleConfig_Save(cfg) {
     IniWrite, % (cfg.enableStepUp ? 1 : 0), %iniPath%, General, EnableStepUp
     IniWrite, % (cfg.enableRandom ? 1 : 0), %iniPath%, General, EnableRandom
     IniWrite, % (cfg.enableEvent ? 1 : 0), %iniPath%, General, EnableEvent
+    IniWrite, % (cfg.farmRandomTasks ? 1 : 0), %iniPath%, General, FarmRandomTasks
     IniWrite, % BattleConfig_NormalizeDeckMode(cfg.rentalDeckMode), %iniPath%, General, RentalDeckMode
     IniWrite, % Trim(cfg.rentalDeckId), %iniPath%, General, RentalDeckId
     IniWrite, 1, %iniPath%, General, RequireBT
@@ -741,12 +826,29 @@ BattleConfig_FindMissingPrereqs(cfg := "", cat := "", nowUtc := "") {
     return missing
 }
 
+BattleConfig_RandomTasksEnabled(cfg, battleObj) {
+    if (!IsObject(cfg) || !cfg.farmRandomTasks || !IsObject(battleObj))
+        return false
+    if (battleObj.kind != "random")
+        return false
+    return (IsObject(battleObj.hourglassTasks) && battleObj.hourglassTasks.Length() > 0)
+}
+
+BattleConfig_BattleHourglassTaskSum(battleObj) {
+    total := 0
+    if (!IsObject(battleObj) || !IsObject(battleObj.hourglassTasks))
+        return 0
+    for _, tk in battleObj.hourglassTasks
+        total += (tk.packHourglass + 0)
+    return total
+}
+
 BattleConfig_ComputeRewardSummary(cfg := "", cat := "", filterKind := "", nowUtc := "") {
     if (!IsObject(cfg))
         cfg := BattleConfig_Load()
     if (!IsObject(cat))
         cat := BattleCatalog_Load()
-    sum := {packHg: 0, wonderHg: 0, tradeHg: 0, shinedust: 0, shopTickets: 0, exp: 0, promoCount: 0, enabledCount: 0, autoCount: 0, fastCount: 0, blockedCount: 0}
+    sum := {packHg: 0, taskPackHg: 0, wonderHg: 0, tradeHg: 0, shinedust: 0, shopTickets: 0, exp: 0, promoCount: 0, enabledCount: 0, autoCount: 0, fastCount: 0, blockedCount: 0}
     if (!IsObject(cat) || !cat.ok)
         return sum
     if (nowUtc = "")
@@ -771,9 +873,16 @@ BattleConfig_ComputeRewardSummary(cfg := "", cat := "", filterKind := "", nowUtc
             sum.autoCount += 1
         else if (eff = "fast")
             sum.fastCount += 1
+        if (BattleConfig_RandomTasksEnabled(cfg, b)) {
+            thg := BattleConfig_BattleHourglassTaskSum(b)
+            sum.taskPackHg += thg
+            sum.packHg += thg
+        }
         if (!IsObject(b.clearRewards))
             continue
         for _, rw in b.clearRewards {
+            if (rw.HasKey("scheduleActive") && !rw.scheduleActive)
+                continue
             amt := rw.amount + 0
             StringUpper, iid, % rw.itemId
             it := rw.itemType + 0
@@ -797,8 +906,13 @@ BattleConfig_ComputeRewardSummary(cfg := "", cat := "", filterKind := "", nowUtc
 }
 
 BattleConfig_GetSummaryLabel(cfg := "", cat := "") {
+    if (!IsObject(cfg))
+        cfg := BattleConfig_Load()
     sum := BattleConfig_ComputeRewardSummary(cfg, cat)
     if (sum.enabledCount <= 0)
         return "0 enabled (Configure)"
-    return sum.enabledCount . " battles (" . sum.autoCount . "A/" . sum.fastCount . "F)"
+    lbl := sum.enabledCount . " battles (" . sum.autoCount . "A/" . sum.fastCount . "F)"
+    if (IsObject(cfg) && cfg.farmRandomTasks && cfg.enableRandom)
+        lbl .= " +HG tasks"
+    return lbl
 }
