@@ -129,6 +129,11 @@ jobs:
         with:
           path: docs
 
+      # The artifacts API can lag a moment behind the upload; deploy-pages
+      # fails with "No artifacts named github-pages" if it queries too soon.
+      - name: Wait for artifact to become visible
+        run: sleep 10
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
