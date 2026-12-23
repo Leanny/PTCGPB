@@ -60,6 +60,8 @@ RunAllTests() {
     Test_AssertTrue(!Missions_TitleMatch("Wonder Pick Event 2", "Wonder Pick Event", true), "TitleMatch rejects extra trailing digit")
     Test_AssertTrue(!Missions_TitleMatch("Part 1 Missions", "Part 2 Missions", true), "TitleMatch rejects mismatched non-trailing digit")
     Test_AssertTrue(!Missions_TitleMatch("Wonder Pick Event", "Wonder Pick Event 2", false), "Strict header TitleMatch rejects missing digit")
+    Test_AssertTrue(Missions_TitleMatch("Card Guaranteed Booster Pack Missions", "1 ★+ Card Guaranteed Booster Pack Missions", false), "Strict header TitleMatch allows dropped leading rarity digit")
+    Test_AssertTrue(Missions_TitleMatch("Part 1", "Part 1 Missions", true), "TitleMatch allows truncated mid-title number")
 
     ; --- 1a. AccountMetadata cleared: 1 round-trip ---
     clrBase := AccountMetadata_NewAccount("1", "a.xml")
@@ -74,6 +76,11 @@ RunAllTests() {
     clrPerm := AccountMetadata_MergeAccount(clrBase, clrTemp, false)
     Test_AssertEq(clrPerm["flags"]["T"]["value"], 0, "MergeAccount clears existing flag when cleared: 1 is present")
     Test_AssertEq(clrPerm["flags"]["T"]["cleared"], "", "MergeAccount(preserveCleared=false) drops cleared marker from permanent record")
+    clrReSet := AccountMetadata_NewAccount("1", "a.xml")
+    clrReSet["flags"]["T"] := AccountMetadata_NewFlag(1, "20261207000000", "20261212000000")
+    clrReSet["flags"]["T"]["cleared"] := 1
+    clrReMerged := AccountMetadata_MergeAccount(clrBase, clrReSet, false)
+    Test_AssertEq(clrReMerged["flags"]["T"]["value"], 1, "MergeAccount preserves value=1 even if stale cleared=1 exists")
 
     ; --- 1b. Multilingual / CJK timer pills skipped without dropping "30 Days of Gifts" ---
     mlWords := []
@@ -1207,6 +1214,9 @@ MuMu_FindOnlineAdbSerial(p*) {
     return ""
 }
 MuMu_EnsureAdbRoot(p*) {
+    return false
+}
+MuMu_EnsurePtcgpbHelper(p*) {
     return false
 }
 LogUserAction(p*) {

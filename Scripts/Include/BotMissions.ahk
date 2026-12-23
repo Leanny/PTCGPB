@@ -234,6 +234,11 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                     if (!claimDaily && specialDone)
                         LogInfo("Missions: post-navigation helper reports nothing claimable/eligible, skipping tabs")
                 }
+            } else if (doSpecial && botConfig.get("wonderpickForEventMissions") = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)" && !session.get("autoWonderPickDoneThisRun") && (!IsObject(accountMeta) || AccountEligibility_FlagIsExpired(accountMeta, "W", 24))) {
+                LogWarn("Missions: helper claims unavailable; running fallback Wonder Pick for wonderpickForEventMissions=1")
+                Missions_MaybeDoAutoWonderPick("", "", accountMeta)
+                if ((claimDaily || !specialDone) && !NavigateToMissions())
+                    return {daily: false, special: false, eliteDeckRestart: false}
             }
         }
 
@@ -296,7 +301,11 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                 if (IsObject(landed)) {
                     if (landed.kind = "aborted") {
                         LogWarn("Missions: aborted mission claim after MissionDeck failsafe")
-                        return
+                        if (missionCardWatcherStarted) {
+                            TerminateHelper()
+                            missionCardWatcherStarted := false
+                        }
+                        return {daily: false, special: false, eliteDeckRestart: false}
                     } else if (landed.kind = "daily_needle") {
                         LogInfo("Missions: landed directly on Daily Missions, claiming without List navigation")
                         ClaimDailyOnCurrentTab(dailyClaimItems, dailyMasterGid)
@@ -2255,16 +2264,18 @@ Missions_HasAnyAutoWonderPickEvent(accountMeta := "") {
     evList := IsObject(session) ? session.get("specialEventList") : ""
     if (!IsObject(evList))
         return false
-    nowStamp := AccountMetadata_Now()
+    nowUtc := A_NowUTC
     seMap := (IsObject(accountMeta) && IsObject(accountMeta["specialEvents"])) ? accountMeta["specialEvents"] : ""
     for evName, evObj in evList {
         if (!IsObject(evObj) || !evObj.autoWonderPick || evObj.isExpiredSpecialEvent())
             continue
         if (IsObject(seMap) && seMap.HasKey(evName) && IsObject(seMap[evName])) {
             prog := seMap[evName]
-            if (prog["done"])
+            if (prog["done"] && !AccountMetadata_IsBlockedByUnlocked(prog, accountMeta, evObj))
                 continue
-            if (prog["nextCheckAt"] != "" && nowStamp < prog["nextCheckAt"])
+            if (prog["nextCheckAt"] != "" && nowUtc < prog["nextCheckAt"])
+                continue
+            if (prog["nextCheckAt"] = "" && !evObj.isModern && prog["lastClaimAt"] != "" && SpecialEvent_IsSameGameDay(prog["lastClaimAt"], "", evObj.expiryTime))
                 continue
         }
         return true
@@ -2296,14 +2307,13 @@ Missions_TitleMatch(ocrText, expectedTitle, allowPrefix := true) {
             jO .= (jO != "" ? "|" : "") . d
         for _, d in digitsE
             jE .= (jE != "" ? "|" : "") . d
-        if (jO != jE)
+        droppedLeadingDigit := (digitsO.Length() = 0 && digitsE.Length() = 1 && RegExMatch(ne, "^" . digitsE[1]))
+        if (jO != jE && !droppedLeadingDigit)
             return false
     } else {
         hasEndO := RegExMatch(no, "(\d+)$", numO)
         hasEndE := RegExMatch(ne, "(\d+)$", numE)
         if (hasEndO && hasEndE && numO1 != numE1)
-            return false
-        if (hasEndO && !hasEndE)
             return false
         if (digitsO.Length() > 0) {
             setE := {}
@@ -2727,6 +2737,7 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
     didScroll := false
     rejectedTiles := {}
     missTapCount := {}
+    abortedTransient := false
     scrollCount := 0
     iterCount := 0
     while (iterCount < 8 && scrollCount < 4) {
@@ -2737,12 +2748,14 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
         }
 
         shotFile := A_Temp . "\missionlist_" . session.get("scriptName") . ".png"
-        FileDelete, %shotFile%
+        if (FileExist(shotFile))
+            FileDelete, %shotFile%
         adbTakeScreenshot(shotFile)
         if (!FileExist(shotFile))
             return -1
         words := RapidOcr_Run(shotFile, locale.ocr, 15, 165, 510, 615)
-        FileDelete, %shotFile%
+        if (FileExist(shotFile))
+            FileDelete, %shotFile%
         if (!IsObject(words))
             return -1
 
@@ -2753,7 +2766,8 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
         for _, tile in tiles {
             tn := Missions_OcrNorm(tile.text)
             sig .= tn . "|"
-            if (tn = "" || rejectedTiles.HasKey(tn))
+            posKey := scrollCount . ":" . tn . ":" . Round(tile.tapX / 120) . ":" . Round(tile.tapY / 80)
+            if (tn = "" || rejectedTiles.HasKey(posKey))
                 continue
             if (!(Missions_TitleMatch(tile.text, expectedIndexTitle, true)
                 || (expectedHeaderTitle != expectedIndexTitle && Missions_TitleMatch(tile.text, expectedHeaderTitle, true))))
@@ -2776,20 +2790,25 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
                 return 1
 
             tileKey := Missions_OcrNorm(matchedTile.text)
+            posKey := scrollCount . ":" . tileKey . ":" . Round(matchedTile.tapX / 120) . ":" . Round(matchedTile.tapY / 80)
             stillOnList := FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0)
             if (stillOnList) {
-                cnt := missTapCount.HasKey(tileKey) ? (missTapCount[tileKey] + 1) : 1
-                missTapCount[tileKey] := cnt
-                if (cnt >= 2)
-                    rejectedTiles[tileKey] := true
+                cnt := missTapCount.HasKey(posKey) ? (missTapCount[posKey] + 1) : 1
+                missTapCount[posKey] := cnt
+                if (cnt >= 2) {
+                    rejectedTiles[posKey] := true
+                    abortedTransient := true
+                }
                 LogWarn("Missions: tap on '" . matchedTile.text . "' stayed on List (" . cnt . "/2) for '" . targetLabel . "', retrying")
             } else {
                 LogWarn("Missions: header check mismatch after tapping '" . matchedTile.text . "' for '" . targetLabel . "', retrying List")
-                rejectedTiles[tileKey] := true
+                rejectedTiles[posKey] := true
             }
             if (!Missions_EnsureListTab())
                 return -1
             prevSig := ""
+            if (!stillOnList)
+                scrollCount := 0
             continue
         }
 
@@ -2810,7 +2829,7 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
             Delay(0.6)
         }
     }
-    return 0
+    return (iterCount >= 8 || abortedTransient) ? -1 : 0
 }
 
 ; Failsafe if Missions page lands on 'Deck' mission tutorial.

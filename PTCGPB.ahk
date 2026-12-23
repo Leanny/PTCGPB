@@ -264,6 +264,7 @@ PTCGPB_OnWmSysCommand(wParam, lParam, msg, hwnd) {
     }
 }
 
+g_mainGuiBuilt := false
 Ui_InitDarkMode()
 BotLanguage := botConfig.get("BotLanguage")
 if (!botConfig.get("IsLanguageSet")) {
@@ -568,6 +569,7 @@ NextStep:
     Ui_SetButtonAccent("1", "ui_OpenCardDbButton", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
     Ui_ApplyDarkTheme("1")
     Gui, Show, w%GUI_WIDTH% h%GUI_HEIGHT%, Arturo's PTCGP BOT
+    g_mainGuiBuilt := true
     WinRestore, Arturo's PTCGP BOT
     GuiControl, Focus, ui_StartBotButton
     PTCGPB_DisableMainWindowMaximize(MainGuiName)
@@ -864,7 +866,7 @@ ShowDiscordSettingsPopup(anchorCtl := "") {
 
     Gui, Submit, NoHide
     popupWidth := 560
-    PTCGPB_PopupRightOfCtl(Trim(anchorCtl), popupWidth, 12, popupX, popupY)
+    popupAnchor := Trim(anchorCtl)
 
     Gui, DiscordSettingsSelect:Destroy
     Gui, DiscordSettingsSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Discord Settings
@@ -981,6 +983,7 @@ ShowDiscordSettingsPopup(anchorCtl := "") {
     Gui, DiscordSettingsSelect:Font, s9 Norm cWhite, Segoe UI
     Gui, DiscordSettingsSelect:Add, Button, x460 y%yPos% w84 h28 gCancelDiscordSettings BackgroundTrans, Cancel
     yPos += 40
+    PTCGPB_PopupRightOfCtl(popupAnchor, popupWidth, 12, popupX, popupY, yPos)
     Ui_ApplyDarkTheme("DiscordSettingsSelect")
     Gui, DiscordSettingsSelect:Show, x%popupX% y%popupY% w%popupWidth% h%yPos%
 }
@@ -1269,7 +1272,7 @@ ShowPackSelection:
     Gui, PackSelect:Add, Button, x%packCancelButtonX% y%yPos% w80 h28 gCancelPackSelection BackgroundTrans, Cancel
     yPos += 40
 
-    PTCGPB_PopupRightOfCtl("ui_PackSelectionButton", windowWidth, 12, popupX, popupY)
+    PTCGPB_PopupRightOfCtl("ui_PackSelectionButton", windowWidth, 12, popupX, popupY, yPos)
     Ui_ApplyDarkTheme("PackSelect")
     Gui, PackSelect:Show, x%popupX% y%popupY% w%windowWidth% h%yPos%
 return
@@ -1395,7 +1398,7 @@ ShowShopPackSelection:
     Gui, ShopPackSelect:Add, Button, x%shopCancelX% y%shopBtnY% w80 h28 gCancelShopPackSelection BackgroundTrans, Cancel
     shopBtnY += 40
 
-    PTCGPB_PopupRightOfCtl("ui_ShopPackButton", shopWindowWidth, 12, popupX, popupY)
+    PTCGPB_PopupRightOfCtl("ui_ShopPackButton", shopWindowWidth, 12, popupX, popupY, shopBtnY)
     Ui_ApplyDarkTheme("ShopPackSelect")
     Gui, ShopPackSelect:Show, x%popupX% y%popupY% w%shopWindowWidth% h%shopBtnY%
 return
@@ -1485,8 +1488,6 @@ ShowCardDetection:
         return
     }
 
-    PTCGPB_PopupRightOfCtl("ui_CardDetectionButton", 270, 12, popupX, popupY)
-
     Gui, CardDetect:Destroy
     Gui, CardDetect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Wonderpick Card Detection Settings
     Gui, CardDetect:Color, 0B0C0E, 15171B
@@ -1529,6 +1530,7 @@ ShowCardDetection:
     Gui, CardDetect:Add, Button, x174 y%yPos% w80 h28 gCancelCardDetection BackgroundTrans, Cancel
     yPos += 40
 
+    PTCGPB_PopupRightOfCtl("ui_CardDetectionButton", 270, 12, popupX, popupY, yPos)
     Ui_ApplyDarkTheme("CardDetect")
     Gui, CardDetect:Show, x%popupX% y%popupY% w270 h%yPos%
 return
@@ -1591,7 +1593,6 @@ UpdateGroupRerollButtonText() {
 ShowGroupRerollSettings:
     HelpTT_DismissForClick()
     Gui, Submit, NoHide
-    PTCGPB_PopupRightOfCtl("ui_GroupRerollButton", 310, 12, popupX, popupY)
 
     Gui, GroupRerollSelect:Destroy
     Gui, GroupRerollSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Group Reroll Settings
@@ -1667,6 +1668,7 @@ ShowGroupRerollSettings:
         groupRerollShowH := GroupReroll_yBtnCollapsed + 40
     } else
         groupRerollShowH := yPos
+    PTCGPB_PopupRightOfCtl("ui_GroupRerollButton", 310, 12, popupX, popupY, groupRerollShowH)
     Ui_ApplyDarkTheme("GroupRerollSelect")
     Gui, GroupRerollSelect:Show, x%popupX% y%popupY% w310 h%groupRerollShowH%
 return
@@ -1792,7 +1794,6 @@ ShowS4TSettings:
     HelpTT_DismissForClick()
     Gui, Submit, NoHide
     s4tPopupW := 320
-    PTCGPB_PopupRightOfCtl("ui_S4TButton", s4tPopupW, 12, popupX, popupY)
 
     Gui, S4TSettingsSelect:Destroy
     Gui, S4TSettingsSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Save for Trade Settings
@@ -1872,6 +1873,7 @@ ShowS4TSettings:
     Gui, S4TSettingsSelect:Add, Button, x224 y%yPos% w80 h28 gCancelS4TSettings BackgroundTrans, Cancel
     yPos += 40
 
+    PTCGPB_PopupRightOfCtl("ui_S4TButton", s4tPopupW, 12, popupX, popupY, yPos)
     Ui_ApplyDarkTheme("S4TSettingsSelect")
     Gui, S4TSettingsSelect:Show, x%popupX% y%popupY% w%s4tPopupW% h%yPos%
 return
@@ -1925,7 +1927,7 @@ return
 ShowToolsAndSystemSettings:
     HelpTT_DismissForClick()
     Gui, Submit, NoHide
-    PTCGPB_PopupRightOfCtl(A_GuiControl, 560, 12, popupX, popupY)
+    toolsAnchor := A_GuiControl
 
     Gui, ToolsAndSystemSelect:Destroy
     Gui, ToolsAndSystemSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Tools & System Settings
@@ -2152,6 +2154,7 @@ ShowToolsAndSystemSettings:
     Gui, ToolsAndSystemSelect:Add, Button, x460 y%buttonY% w84 h28 gCancelToolsAndSystemSettings BackgroundTrans, Cancel
     finalY := buttonY + 40
 
+    PTCGPB_PopupRightOfCtl(toolsAnchor, 560, 12, popupX, popupY, finalY)
     Ui_ApplyDarkTheme("ToolsAndSystemSelect")
     Gui, ToolsAndSystemSelect:Show, x%popupX% y%popupY% w560 h%finalY%
 return
@@ -2315,6 +2318,28 @@ ShowBackupSettings:
     } else {
         bx := toolsX + 30
         by := toolsY + 30
+        dpiScale := A_ScreenDPI / 96.0
+        physW := Round(420 * dpiScale)
+        physH := Round(y * dpiScale)
+        SysGet, monCount, MonitorCount
+        foundMon := false
+        Loop, %monCount% {
+            SysGet, wa, MonitorWorkArea, %A_Index%
+            if (toolsX >= waLeft && toolsX < waRight && toolsY >= waTop && toolsY < waBottom) {
+                foundMon := true
+                break
+            }
+        }
+        if (!foundMon)
+            SysGet, wa, MonitorWorkArea
+        if (bx + physW > waRight)
+            bx := waRight - physW - 8
+        if (bx < waLeft)
+            bx := waLeft + 8
+        if (by + physH > waBottom)
+            by := waBottom - physH - 8
+        if (by < waTop)
+            by := waTop + 8
         Gui, BackupSettings:Show, x%bx% y%by% w420 h%y%
     }
 return
@@ -2573,7 +2598,7 @@ Save:
         Gui, InjectReqDlg:Font, s9 Norm cWhite, Segoe UI
         Gui, InjectReqDlg:Add, Button, x244 y%irY% w80 h28 gInjectReqDlgCancel BackgroundTrans, Cancel
         irH := irY + 40
-        PTCGPB_PopupRightOfCtl("ui_StartBotButton", 340, 12, dlgX, dlgY)
+        PTCGPB_PopupRightOfCtl("ui_StartBotButton", 340, 12, dlgX, dlgY, irH)
         Ui_ApplyDarkTheme("InjectReqDlg")
         Gui, InjectReqDlg:Show, x%dlgX% y%dlgY% w340 h%irH%
         irDlgHwnd := WinExist()
@@ -3362,9 +3387,11 @@ return
 
 GuiClose:
     LogUserAction("Close PTCGPB")
-    Gui, Submit, NoHide
-    if (!SaveAllSettings())
-        return
+    if (g_mainGuiBuilt) {
+        Gui, Submit, NoHide
+        if (!SaveAllSettings())
+            return
+    }
 
     KillAllScripts()
 

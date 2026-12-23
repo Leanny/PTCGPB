@@ -236,13 +236,15 @@ MuMu_ExecCapture(cmd) {
     if (IsFunc("CmdRet"))
         return Func("CmdRet").Call(cmd)
     outTmp := A_Temp . "\mumu_cmd_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
-    FileDelete, %outTmp%
+    if (FileExist(outTmp))
+        FileDelete, %outTmp%
     fullCmd := cmd . " > """ . outTmp . """ 2>&1"
     RunWait, %A_ComSpec% /c "%fullCmd%", , Hide UseErrorLevel
     outText := ""
     if (FileExist(outTmp)) {
         FileRead, outText, *P65001 %outTmp%
-        FileDelete, %outTmp%
+        if (FileExist(outTmp))
+            FileDelete, %outTmp%
     }
     return outText
 }
@@ -366,4 +368,90 @@ MuMu_EnsureAdbRoot(adbPath, serial) {
             return true
     }
     return false
+}
+
+MuMu_DownloadFileToPath(url, localPath) {
+    proxyEnabled := 0
+    proxyServer := ""
+    try {
+        RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
+        RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
+    } catch {
+        proxyEnabled := 0
+        proxyServer := ""
+    }
+
+    try {
+        whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
+        if (proxyEnabled && proxyServer != "")
+            whr.SetProxy(2, proxyServer)
+        whr.SetTimeouts(10000, 10000, 30000, 120000)
+        whr.Open("GET", url, false)
+        whr.Send()
+        if (whr.Status != 200)
+            return false
+
+        if (FileExist(localPath))
+            FileDelete, %localPath%
+        stream := ComObjCreate("ADODB.Stream")
+        stream.Type := 1
+        stream.Open()
+        stream.Write(whr.ResponseBody)
+        stream.SaveToFile(localPath, 2)
+        stream.Close()
+        return FileExist(localPath) ? true : false
+    } catch {
+        if (FileExist(localPath))
+            FileDelete, %localPath%
+        return false
+    }
+}
+
+; Ensures /data/ptcgp/ptcgpb exists on the target device (used by manager GUIs
+; on clean installs before any bot worker has run). When forceUpgrade is true,
+; returns true only if a newer binary (different byte size) was pushed.
+MuMu_EnsurePtcgpbHelper(adbPath, serial, forceUpgrade := false) {
+    if (adbPath = "" || serial = "")
+        return false
+    remotePath := "/data/ptcgp/ptcgpb"
+    remoteTmp := "/data/ptcgp/ptcgpb.mgr.tmp"
+    sdcardTmp := "/sdcard/ptcgpb-helper.mgr.tmp"
+    minHelperSize := 2500000
+    helperUrl := "https://leanny.github.io/ptcgpb-helper/ptcgpb-helper-android"
+
+    MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell mkdir -p /data/ptcgp")
+    sizeOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell ""if [ -x " . remotePath . " ]; then wc -c < " . remotePath . "; else echo 0; fi""")
+    remoteSize := RegExReplace(sizeOut, "[^\d]") + 0
+    if (!forceUpgrade && remoteSize >= minHelperSize)
+        return true
+
+    localTmp := A_Temp . "\ptcgpb-helper-android.mgr." . DllCall("GetCurrentProcessId") . "." . A_TickCount
+    if (!MuMu_DownloadFileToPath(helperUrl, localTmp)) {
+        if (FileExist(localTmp))
+            FileDelete, %localTmp%
+        return false
+    }
+
+    helperSize := 0
+    if (FileExist(localTmp))
+        FileGetSize, helperSize, %localTmp%
+    if (helperSize < minHelperSize || (forceUpgrade && remoteSize >= minHelperSize && helperSize = remoteSize)) {
+        if (FileExist(localTmp))
+            FileDelete, %localTmp%
+        return false
+    }
+
+    pushCmd := """" . adbPath . """ -s " . serial . " push """ . localTmp . """ " . sdcardTmp
+    RunWait, %pushCmd%, , Hide UseErrorLevel
+    pushExit := ErrorLevel
+    if (FileExist(localTmp))
+        FileDelete, %localTmp%
+    if (pushExit != 0)
+        return false
+
+    installShell := "cp " . sdcardTmp . " " . remoteTmp . " && chmod 755 " . remoteTmp . " && mv -f " . remoteTmp . " " . remotePath . " && rm -f " . sdcardTmp
+    MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell """ . installShell . """")
+    verifyOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell ""if [ -x " . remotePath . " ]; then wc -c < " . remotePath . "; else echo 0; fi""")
+    finalSize := RegExReplace(verifyOut, "[^\d]") + 0
+    return (finalSize >= minHelperSize)
 }

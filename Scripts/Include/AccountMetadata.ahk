@@ -278,6 +278,37 @@ SpecialEvent_IsSameGameDay(timestampA, timestampB := "", expiryTime := "055959")
     return SpecialEvent_GetGameDayKey(timestampA, expiryTime) = SpecialEvent_GetGameDayKey(timestampB, expiryTime)
 }
 
+SpecialEvent_ReadSevtValue(filePath, section, key, defaultVal := "") {
+    if (!FileExist(filePath))
+        return defaultVal
+    FileRead, raw, *P65001 %filePath%
+    if (raw = "")
+        return defaultVal
+    inSection := false
+    targetSec := Trim(section)
+    targetKey := Trim(key)
+    Loop, Parse, raw, `n, `r
+    {
+        line := Trim(A_LoopField)
+        if (line = "" || SubStr(line, 1, 1) = ";")
+            continue
+        if (SubStr(line, 1, 1) = "[" && SubStr(line, 0) = "]") {
+            secName := Trim(SubStr(line, 2, StrLen(line) - 2))
+            inSection := (secName = targetSec)
+            continue
+        }
+        if (!inSection)
+            continue
+        eqPos := InStr(line, "=")
+        if (!eqPos)
+            continue
+        curKey := Trim(SubStr(line, 1, eqPos - 1))
+        if (curKey = targetKey)
+            return Trim(SubStr(line, eqPos + 1))
+    }
+    return defaultVal
+}
+
 ; Lightweight list for eligibility (no bitmaps).
 ; Returns {eventName, claimSteps, claimDays, giftDays, isEliteDeck, expiryDate, expiryTime}.
 ; claimDays/giftDays are arrays of ints; empty claimDays = claim every step.
@@ -287,7 +318,7 @@ SpecialEvent_ListActiveEventInfos() {
     Loop, Files, %TargetPath%\*.sevt, F
     {
         FilePath := A_LoopFileFullPath
-        IniRead, vName, %FilePath%, TargetInfo, EventName
+        vName := SpecialEvent_ReadSevtValue(FilePath, "TargetInfo", "EventName", "")
         if (vName = "ERROR" || vName = "")
             continue
         IniRead, vDate, %FilePath%, TargetInfo, ExpiryDate, % ""
@@ -1630,7 +1661,7 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount, preserveCleared := false
         patchFlag := patchAccount["flags"][flag]
         if (!IsObject(patchFlag))
             continue
-        if (patchFlag["cleared"]) {
+        if (!patchFlag["value"] && patchFlag["cleared"]) {
             clearedObj := AccountMetadata_NewFlag(0)
             if (preserveCleared)
                 clearedObj["cleared"] := 1
@@ -1665,7 +1696,7 @@ AccountMetadata_SaveTempAccount(instance, fileName, account) {
     baseAccount := tempStore["accounts"].HasKey(key) ? tempStore["accounts"][key] : AccountMetadata_NewAccount(instance, fileName)
     account["instance"] := instance
     account["fileName"] := fileName
-    mergedAccount := AccountMetadata_MergeAccount(baseAccount, account, true)
+    mergedAccount := AccountMetadata_MergeAccount(baseAccount, account, false)
     newKey := mergedAccount["deviceAccount"] != "" ? AccountMetadata_DeviceKey(mergedAccount["deviceAccount"]) : AccountMetadata_Key(instance, fileName)
     if (key != newKey && tempStore["accounts"].HasKey(key))
         tempStore["accounts"].Delete(key)
@@ -2010,8 +2041,12 @@ AccountMetadata_SetFlag(instance, fileName, flag, value, validUntil := "") {
     account["flags"][flag]["value"] := value ? 1 : 0
     if (oldValue != account["flags"][flag]["value"] || account["flags"][flag]["setAt"] = "")
         account["flags"][flag]["setAt"] := value ? AccountMetadata_Now() : ""
-    if (validUntil != "")
+    if (!value) {
+        account["flags"][flag]["setAt"] := ""
+        account["flags"][flag]["validUntil"] := ""
+    } else if (validUntil != "") {
         account["flags"][flag]["validUntil"] := validUntil
+    }
 
     key := account["deviceAccount"] != "" ? AccountMetadata_DeviceKey(account["deviceAccount"]) : AccountMetadata_Key(instance, fileName)
     store["accounts"][key] := account

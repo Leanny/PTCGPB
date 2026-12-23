@@ -579,7 +579,7 @@ LoadSevtFileCore(FilePath, addToSession){
 
     FileRead, FileContent, *P65001 %FilePath%
 
-    IniRead, vName, %FilePath%, TargetInfo, EventName
+    vName := SpecialEvent_ReadSevtValue(FilePath, "TargetInfo", "EventName", "")
 
     if (vName = "ERROR" || vName = "")
         return
@@ -720,7 +720,7 @@ syncSpecialEvents() {
     Loop, Files, %TargetPath%\*.sevt, F
     {
         FilePath := A_LoopFileFullPath
-        IniRead, vName, %FilePath%, TargetInfo, EventName
+        vName := SpecialEvent_ReadSevtValue(FilePath, "TargetInfo", "EventName", "")
         if (vName = "ERROR" || vName = "")
             continue
 
@@ -1178,37 +1178,6 @@ SpecialEvent_NormalizeClaimPolicy(raw) {
     if (v = "min_ready" || v = "last_day")
         return "all_ready"
     return "any"
-}
-
-SpecialEvent_ReadSevtValue(filePath, section, key, defaultVal := "") {
-    if (!FileExist(filePath))
-        return defaultVal
-    FileRead, raw, *P65001 %filePath%
-    if (raw = "")
-        return defaultVal
-    inSection := false
-    targetSec := Trim(section)
-    targetKey := Trim(key)
-    Loop, Parse, raw, `n, `r
-    {
-        line := Trim(A_LoopField)
-        if (line = "" || SubStr(line, 1, 1) = ";")
-            continue
-        if (SubStr(line, 1, 1) = "[" && SubStr(line, 0) = "]") {
-            secName := Trim(SubStr(line, 2, StrLen(line) - 2))
-            inSection := (secName = targetSec)
-            continue
-        }
-        if (!inSection)
-            continue
-        eqPos := InStr(line, "=")
-        if (!eqPos)
-            continue
-        curKey := Trim(SubStr(line, 1, eqPos - 1))
-        if (curKey = targetKey)
-            return Trim(SubStr(line, eqPos + 1))
-    }
-    return defaultVal
 }
 
 SpecialEvent_ReadClaimPolicy(filePath) {

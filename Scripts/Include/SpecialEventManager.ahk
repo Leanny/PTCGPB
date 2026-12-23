@@ -1713,6 +1713,7 @@ SpecialEventMgr_RunUpdateCatalog() {
     errMsg := ""
     try {
         MuMu_EnsureAdbRoot(adbPath, serial)
+        MuMu_EnsurePtcgpbHelper(adbPath, serial, false)
         remoteJson := "/data/local/tmp/missions_locale.json"
         localJson := A_ScriptDir . "\Helper\missions_locale.json"
         localTmp := localJson . ".tmp"
@@ -1720,15 +1721,23 @@ SpecialEventMgr_RunUpdateCatalog() {
             FileDelete, %localTmp%
 
         outTmp := A_Temp . "\mission_catalog_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
-        if (FileExist(outTmp))
-            FileDelete, %outTmp%
         cmd := """" . adbPath . """ -s " . serial . " shell ""/data/ptcgp/ptcgpb mission-catalog --out " . remoteJson . " --force"" > """ . outTmp . """ 2>&1"
-        RunWait, %A_ComSpec% /c "%cmd%", , Hide UseErrorLevel
-        exitCode := ErrorLevel
-        if (FileExist(outTmp)) {
-            FileRead, outText, *P65001 %outTmp%
+        Loop, 2 {
             if (FileExist(outTmp))
                 FileDelete, %outTmp%
+            RunWait, %A_ComSpec% /c "%cmd%", , Hide UseErrorLevel
+            exitCode := ErrorLevel
+            outText := ""
+            if (FileExist(outTmp)) {
+                FileRead, outText, *P65001 %outTmp%
+                if (FileExist(outTmp))
+                    FileDelete, %outTmp%
+            }
+            if (A_Index = 1 && (InStr(outText, "unknown mode") || InStr(outText, "No such file") || InStr(outText, "not found"))) {
+                if (MuMu_EnsurePtcgpbHelper(adbPath, serial, true))
+                    continue
+            }
+            break
         }
 
         if (InStr(outText, "unknown mode") || InStr(outText, "No such file") || InStr(outText, "not found")) {
@@ -1741,7 +1750,9 @@ SpecialEventMgr_RunUpdateCatalog() {
                 pullExit := ErrorLevel
                 rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
                 RunWait, %rmCmd%, , Hide UseErrorLevel
-                FileGetSize, pulledSize, %localTmp%
+                pulledSize := 0
+                if (FileExist(localTmp))
+                    FileGetSize, pulledSize, %localTmp%
                 if (pullExit != 0 || !FileExist(localTmp) || pulledSize <= 1000) {
                     if (FileExist(localTmp))
                         FileDelete, %localTmp%
@@ -1751,8 +1762,13 @@ SpecialEventMgr_RunUpdateCatalog() {
                     SplitPath, localJson, , helperDir
                     if (helperDir != "" && !FileExist(helperDir))
                         FileCreateDir, %helperDir%
-                    FileMove, %localTmp%, %localJson%, 1
-                    if (ErrorLevel) {
+                    moveOk := true
+                    try {
+                        FileMove, %localTmp%, %localJson%, 1
+                    } catch {
+                        moveOk := false
+                    }
+                    if (!moveOk || ErrorLevel) {
                         if (FileExist(localTmp))
                             FileDelete, %localTmp%
                         isSuccess := false
