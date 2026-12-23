@@ -1,4 +1,4 @@
-;===============================================================================
+﻿;===============================================================================
 ; ShareSettings.ahk - Collection-profile listing for the Collection Share
 ;   settings in PTCGPB.ahk. Self-contained: PTCGPB.ahk does not include
 ;   HistoryImport.ahk, so Collection_ListProfiles() is not available there.
@@ -18,7 +18,7 @@ ShareSettings_ListProfiles() {
     {
         fileKey := RegExReplace(A_LoopFileName, "\.json$", "")
         displayName := fileKey
-        FileRead, jsonText, % A_LoopFileFullPath
+        FileRead, jsonText, % "*P65001 " . A_LoopFileFullPath
         if (RegExMatch(jsonText, "i)""displayName""\s*:\s*""([^""]+)""", match))
             displayName := match1
         profiles.Push({ key: fileKey, displayName: displayName, path: A_LoopFileFullPath })
@@ -79,7 +79,7 @@ ShareSettings_ListExpansions() {
     path := getScriptBaseFolder() . "\Helper\en_US.json"
     if (!FileExist(path))
         return exps
-    FileRead, txt, %path%
+    FileRead, txt, *P65001 %path%
     Loop, 120 {
         idx := A_Index
         if (!RegExMatch(txt, """EXPANSION_NAME_" . idx . """\s*:\s*""([^""]+)""", mc))

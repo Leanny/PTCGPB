@@ -4965,11 +4965,30 @@ fn load_card_rarities(root: &Path) -> Result<HashMap<String, i64>> {
     Ok(map)
 }
 
+fn card_mark_entry_count(entry: &Value) -> i64 {
+    match entry {
+        Value::Bool(true) => 1,
+        Value::Number(n) => n.as_i64().unwrap_or(0).max(0),
+        Value::Object(map) => {
+            if let Some(explicit) = map.get("count").and_then(Value::as_i64) {
+                explicit.max(0)
+            } else {
+                map.get("pairings")
+                    .and_then(Value::as_array)
+                    .map(|a| a.len() as i64)
+                    .unwrap_or(0)
+                    .max(1)
+            }
+        }
+        _ => 0,
+    }
+}
+
 fn card_mark_counts(value: Option<&Value>) -> HashMap<String, i64> {
     let mut counts = HashMap::new();
     if let Some(obj) = value.and_then(Value::as_object) {
         for (card_id, entry) in obj {
-            let count = entry.get("count").and_then(Value::as_i64).unwrap_or(0);
+            let count = card_mark_entry_count(entry);
             if count > 0 {
                 *counts.entry(card_id.clone()).or_insert(0) += count;
             }
@@ -4997,7 +5016,7 @@ fn account_card_counts(doc: &Value) -> HashMap<String, i64> {
         for card in cards {
             if let Some(card_id) = card.as_str() {
                 if is_valid_card_id(card_id) {
-                    *counts.entry(card_id.to_owned()).or_insert(0) += 1;
+                    counts.entry(card_id.to_owned()).or_insert(1);
                 }
             }
         }
@@ -5158,15 +5177,11 @@ fn mark_shared(root: &Path, device_account: &str, card: &str) -> Result<()> {
         .unwrap_or(0);
     {
         let shared = doc["sharedCards"].as_object_mut().expect("sharedCards object");
-        let entry = shared
-            .entry(card.to_owned())
-            .or_insert_with(|| json!({ "timestampMs": 0, "count": 0 }));
-        let prev_count = entry
-            .as_i64()
-            .or_else(|| entry.get("count").and_then(Value::as_i64))
-            .unwrap_or(0)
-            .max(0);
-        *entry = json!({ "timestampMs": timestamp_ms, "count": prev_count + 1 });
+        let prev_count = shared.get(card).map_or(0, card_mark_entry_count);
+        shared.insert(
+            card.to_owned(),
+            json!({ "timestampMs": timestamp_ms, "count": prev_count + 1 }),
+        );
     }
     write_account_document(root, device_account, &doc)
 }
@@ -6422,5 +6437,67 @@ mod tests {
             .to_string();
         let before_reset = json!({ "lastSpecialPackPulled": before_reset_ts });
         assert!(eligible(&before_reset, &options, &[]));
+    }
+
+    #[test]
+    fn account_card_counts_handles_legacy_marks_and_no_double_count() {
+        let doc = json!({
+            "pulls": [
+                { "cards": ["PK_10_000100_00", "PK_10_000200_00", "PK_10_000400_00", "PK_10_000500_00", "PK_10_000600_00", "PK_10_000600_00", "PK_10_000700_00"] }
+            ],
+            "registeredCards": ["PK_10_000100_00", "PK_10_000300_00"],
+            "sharedCards": {
+                "PK_10_000100_00": 1,
+                "PK_10_000400_00": { "timestampMs": 123 },
+                "PK_10_000500_00": true,
+                "PK_10_000700_00": { "timestampMs": 123, "count": 0 }
+            },
+            "tradedCards": {
+                "PK_10_000200_00": { "timestampMs": 123, "count": 1 },
+                "PK_10_000600_00": { "pairings": ["a", "b"], "timestampMs": 123 }
+            }
+        });
+        let counts = account_card_counts(&doc);
+        assert_eq!(counts.get("PK_10_000100_00"), None);
+        assert_eq!(counts.get("PK_10_000200_00"), None);
+        assert_eq!(counts.get("PK_10_000300_00").copied(), Some(1));
+        assert_eq!(counts.get("PK_10_000400_00"), None);
+        assert_eq!(counts.get("PK_10_000500_00"), None);
+        assert_eq!(counts.get("PK_10_000600_00"), None);
+        assert_eq!(counts.get("PK_10_000700_00").copied(), Some(1));
+    }
+
+    #[test]
+    fn mark_shared_increments_from_zero_and_legacy_objects() {
+        let root = env::temp_dir().join(format!("carddb_mark_shared_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let dev = "dev_share_test";
+        let path = account_file_path(&root, dev);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        write_account_document(
+            &root,
+            dev,
+            &json!({
+                "deviceAccount": dev,
+                "metadata": {},
+                "pulls": [{ "pack": "A1", "cards": ["PK_10_000100_00", "PK_10_000100_00"] }],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": { "PK_10_000200_00": { "timestampMs": 123 } }
+            }),
+        )
+        .unwrap();
+
+        mark_shared(&root, dev, "PK_10_000100_00").unwrap();
+        let d1: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(d1["sharedCards"]["PK_10_000100_00"]["count"].as_i64(), Some(1));
+
+        mark_shared(&root, dev, "PK_10_000100_00").unwrap();
+        mark_shared(&root, dev, "PK_10_000200_00").unwrap();
+        let d2: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(d2["sharedCards"]["PK_10_000100_00"]["count"].as_i64(), Some(2));
+        assert_eq!(d2["sharedCards"]["PK_10_000200_00"]["count"].as_i64(), Some(2));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1974,6 +1974,13 @@ ShowShareSettings:
         MsgBox, 64, Collection Share, Daily collection share is for 'Inject Wonderpick 96P+' mode.`n`nSelect that method in Bot Settings first.
         return
     }
+    mainsUi := ui_Mains + 0
+    if (mainsUi < 1) {
+        MsgBox, 64, Collection Share, Daily collection share requires at least 1 Main instance.`n`nSet 'Mains' to 1 or more first.
+        return
+    }
+    g_sharePopupMains := mainsUi
+
     sharePopupW := 370
     PTCGPB_PopupRightOfCtl("ui_ShareSettingsButton", sharePopupW, 12, popupX, popupY)
 
@@ -1981,13 +1988,6 @@ ShowShareSettings:
     Gui, ShareSettingsSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Collection Share Settings
     Gui, ShareSettingsSelect:Color, 1E1E1E, 333333
     Gui, ShareSettingsSelect:Font, s10 cWhite, Segoe UI
-
-    mainsUi := ui_Mains + 0
-    if (mainsUi < 1) {
-        MsgBox, 64, Collection Share, Daily collection share requires at least 1 Main instance.`n`nSet 'Mains' to 1 or more first.
-        return
-    }
-    g_sharePopupMains := mainsUi
 
     shareProfiles := ShareSettings_ListProfiles()
     g_shareExpansions := ShareSettings_ListExpansions()
@@ -2140,6 +2140,8 @@ saveShare:
     botConfig.saveConfigToSettings("Extra")
 return
 
+ShareSettingsSelectGuiClose:
+ShareSettingsSelectGuiEscape:
 CancelShareSettings:
     Gui, ShareSettingsSelect:Destroy
 return

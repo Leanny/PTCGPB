@@ -49,7 +49,7 @@ ShareTaskPendingFiles(day) {
 
 ShareTaskRead(taskPath) {
     task := { cardId: "", friendCode: "", mainInstance: "", sortMode: "expansion", collection: "", expansion: "" }
-    FileRead, text, % taskPath
+    FileRead, text, % "*P65001 " . taskPath
     if (RegExMatch(text, """cardId""\s*:\s*""([^""]+)""", m))
         task.cardId := m1
     if (RegExMatch(text, """friendCode""\s*:\s*""([^""]+)""", m))
@@ -93,10 +93,13 @@ ShareCarddbJson(subArgs, outFile) {
         return ""
     root := getScriptBaseFolder()
     cmd := """" . helperPath . """ --root """ . root . """ " . subArgs . " --out """ . outFile . """"
-    RunWait, % cmd, , Hide
-    if (ErrorLevel || !FileExist(outFile))
+    RunWait, % cmd, , Hide UseErrorLevel
+    if (ErrorLevel || !FileExist(outFile)) {
+        if (FileExist(outFile))
+            FileDelete, % outFile
         return ""
-    FileRead, text, % outFile
+    }
+    FileRead, text, % "*P65001 " . outFile
     FileDelete, % outFile
     return text
 }
@@ -126,7 +129,7 @@ ShareMarkCardShared(deviceAccount, cardId) {
     if (!FileExist(helperPath))
         return false
     root := getScriptBaseFolder()
-    RunWait, % """" . helperPath . """ --root """ . root . """ mark-shared --device-account """ . deviceAccount . """ --card """ . cardId . """", , Hide
+    RunWait, % """" . helperPath . """ --root """ . root . """ mark-shared --device-account """ . deviceAccount . """ --card """ . cardId . """", , Hide UseErrorLevel
     return !ErrorLevel
 }
 
@@ -139,7 +142,7 @@ ShareMarkPendingShare(collection, cardId) {
     if (!FileExist(helperPath))
         return false
     root := getScriptBaseFolder()
-    RunWait, % """" . helperPath . """ --root """ . root . """ mark-pending-share --collection """ . collection . """ --card """ . cardId . """", , Hide
+    RunWait, % """" . helperPath . """ --root """ . root . """ mark-pending-share --collection """ . collection . """ --card """ . cardId . """", , Hide UseErrorLevel
     return !ErrorLevel
 }
 
@@ -393,7 +396,11 @@ CollectionShare_FavouriteMain(friendCode) {
         }
         if (!CollectionShare_WaitFriendAccepted(friendCode, 90))
             return false
-    } else if (state != "friended") {
+        if (state = "pending")
+            MarkFriendCleanupPending("Daily share friend")
+    } else if (state = "friended") {
+        MarkFriendCleanupPending("Daily share friend")
+    } else {
         LogWarn("CollectionShare: friend check failed for Main (" . state . ")")
         return false
     }
@@ -739,7 +746,7 @@ CollectionShare_EnsureLocaleFile(localeFile) {
 
     if (needDownload && IsFunc("CardName_DownloadJson")) {
         url := "https://leanny.github.io/pocket_tcg_resources/data/" . localeFile . ".json"
-        tmpPath := locPath . ".tmp"
+        tmpPath := locPath . "." . DllCall("GetCurrentProcessId") . "." . A_TickCount . ".tmp"
         dlFn := Func("CardName_DownloadJson")
         if (dlFn.Call(tmpPath, url, true) && FileExist(tmpPath)) {
             FileMove, %tmpPath%, %locPath%, 1
@@ -773,7 +780,7 @@ CollectionShare_ExpansionList(locale := "en_US") {
     CollectionShare_EnsureLocaleFile(locale)
     path := getScriptBaseFolder() . "\Helper\" . locale . ".json"
     if (FileExist(path)) {
-        FileRead, txt, %path%
+        FileRead, txt, *P65001 %path%
         Loop, 120 {
             idx := A_Index
             if (!RegExMatch(txt, """EXPANSION_NAME_" . idx . """\s*:\s*""([^""]+)""", mc))
@@ -1325,8 +1332,8 @@ CollectionShare_DeriveCounterTotals() {
     mapPath := getScriptBaseFolder() . "\Helper\cardmap.json"
     if (!FileExist(cmPath) or !FileExist(mapPath))
         return ""
-    FileRead, cm, %cmPath%
-    FileRead, mp, %mapPath%
+    FileRead, cm, *P65001 %cmPath%
+    FileRead, mp, *P65001 %mapPath%
     rarity := {}
     pos := 1
     re := """([^""]+)"":\s*\{[^{]*?""Rarity"":\s*(\d+)"
@@ -1394,7 +1401,7 @@ CollectionShare_ExpansionName(code) {
     path := getScriptBaseFolder() . "\Helper\en_US.json"
     if (!FileExist(path))
         return ""
-    FileRead, txt, %path%
+    FileRead, txt, *P65001 %path%
     Loop, 120 {
         idx := A_Index
         if (!RegExMatch(txt, """EXPANSION_NAME_" . idx . """\s*:\s*""([^""]+)""", mc))
@@ -1451,7 +1458,7 @@ CollectionShare_SelectExpansion(expansion, maxScrolls := 10) {
     Loop, % maxScrolls + 1 {
         CreateStatusMessage("Searching " . targetName . "...")
         cmd := """" . session.get("adbPath") . """ -s " . AdbAddress() . " exec-out screencap -p > """ . shotFile . """"
-        RunWait, %ComSpec% /c "%cmd%", , Hide
+        RunWait, %ComSpec% /c "%cmd%", , Hide UseErrorLevel
         words := RapidOcr_Run(shotFile, locale.ocr)
         if (IsObject(words)) {
             match := CollectionShare_OcrFindExpansion(words, targetIdx, allNames, siblingIdx, wantTotal)
@@ -1576,12 +1583,12 @@ CollectionShare_CardNameLocalized(cardId, localeFile) {
     cmPath := getScriptBaseFolder() . "\Helper\cardmaster.json"
     locPath := getScriptBaseFolder() . "\Helper\" . localeFile . ".json"
     if (FileExist(cmPath) && FileExist(locPath)) {
-        FileRead, cm, %cmPath%
+        FileRead, cm, *P65001 %cmPath%
         if (RegExMatch(cm, "s)""" . cardId . """\s*:\s*\{[^}]*?""Name""\s*:\s*""([^""]+)""", m)) {
             if (!RegExMatch(m1, "^CARD_NAME_\d+$")) {
                 name := m1 ; cardmaster already stores a literal name
             } else {
-                FileRead, loc, %locPath%
+                FileRead, loc, *P65001 %locPath%
                 if (RegExMatch(loc, """" . m1 . """\s*:\s*""((?:[^""\\]|\\.)*)""", nm)
                     || RegExMatch(loc, """" . m1 . "_plural""\s*:\s*""((?:[^""\\]|\\.)*)""", nm))
                     name := CollectionShare_JsonUnescape(nm1)
@@ -1613,7 +1620,7 @@ CollectionShare_VerifyPreviewCard(cardId) {
 
     shotFile := A_Temp . "\shareverify_" . session.get("scriptName") . ".png"
     cmd := """" . session.get("adbPath") . """ -s " . AdbAddress() . " exec-out screencap -p > """ . shotFile . """"
-    RunWait, %ComSpec% /c "%cmd%", , Hide
+    RunWait, %ComSpec% /c "%cmd%", , Hide UseErrorLevel
     ; Crop tightly to the card name band based on card type (PK_* vs TR_*):
     ; excludes the left STAGE/BASIC badge, Evolves-from line, HP, and Trainer
     ; header so RapidOCR never merges adjacent badges into the card name.
@@ -1833,6 +1840,7 @@ CollectionShare_CheckAndRun() {
         if (!CollectionShare_FavouriteMain(task.friendCode)) {
             ShareTaskRelease(claimedPath)
             LogWarn("CollectionShare: could not friend/favourite Main " . task.mainInstance . ", claim released")
+            CollectionShare_EnsureSocial()
             continue
         }
 
@@ -1845,6 +1853,7 @@ CollectionShare_CheckAndRun() {
         if (shareResult = "lost") {
             ShareTaskSetState(claimedPath, "already-received")
             LogWarn("CollectionShare: day lost (Main already shared), task closed for " . task.cardId)
+            CollectionShare_BackToSocial()
             return
         }
         if (shareResult) {
@@ -1852,6 +1861,7 @@ CollectionShare_CheckAndRun() {
             ShareMarkPendingShare(task.collection, task.cardId)
             ShareTaskSetState(claimedPath, "shared")
             LogInfo("CollectionShare: shared " . task.cardId . " to " . task.mainInstance)
+            CollectionShare_BackToSocial()
             return
         }
 

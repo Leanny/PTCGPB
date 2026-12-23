@@ -1,4 +1,4 @@
-;===============================================================================
+﻿;===============================================================================
 ; CollectionShareCoordinator.ahk - Daily share task coordinator (Main.ahk only)
 ;
 ; Included by Main.ahk after HistoryImport.ahk: it re-exports the Main game
@@ -72,7 +72,7 @@ CollectionShare_CoordinateDaily() {
     root := getScriptBaseFolder()
 
     importArgs := """" . helperPath . """ --root """ . root . """ import-collection --device-account """ . deviceAccount . """ --input """ . localPath . """ --instance """ . instanceName . """ --into """ . collection . """"
-    RunWait, % importArgs, , Hide
+    RunWait, % importArgs, , Hide UseErrorLevel
     importExitCode := ErrorLevel
     FileDelete, % localPath
     if (importExitCode) {
@@ -86,17 +86,19 @@ CollectionShare_CoordinateDaily() {
     targetArgs := """" . helperPath . """ --root """ . root . """ share-target --collection """ . collection . """ --sort """ . shareCfg.sort . """ --out """ . outFile . """"
     if (shareCfg.expansion != "")
         targetArgs .= " --expansion """ . shareCfg.expansion . """"
-    RunWait, % targetArgs, , Hide
-    if (!FileExist(outFile)) {
+    RunWait, % targetArgs, , Hide UseErrorLevel
+    if (ErrorLevel || !FileExist(outFile)) {
+        if (FileExist(outFile))
+            FileDelete, % outFile
         LogWarn("CollectionShare: share-target produced no output, will retry later")
         return
     }
-    FileRead, targetJson, % outFile
+    FileRead, targetJson, % "*P65001 " . outFile
     FileDelete, % outFile
 
     if (!RegExMatch(targetJson, """cardId""\s*:\s*""([^""]+)""", m) || m1 = "") {
         skipLine := "{""day"":""" . day . """,""mainInstance"":""" . instanceName . """,""collection"":""" . collection . """,""reason"":""no account owns a card this collection is missing""}" . "`n"
-        FileAppend, %skipLine%, % ShareTaskPath(day, instanceName, "no-card-available")
+        FileAppend, %skipLine%, % ShareTaskPath(day, instanceName, "no-card-available"), UTF-8-RAW
         LogInfo("CollectionShare: no shareable card for " . instanceName . " today")
         return
     }
@@ -106,6 +108,6 @@ CollectionShare_CoordinateDaily() {
     ; donor: the card screen already shows that expansion by default.
     taskExpansion := (shareCfg.expansion != "" && shareCfg.expansion != ShareExpansionLatestCode()) ? shareCfg.expansion : ""
     taskLine := "{""day"":""" . day . """,""mainInstance"":""" . instanceName . """,""collection"":""" . collection . """,""cardId"":""" . cardId . """,""sortMode"":""" . shareCfg.sort . """,""friendCode"":""" . friendCode . """,""expansion"":""" . taskExpansion . """}" . "`n"
-    FileAppend, %taskLine%, % ShareTaskPath(day, instanceName, "waiting-for-donor")
+    FileAppend, %taskLine%, % ShareTaskPath(day, instanceName, "waiting-for-donor"), UTF-8-RAW
     LogInfo("CollectionShare: daily share target set: " . cardId . " -> " . instanceName)
 }
