@@ -1666,7 +1666,7 @@ return
 
 SpecialEventMgr_RunUpdateCatalog() {
     global botConfig, se_CatalogFilter, g_seCurrentGroupId, g_seEditingOldPath
-    global g_seSelectedCatalogIdx, g_seCatalogFiltered
+    global g_seSelectedCatalogIdx, g_seCatalogFiltered, g_seMainHwnd
 
     adbPath := ""
     mumuFolder := Trim(botConfig.get("folderPath"))
@@ -1927,11 +1927,8 @@ SpecialEventMgr_Save:
     }
 
     if (gid = "" && g_seEditingOldPath != "" && FileExist(g_seEditingOldPath)) {
-        ; Editing a legacy RedBox/BlueBox .sevt without picking a catalog entry: preserve boxes and legacy schedule, update [TargetInfo]
-        IniWrite, %evName%, %g_seEditingOldPath%, TargetInfo, EventName
-        IniWrite, %expDate%, %g_seEditingOldPath%, TargetInfo, ExpiryDate
-        IniWrite, %tRaw%, %g_seEditingOldPath%, TargetInfo, ExpiryTime
-        IniWrite, %isPerm%, %g_seEditingOldPath%, TargetInfo, IsPermanent
+        ; Editing a legacy RedBox/BlueBox .sevt without picking a catalog entry: preserve boxes and legacy schedule, update [TargetInfo] in UTF-8
+        SpecialEventMgr_UpdateSevtTargetInfo(g_seEditingOldPath, {EventName: evName, ExpiryDate: expDate, ExpiryTime: tRaw, IsPermanent: isPerm})
         if (g_seEditingOldPath != targetFile)
             FileMove, %g_seEditingOldPath%, %targetFile%, 1
         MsgBox, 64, Special Event Saved, % "Updated legacy event " . evName . ".sevt."
@@ -2003,6 +2000,67 @@ SpecialEventMgr_Save:
     MsgBox, 64, Special Event Saved, % "Saved " . evName . ".sevt`nPolicy: " . SpecialEventMgr_PolicyLabel(policyKey) . "`nEnd (UTC): " . endDisp . giftEnabledNote
     SpecialEventMgr_RefreshSavedLV(evName . ".sevt")
 return
+
+SpecialEventMgr_UpdateSevtTargetInfo(filePath, updates) {
+    if (!FileExist(filePath) || !IsObject(updates))
+        return false
+    FileRead, raw, *P65001 %filePath%
+    pending := {}
+    for k, v in updates
+        pending[k] := v
+    lines := []
+    inTarget := false
+    sawTarget := false
+    Loop, Parse, raw, `n, `r
+    {
+        line := A_LoopField
+        trimmed := Trim(line)
+        if (SubStr(trimmed, 1, 1) = "[" && SubStr(trimmed, 0) = "]") {
+            if (inTarget) {
+                for k, v in pending
+                    lines.Push(k . "=" . v)
+                pending := {}
+            }
+            secName := Trim(SubStr(trimmed, 2, StrLen(trimmed) - 2))
+            inTarget := (secName = "TargetInfo")
+            if (inTarget)
+                sawTarget := true
+            lines.Push(line)
+            continue
+        }
+        if (inTarget && trimmed != "" && SubStr(trimmed, 1, 1) != ";") {
+            eqPos := InStr(line, "=")
+            if (eqPos) {
+                curKey := Trim(SubStr(line, 1, eqPos - 1))
+                if (pending.HasKey(curKey)) {
+                    lines.Push(curKey . "=" . pending[curKey])
+                    pending.Delete(curKey)
+                    continue
+                }
+            }
+        }
+        lines.Push(line)
+    }
+    if (inTarget) {
+        for k, v in pending
+            lines.Push(k . "=" . v)
+        pending := {}
+    }
+    if (!sawTarget) {
+        lines.Push("[TargetInfo]")
+        for k, v in pending
+            lines.Push(k . "=" . v)
+    }
+    out := ""
+    for i, ln in lines
+        out .= (i > 1 ? "`r`n" : "") . ln
+    f := FileOpen(filePath, "w", "UTF-8")
+    if (!IsObject(f))
+        return false
+    f.Write(out)
+    f.Close()
+    return true
+}
 
 SpecialEventMgr_OnResetClaims:
     if (g_seEditingOldPath = "" || !FileExist(g_seEditingOldPath))

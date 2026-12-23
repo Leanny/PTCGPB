@@ -678,31 +678,45 @@ GetPtcgpbCardCount(cardId) {
 }
 
 DownloadPTCGPBHelperToFile(url, localPath) {
-    RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
-    RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
-
-    whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-    if (proxyEnabled)
-        whr.SetProxy(2, proxyServer)
-    whr.SetTimeouts(10000, 10000, 30000, 120000)
-    whr.Open("GET", url, false)
-    whr.Send()
-
-    if (whr.Status != 200) {
-        LogWarn("ptcgpb helper host download returned HTTP status " . whr.Status)
-        return false
+    proxyEnabled := 0
+    proxyServer := ""
+    try {
+        RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
+        RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
+    } catch {
+        proxyEnabled := 0
+        proxyServer := ""
     }
 
-    if (FileExist(localPath))
-        FileDelete, %localPath%
+    try {
+        whr := ComObjCreate("WinHttp.WinHttpRequest.5.1")
+        if (proxyEnabled && proxyServer != "")
+            whr.SetProxy(2, proxyServer)
+        whr.SetTimeouts(10000, 10000, 30000, 120000)
+        whr.Open("GET", url, false)
+        whr.Send()
 
-    stream := ComObjCreate("ADODB.Stream")
-    stream.Type := 1
-    stream.Open()
-    stream.Write(whr.ResponseBody)
-    stream.SaveToFile(localPath, 2)
-    stream.Close()
-    return FileExist(localPath)
+        if (whr.Status != 200) {
+            LogWarn("ptcgpb helper host download returned HTTP status " . whr.Status)
+            return false
+        }
+
+        if (FileExist(localPath))
+            FileDelete, %localPath%
+
+        stream := ComObjCreate("ADODB.Stream")
+        stream.Type := 1
+        stream.Open()
+        stream.Write(whr.ResponseBody)
+        stream.SaveToFile(localPath, 2)
+        stream.Close()
+        return FileExist(localPath)
+    } catch e {
+        if (FileExist(localPath))
+            FileDelete, %localPath%
+        LogWarn("ptcgpb helper host download error: " . (IsObject(e) ? e.Message : e))
+        return false
+    }
 }
 
 RemoveOldFiles() {

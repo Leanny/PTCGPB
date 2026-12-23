@@ -407,6 +407,16 @@ MuMu_DownloadFileToPath(url, localPath) {
     }
 }
 
+MuMu_ParseStandaloneInt(text) {
+    Loop, Parse, text, `n, `r
+    {
+        line := Trim(A_LoopField)
+        if (RegExMatch(line, "^\d+$"))
+            return line + 0
+    }
+    return 0
+}
+
 ; Ensures /data/ptcgp/ptcgpb exists on the target device (used by manager GUIs
 ; on clean installs before any bot worker has run). When forceUpgrade is true,
 ; returns true only if a newer binary (different byte size) was pushed.
@@ -421,7 +431,7 @@ MuMu_EnsurePtcgpbHelper(adbPath, serial, forceUpgrade := false) {
 
     MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell mkdir -p /data/ptcgp")
     sizeOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell ""if [ -x " . remotePath . " ]; then wc -c < " . remotePath . "; else echo 0; fi""")
-    remoteSize := RegExReplace(sizeOut, "[^\d]") + 0
+    remoteSize := MuMu_ParseStandaloneInt(sizeOut)
     if (!forceUpgrade && remoteSize >= minHelperSize)
         return true
 
@@ -452,6 +462,6 @@ MuMu_EnsurePtcgpbHelper(adbPath, serial, forceUpgrade := false) {
     installShell := "cp " . sdcardTmp . " " . remoteTmp . " && chmod 755 " . remoteTmp . " && mv -f " . remoteTmp . " " . remotePath . " && rm -f " . sdcardTmp
     MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell """ . installShell . """")
     verifyOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell ""if [ -x " . remotePath . " ]; then wc -c < " . remotePath . "; else echo 0; fi""")
-    finalSize := RegExReplace(verifyOut, "[^\d]") + 0
+    finalSize := MuMu_ParseStandaloneInt(verifyOut)
     return (finalSize >= minHelperSize)
 }

@@ -417,7 +417,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
 
                     ; special case: welcome back screen
                     if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-                        LogInfo(logContext . ": dismissing WelcomeBackPreClaim", "ADB.txt")
+                        LogInfo("Missions: dismissing WelcomeBackPreClaim", "ADB.txt")
                         CreateStatusMessage("Welcome Back missions`nDismissing PreClaim...",,,, false)
                         adbClick_wbb(137, 389)
                         Delay(1)
@@ -711,7 +711,7 @@ Missions_HasIncompleteKind(specialEventObj, helperClaims, kind) {
 
 Missions_RefreshAfterAuto(ByRef helperClaims, ByRef didAny, ByRef staleClaims) {
     didAny := true
-    ref := GetPtcgpbMissionClaims(3)
+    ref := GetPtcgpbMissionClaims(1)
     if (IsObject(ref) && ref.ok) {
         helperClaims := ref
         staleClaims := false
@@ -733,10 +733,8 @@ Missions_RunAutoActions(ByRef helperClaims, advance, ByRef accountMeta) {
         Missions_RefreshAfterAuto(helperClaims, didAny, staleClaims)
     if (IsObject(helperClaims) && helperClaims.ok && Missions_MaybeDoAutoBattle(helperClaims, advance, accountMeta))
         Missions_RefreshAfterAuto(helperClaims, didAny, staleClaims)
-    if (staleClaims) {
-        ref := GetPtcgpbMissionClaims(3)
-        helperClaims := (IsObject(ref) && ref.ok) ? ref : ""
-    }
+    if (staleClaims)
+        helperClaims := ""
     return didAny
 }
 
@@ -2271,12 +2269,15 @@ Missions_HasAnyAutoWonderPickEvent(accountMeta := "") {
             continue
         if (IsObject(seMap) && seMap.HasKey(evName) && IsObject(seMap[evName])) {
             prog := seMap[evName]
-            if (prog["done"] && !AccountMetadata_IsBlockedByUnlocked(prog, accountMeta, evObj))
+            unlocked := AccountMetadata_IsBlockedByUnlocked(prog["blockedBy"], evObj, "", accountMeta)
+            if (prog["done"] && !unlocked)
                 continue
-            if (prog["nextCheckAt"] != "" && nowUtc < prog["nextCheckAt"])
-                continue
-            if (prog["nextCheckAt"] = "" && !evObj.isModern && prog["lastClaimAt"] != "" && SpecialEvent_IsSameGameDay(prog["lastClaimAt"], "", evObj.expiryTime))
-                continue
+            if (!unlocked) {
+                if (prog["nextCheckAt"] != "" && nowUtc < prog["nextCheckAt"])
+                    continue
+                if (prog["nextCheckAt"] = "" && !evObj.isModernHelperEvent() && prog["lastClaimAt"] != "" && SpecialEvent_IsSameGameDay(prog["lastClaimAt"], "", evObj.expiryTime))
+                    continue
+            }
         }
         return true
     }
@@ -2307,7 +2308,17 @@ Missions_TitleMatch(ocrText, expectedTitle, allowPrefix := true) {
             jO .= (jO != "" ? "|" : "") . d
         for _, d in digitsE
             jE .= (jE != "" ? "|" : "") . d
-        droppedLeadingDigit := (digitsO.Length() = 0 && digitsE.Length() = 1 && RegExMatch(ne, "^" . digitsE[1]))
+        droppedLeadingDigit := false
+        if (digitsE.Length() >= 1 && digitsO.Length() = digitsE.Length() - 1 && RegExMatch(ne, "^" . digitsE[1])) {
+            tailMatch := true
+            Loop, % digitsO.Length() {
+                if (digitsO[A_Index] != digitsE[A_Index + 1]) {
+                    tailMatch := false
+                    break
+                }
+            }
+            droppedLeadingDigit := tailMatch
+        }
         if (jO != jE && !droppedLeadingDigit)
             return false
     } else {

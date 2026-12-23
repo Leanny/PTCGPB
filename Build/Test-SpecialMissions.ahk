@@ -61,6 +61,7 @@ RunAllTests() {
     Test_AssertTrue(!Missions_TitleMatch("Part 1 Missions", "Part 2 Missions", true), "TitleMatch rejects mismatched non-trailing digit")
     Test_AssertTrue(!Missions_TitleMatch("Wonder Pick Event", "Wonder Pick Event 2", false), "Strict header TitleMatch rejects missing digit")
     Test_AssertTrue(Missions_TitleMatch("Card Guaranteed Booster Pack Missions", "1 ★+ Card Guaranteed Booster Pack Missions", false), "Strict header TitleMatch allows dropped leading rarity digit")
+    Test_AssertTrue(Missions_TitleMatch("Card Guaranteed Booster Pack Missions 2", "1 ★+ Card Guaranteed Booster Pack Missions 2", false), "Strict header TitleMatch allows dropped leading digit with second number")
     Test_AssertTrue(Missions_TitleMatch("Part 1", "Part 1 Missions", true), "TitleMatch allows truncated mid-title number")
 
     ; --- 1a. AccountMetadata cleared: 1 round-trip ---

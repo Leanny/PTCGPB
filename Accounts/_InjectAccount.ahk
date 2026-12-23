@@ -714,12 +714,18 @@ RunAdbShellOutput(shellCommand) {
 }
 
 DownloadInjectPtcgpbHelper(url, localPath) {
+    proxyEnabled := 0
+    proxyServer := ""
     try {
         RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
         RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
-
+    } catch {
+        proxyEnabled := 0
+        proxyServer := ""
+    }
+    try {
         request := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-        if (proxyEnabled)
+        if (proxyEnabled && proxyServer != "")
             request.SetProxy(2, proxyServer)
         request.SetTimeouts(10000, 10000, 30000, 120000)
         request.Open("GET", url, false)
