@@ -7,13 +7,15 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::env;
 use std::fs::{self, OpenOptions};
-use std::io::{ErrorKind, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::path::{Path, PathBuf};
+#[cfg(not(windows))]
 use std::process::Command as ProcessCommand;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration as StdDuration, Instant, SystemTime, UNIX_EPOCH};
 
+mod dashboard_api;
 mod dashboard_db;
 mod dashboard_index;
 mod dashboard_serve;
@@ -183,12 +185,26 @@ enum Command {
     Serve {
         #[arg(long, default_value_t = 8081)]
         port: u16,
-        #[arg(long, default_value_t = 8083)]
+        #[arg(long, default_value_t = 0)]
         legacy_port: u16,
         /// Background catch-up interval while carddb serve is running (full sync, no batch cap).
         #[arg(long, default_value_t = 30)]
         background_sync_interval_secs: u64,
+        /// Automatic shutdown after this many seconds with no HTTP activity (0 disables idle timeout).
+        #[arg(long, default_value_t = 600)]
+        idle_timeout_secs: u64,
     },
+    LaunchDashboard {
+        #[arg(long, default_value = "0")]
+        html_version: String,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        #[arg(long, default_value_t = 600)]
+        idle_timeout_secs: u64,
+        #[arg(long, default_value_t = false)]
+        no_browser: bool,
+    },
+    StopDashboard,
     SnapshotAccounts,
     RepairAccountsFromSnapshot,
 }
@@ -207,6 +223,12 @@ fn main() {
     let cli = match Cli::try_parse() {
         Ok(cli) => cli,
         Err(err) => {
+            if matches!(
+                err.kind(),
+                clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+            ) {
+                err.exit();
+            }
             let error_text = format!("carddb argument parsing failed:\n{err}\n");
             write_carddb_error(&root_for_early_errors, &error_text);
             append_carddb_log(&root_for_early_errors, &error_text);
@@ -231,6 +253,11 @@ fn root_arg_from_env() -> Option<PathBuf> {
         if arg == "--root" {
             return args.next().map(PathBuf::from);
         }
+        if let Some(s) = arg.to_str() {
+            if let Some(rest) = s.strip_prefix("--root=") {
+                return Some(PathBuf::from(rest));
+            }
+        }
     }
     None
 }
@@ -243,8 +270,27 @@ fn write_carddb_error(root: &Path, error_text: &str) {
 const CARDDB_LOG_MAX_BYTES: u64 = 5 * 1024 * 1024;
 
 fn rotate_carddb_log_if_needed(path: &Path) {
-    if let Ok(meta) = fs::metadata(path) {
-        if meta.len() >= CARDDB_LOG_MAX_BYTES {
+    let Ok(meta) = fs::metadata(path) else {
+        return;
+    };
+    if meta.len() < CARDDB_LOG_MAX_BYTES {
+        return;
+    }
+    let lock_path = path.with_extension("log.lock");
+    let Ok(lock_file) = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(&lock_path)
+    else {
+        return;
+    };
+    if lock_file.try_lock().is_err() {
+        return;
+    }
+    if let Ok(fresh_meta) = fs::metadata(path) {
+        if fresh_meta.len() >= CARDDB_LOG_MAX_BYTES {
             let backup = path.with_extension("log.old");
             let _ = fs::remove_file(&backup);
             let _ = fs::rename(path, &backup);
@@ -445,6 +491,7 @@ fn run(cli: Cli) -> Result<()> {
             port,
             legacy_port,
             background_sync_interval_secs,
+            idle_timeout_secs,
         } => {
             let rt = tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(2)
@@ -456,8 +503,16 @@ fn run(cli: Cli) -> Result<()> {
                 port,
                 legacy_port,
                 background_sync_interval_secs,
+                idle_timeout_secs,
             ))
         }
+        Command::LaunchDashboard {
+            html_version,
+            port,
+            idle_timeout_secs,
+            no_browser,
+        } => launch_dashboard(&cli.root, &html_version, port, idle_timeout_secs, no_browser),
+        Command::StopDashboard => stop_dashboard(&cli.root),
         Command::SnapshotAccounts => snapshot_accounts(&cli.root),
         Command::RepairAccountsFromSnapshot => repair_accounts_from_snapshot(&cli.root),
     }
@@ -467,11 +522,515 @@ pub(crate) fn cards_dir(root: &Path) -> PathBuf {
     root.join("Accounts").join("Cards")
 }
 
+pub(crate) fn dashboard_ports_path(root: &Path) -> PathBuf {
+    cards_dir(root).join(".dashboard_ports.txt")
+}
+
+pub(crate) fn dashboard_serve_pid_path(root: &Path) -> PathBuf {
+    cards_dir(root).join(".dashboard_serve.pid")
+}
+
+pub(crate) fn dashboard_serve_lock_path(root: &Path) -> PathBuf {
+    cards_dir(root).join(".dashboard_serve.lock")
+}
+
+fn read_dashboard_primary_port(root: &Path) -> u16 {
+    let Ok(text) = fs::read_to_string(dashboard_ports_path(root)) else {
+        return 0;
+    };
+    for line in text.lines() {
+        if let Some(rest) = line.trim().strip_prefix("primary=") {
+            if let Ok(port) = rest.trim().parse::<u16>() {
+                return port;
+            }
+        }
+    }
+    0
+}
+
+fn probe_dashboard_ping(port: u16) -> bool {
+    if port == 0 {
+        return false;
+    }
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    rt.block_on(async {
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(StdDuration::from_millis(800))
+            .no_proxy()
+            .build()
+        else {
+            return false;
+        };
+        match client
+            .get(format!("http://127.0.0.1:{port}/__dashboard/ping"))
+            .send()
+            .await
+        {
+            Ok(resp) => resp.status() == reqwest::StatusCode::NO_CONTENT || resp.status().is_success(),
+            Err(_) => false,
+        }
+    })
+}
+
+fn post_dashboard_shutdown_http(port: u16) -> bool {
+    if port == 0 {
+        return false;
+    }
+    let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    rt.block_on(async {
+        let Ok(client) = reqwest::Client::builder()
+            .timeout(StdDuration::from_millis(1500))
+            .no_proxy()
+            .build()
+        else {
+            return false;
+        };
+        matches!(
+            client
+                .post(format!("http://127.0.0.1:{port}/__dashboard/shutdown?immediate=1"))
+                .body("close")
+                .send()
+                .await,
+            Ok(resp) if resp.status().is_success() || resp.status() == reqwest::StatusCode::ACCEPTED
+        )
+    })
+}
+
+fn dashboard_serve_lock_is_free(root: &Path) -> bool {
+    let lock_path = dashboard_serve_lock_path(root);
+    if !lock_path.exists() {
+        return true;
+    }
+    let Ok(file) = OpenOptions::new().read(true).write(true).open(&lock_path) else {
+        return true;
+    };
+    file.try_lock().is_ok()
+}
+
+#[cfg(windows)]
+fn terminate_pid_force(pid: u32) -> bool {
+    const PROCESS_TERMINATE: u32 = 0x0001;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn OpenProcess(desired_access: u32, inherit_handle: i32, process_id: u32) -> isize;
+        fn TerminateProcess(process: isize, exit_code: u32) -> i32;
+        fn CloseHandle(object: isize) -> i32;
+    }
+    if pid <= 4 {
+        return false;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if handle == 0 {
+            return false;
+        }
+        let ok = TerminateProcess(handle, 1) != 0;
+        CloseHandle(handle);
+        ok
+    }
+}
+
+#[cfg(not(windows))]
+fn terminate_pid_force(_pid: u32) -> bool {
+    false
+}
+
+fn stop_dashboard(root: &Path) -> Result<()> {
+    let primary = read_dashboard_primary_port(root);
+    if primary > 0 {
+        let _ = post_dashboard_shutdown_http(primary);
+    }
+
+    let deadline = Instant::now() + StdDuration::from_secs(3);
+    while !dashboard_serve_lock_is_free(root) && Instant::now() < deadline {
+        thread::sleep(StdDuration::from_millis(50));
+    }
+
+    if !dashboard_serve_lock_is_free(root) {
+        if let Ok(pid_text) = fs::read_to_string(dashboard_serve_pid_path(root)) {
+            if let Ok(pid) = pid_text.trim().parse::<u32>() {
+                if terminate_pid_force(pid) {
+                    let wait_until = Instant::now() + StdDuration::from_secs(2);
+                    while !dashboard_serve_lock_is_free(root) && Instant::now() < wait_until {
+                        thread::sleep(StdDuration::from_millis(50));
+                    }
+                }
+            }
+        }
+    }
+
+    if dashboard_serve_lock_is_free(root) {
+        let _ = fs::remove_file(dashboard_serve_pid_path(root));
+        let _ = fs::remove_file(dashboard_ports_path(root));
+    }
+    Ok(())
+}
+
+fn resolve_dashboard_html_version(root: &Path, requested: &str) -> String {
+    let trimmed = requested.trim();
+    if !trimmed.is_empty() && trimmed != "0" {
+        return trimmed.to_owned();
+    }
+    let html_path = cards_dir(root).join("card_database.html");
+    fs::metadata(&html_path)
+        .map(|m| m.len().to_string())
+        .unwrap_or_else(|_| "0".to_owned())
+}
+
+fn pick_free_local_port() -> Result<u16> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")
+        .context("Could not bind ephemeral local port")?;
+    let port = listener
+        .local_addr()
+        .context("Could not read ephemeral local port")?
+        .port();
+    Ok(port)
+}
+
+#[cfg(windows)]
+mod win_detached {
+    use anyhow::Result;
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const STILL_ACTIVE: u32 = 259;
+
+    #[repr(C)]
+    struct StartupInfoW {
+        cb: u32,
+        lp_reserved: *mut u16,
+        lp_desktop: *mut u16,
+        lp_title: *mut u16,
+        dw_x: u32,
+        dw_y: u32,
+        dw_x_size: u32,
+        dw_y_size: u32,
+        dw_x_count_chars: u32,
+        dw_y_count_chars: u32,
+        dw_fill_attribute: u32,
+        dw_flags: u32,
+        w_show_window: u16,
+        cb_reserved2: u16,
+        lp_reserved2: *mut u8,
+        h_std_input: isize,
+        h_std_output: isize,
+        h_std_error: isize,
+    }
+
+    #[repr(C)]
+    struct ProcessInformation {
+        h_process: isize,
+        h_thread: isize,
+        dw_process_id: u32,
+        dw_thread_id: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateProcessW(
+            lp_application_name: *const u16,
+            lp_command_line: *mut u16,
+            lp_process_attributes: *mut core::ffi::c_void,
+            lp_thread_attributes: *mut core::ffi::c_void,
+            b_inherit_handles: i32,
+            dw_creation_flags: u32,
+            lp_environment: *mut core::ffi::c_void,
+            lp_current_directory: *const u16,
+            lp_startup_info: *const StartupInfoW,
+            lp_process_information: *mut ProcessInformation,
+        ) -> i32;
+        fn GetExitCodeProcess(h_process: isize, lp_exit_code: *mut u32) -> i32;
+        fn TerminateProcess(h_process: isize, u_exit_code: u32) -> i32;
+        fn CloseHandle(h_object: isize) -> i32;
+    }
+
+    pub struct DetachedChild {
+        h_process: isize,
+    }
+
+    impl DetachedChild {
+        pub fn try_wait_code(&self) -> Option<u32> {
+            let mut code: u32 = 0;
+            let ok = unsafe { GetExitCodeProcess(self.h_process, &mut code) };
+            if ok != 0 && code != STILL_ACTIVE {
+                Some(code)
+            } else {
+                None
+            }
+        }
+
+        pub fn kill(&self) {
+            unsafe {
+                let _ = TerminateProcess(self.h_process, 1);
+            }
+        }
+    }
+
+    impl Drop for DetachedChild {
+        fn drop(&mut self) {
+            unsafe {
+                if self.h_process != 0 {
+                    let _ = CloseHandle(self.h_process);
+                }
+            }
+        }
+    }
+
+    fn quote_win_arg(arg: &str) -> String {
+        let mut out = String::with_capacity(arg.len() + 2);
+        out.push('"');
+        let mut backslashes = 0usize;
+        for ch in arg.chars() {
+            if ch == '\\' {
+                backslashes += 1;
+            } else if ch == '"' {
+                out.extend(std::iter::repeat('\\').take(backslashes * 2 + 1));
+                out.push('"');
+                backslashes = 0;
+            } else {
+                out.extend(std::iter::repeat('\\').take(backslashes));
+                backslashes = 0;
+                out.push(ch);
+            }
+        }
+        out.extend(std::iter::repeat('\\').take(backslashes * 2));
+        out.push('"');
+        out
+    }
+
+    pub fn spawn(exe: &Path, args: &[String], current_dir: &Path) -> Result<DetachedChild> {
+        let exe_str = exe.to_string_lossy();
+        let mut cmdline = quote_win_arg(&exe_str);
+        for arg in args {
+            cmdline.push(' ');
+            cmdline.push_str(&quote_win_arg(arg));
+        }
+
+        let app_wide: Vec<u16> = exe.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut cmd_wide: Vec<u16> = OsStr::new(&cmdline).encode_wide().chain(Some(0)).collect();
+        let dir_wide: Vec<u16> = current_dir
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+
+        let si = StartupInfoW {
+            cb: std::mem::size_of::<StartupInfoW>() as u32,
+            lp_reserved: std::ptr::null_mut(),
+            lp_desktop: std::ptr::null_mut(),
+            lp_title: std::ptr::null_mut(),
+            dw_x: 0,
+            dw_y: 0,
+            dw_x_size: 0,
+            dw_y_size: 0,
+            dw_x_count_chars: 0,
+            dw_y_count_chars: 0,
+            dw_fill_attribute: 0,
+            dw_flags: 0,
+            w_show_window: 0,
+            cb_reserved2: 0,
+            lp_reserved2: std::ptr::null_mut(),
+            h_std_input: 0,
+            h_std_output: 0,
+            h_std_error: 0,
+        };
+        let mut pi = ProcessInformation {
+            h_process: 0,
+            h_thread: 0,
+            dw_process_id: 0,
+            dw_thread_id: 0,
+        };
+
+        // Pass bInheritHandles=FALSE so redirected parent pipes (e.g. PowerShell stdout capture)
+        // are not leaked into the long-lived background server process.
+        let ok = unsafe {
+            CreateProcessW(
+                app_wide.as_ptr(),
+                cmd_wide.as_mut_ptr(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                0,
+                CREATE_NO_WINDOW,
+                std::ptr::null_mut(),
+                dir_wide.as_ptr(),
+                &si,
+                &mut pi,
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        unsafe {
+            if pi.h_thread != 0 {
+                let _ = CloseHandle(pi.h_thread);
+            }
+        }
+        Ok(DetachedChild {
+            h_process: pi.h_process,
+        })
+    }
+}
+
+fn spawn_detached_serve_process(
+    exe: &Path,
+    root: &Path,
+    port: u16,
+    idle_timeout_secs: u64,
+) -> Result<DetachedServeHandle> {
+    let args = vec![
+        "--root".to_owned(),
+        root.to_string_lossy().into_owned(),
+        "serve".to_owned(),
+        "--port".to_owned(),
+        port.to_string(),
+        "--legacy-port".to_owned(),
+        "0".to_owned(),
+        "--idle-timeout-secs".to_owned(),
+        idle_timeout_secs.to_string(),
+    ];
+
+    #[cfg(windows)]
+    {
+        let child = win_detached::spawn(exe, &args, root)
+            .with_context(|| format!("Could not spawn carddb serve on port {port}"))?;
+        Ok(DetachedServeHandle(child))
+    }
+
+    #[cfg(not(windows))]
+    {
+        let child = ProcessCommand::new(exe)
+            .args(&args)
+            .current_dir(root)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .with_context(|| format!("Could not spawn carddb serve on port {port}"))?;
+        Ok(DetachedServeHandle(child))
+    }
+}
+
+#[cfg(windows)]
+struct DetachedServeHandle(win_detached::DetachedChild);
+
+#[cfg(not(windows))]
+struct DetachedServeHandle(std::process::Child);
+
+impl DetachedServeHandle {
+    fn try_wait_code(&mut self) -> Option<u32> {
+        #[cfg(windows)]
+        {
+            self.0.try_wait_code()
+        }
+        #[cfg(not(windows))]
+        {
+            self.0
+                .try_wait()
+                .ok()
+                .flatten()
+                .map(|s| s.code().unwrap_or(1) as u32)
+        }
+    }
+
+    fn kill(&mut self) {
+        #[cfg(windows)]
+        {
+            self.0.kill();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = self.0.kill();
+        }
+    }
+}
+
+fn launch_dashboard(
+    root: &Path,
+    html_version: &str,
+    requested_port: u16,
+    idle_timeout_secs: u64,
+    no_browser: bool,
+) -> Result<()> {
+    let version = resolve_dashboard_html_version(root, html_version);
+    if requested_port == 0 {
+        let cached_port = read_dashboard_primary_port(root);
+        if cached_port > 0 && probe_dashboard_ping(cached_port) {
+            let url = format!(
+                "http://127.0.0.1:{cached_port}/Accounts/Cards/card_database.html?v={version}"
+            );
+            if !no_browser {
+                dashboard_api::shell_open_target(&url)?;
+            }
+            println!("{url}");
+            return Ok(());
+        }
+    }
+
+    stop_dashboard(root)?;
+    fs::create_dir_all(cards_dir(root))?;
+
+    let exe = std::env::current_exe().context("Could not locate current carddb executable")?;
+    let attempts = if requested_port > 0 { 1 } else { 3 };
+    let mut last_err = String::new();
+
+    for _ in 0..attempts {
+        let target_port = if requested_port > 0 {
+            requested_port
+        } else {
+            pick_free_local_port()?
+        };
+        let mut child =
+            spawn_detached_serve_process(&exe, root, target_port, idle_timeout_secs)?;
+        let deadline = Instant::now() + StdDuration::from_secs(4);
+        let mut ready = false;
+        while Instant::now() < deadline {
+            if probe_dashboard_ping(target_port) {
+                ready = true;
+                break;
+            }
+            if let Some(code) = child.try_wait_code() {
+                last_err = format!("carddb serve exited early with status {code}");
+                break;
+            }
+            thread::sleep(StdDuration::from_millis(25));
+        }
+
+        if ready {
+            let url = format!(
+                "http://127.0.0.1:{target_port}/Accounts/Cards/card_database.html?v={version}"
+            );
+            if !no_browser {
+                dashboard_api::shell_open_target(&url)?;
+            }
+            println!("{url}");
+            return Ok(());
+        }
+        child.kill();
+        if last_err.is_empty() {
+            last_err = format!("Timed out waiting for carddb serve on port {target_port}");
+        }
+    }
+
+    anyhow::bail!("{last_err}")
+}
+
 pub(crate) fn account_files_dir(root: &Path) -> PathBuf {
     cards_dir(root).join("accounts")
 }
 
-fn collections_dir(root: &Path) -> PathBuf {
+pub(crate) fn collections_dir(root: &Path) -> PathBuf {
     cards_dir(root).join("collections")
 }
 
@@ -634,7 +1193,20 @@ pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .unwrap_or_else(|| "output.json".to_string());
     let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tmp = path.with_file_name(format!("{file_name}.{}.{}.tmp", std::process::id(), seq));
-    fs::write(&tmp, bytes)?;
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&tmp)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err).with_context(|| format!("Could not write {:?}", tmp));
+    }
 
     let mut last_err = None;
     for attempt in 0..10 {
@@ -660,7 +1232,7 @@ pub(crate) fn write_file_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         .with_context(|| format!("Could not move {:?} to {:?}", tmp, path))
 }
 
-/// Exclusive per-account lock backed by an OS file lock (LockFileEx / flock).
+/// Exclusive lock backed by an OS file lock (LockFileEx / flock).
 /// The OS releases it when the handle closes, including when the process
 /// crashes or is killed, so there is no stale-lock cleanup. The lock file
 /// itself is never deleted: deleting it would let a later opener lock a
@@ -669,18 +1241,22 @@ struct AccountFileLock {
     _file: fs::File,
 }
 
-fn acquire_account_lock(root: &Path, device_account: &str) -> Result<AccountFileLock> {
-    let locks_dir = account_files_dir(root).join(".locks");
-    fs::create_dir_all(&locks_dir)?;
-    let lock_path = locks_dir.join(format!("{}.lock", safe_file_name(device_account)));
-    let deadline = Instant::now() + StdDuration::from_secs(10);
+fn acquire_named_file_lock(
+    lock_path: &Path,
+    timeout_secs: u64,
+    label: &str,
+) -> Result<AccountFileLock> {
+    if let Some(parent) = lock_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let deadline = Instant::now() + StdDuration::from_secs(timeout_secs);
 
     let file = OpenOptions::new()
         .read(true)
         .write(true)
         .create(true)
         .truncate(false)
-        .open(&lock_path)
+        .open(lock_path)
         .with_context(|| format!("Could not open lock {:?}", lock_path))?;
 
     loop {
@@ -689,9 +1265,9 @@ fn acquire_account_lock(root: &Path, device_account: &str) -> Result<AccountFile
             Err(fs::TryLockError::WouldBlock) => {
                 if Instant::now() >= deadline {
                     anyhow::bail!(
-                        "Timed out waiting for account lock {:?} for '{}'",
+                        "Timed out waiting for lock {:?} for '{}'",
                         lock_path,
-                        device_account
+                        label
                     );
                 }
                 thread::sleep(StdDuration::from_millis(15));
@@ -701,6 +1277,27 @@ fn acquire_account_lock(root: &Path, device_account: &str) -> Result<AccountFile
             }
         }
     }
+}
+
+fn acquire_account_lock(root: &Path, device_account: &str) -> Result<AccountFileLock> {
+    let lock_path = account_files_dir(root)
+        .join(".locks")
+        .join(format!("{}.lock", safe_file_name(device_account)));
+    acquire_named_file_lock(&lock_path, 10, device_account)
+}
+
+fn acquire_collection_lock(root: &Path, collection_key: &str) -> Result<AccountFileLock> {
+    let lock_path = collections_dir(root)
+        .join(".locks")
+        .join(format!("{}.lock", safe_file_name(collection_key)));
+    acquire_named_file_lock(&lock_path, 10, collection_key)
+}
+
+fn acquire_repair_archive_lock(root: &Path) -> Result<AccountFileLock> {
+    let lock_path = dashboard_index::dashboard_cache_dir(root)
+        .join("archive")
+        .join(".repair_archive.lock");
+    acquire_named_file_lock(&lock_path, 30, "repair-archive")
 }
 
 fn repair_archive_files(root: &Path) -> (PathBuf, PathBuf) {
@@ -919,6 +1516,9 @@ fn merge_repair_archive_from_payload(root: &Path, payload: &Value, signature: &s
 
     let mut updated = 0usize;
     for account in accounts {
+        if account.get("sourceType").and_then(Value::as_str) == Some("collection") {
+            continue;
+        }
         let key = account
             .get("deviceAccount")
             .and_then(Value::as_str)
@@ -1000,8 +1600,31 @@ fn remove_legacy_accounts_data_cache(root: &Path) {
     }
 }
 
+pub(crate) fn export_accounts_data_bytes(root: &Path) -> Result<Vec<u8>> {
+    let _ = fs::create_dir_all(account_files_dir(root));
+    let _ = fs::create_dir_all(collections_dir(root));
+    let (signature, source_count, source_bytes) =
+        dashboard_index::compute_dashboard_manifest_signature(root)?;
+    let (archive_path, _) = repair_archive_files(root);
+    if archive_path.is_file() {
+        if let Ok(meta) = read_repair_archive_meta(root) {
+            if meta.get("signature").and_then(Value::as_str) == Some(signature.as_str()) {
+                if let Ok(bytes) = fs::read(&archive_path) {
+                    if !bytes.is_empty() {
+                        return Ok(bytes);
+                    }
+                }
+            }
+        }
+    }
+    let paths = gather_dashboard_paths(root)?;
+    let (payload, _) = build_dashboard_payload(&paths, &signature, source_count, source_bytes)?;
+    serde_json::to_vec(&payload).map_err(anyhow::Error::from)
+}
+
 fn snapshot_accounts(root: &Path) -> Result<()> {
     remove_legacy_accounts_data_cache(root);
+    let _archive_lock = acquire_repair_archive_lock(root)?;
     let (signature, source_count, source_bytes) =
         dashboard_index::compute_dashboard_manifest_signature(root)?;
     let (archive_path, _) = repair_archive_files(root);
@@ -1050,8 +1673,13 @@ fn is_account_json_corrupted(path: &Path) -> Result<bool> {
         return Ok(true);
     }
 
-    let text = std::str::from_utf8(&bytes).unwrap_or("");
-    Ok(serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).is_err())
+    let Ok(text) = std::str::from_utf8(&bytes) else {
+        return Ok(true);
+    };
+    let Ok(parsed) = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')) else {
+        return Ok(true);
+    };
+    Ok(!parsed.is_object())
 }
 
 fn read_repair_archive_meta(root: &Path) -> Result<Value> {
@@ -1152,13 +1780,24 @@ fn repair_accounts_from_snapshot(root: &Path) -> Result<()> {
         }
 
         scanned += 1;
-        if !is_account_json_corrupted(&path)? {
+        let precheck_corrupted = match is_account_json_corrupted(&path) {
+            Ok(flag) => flag,
+            Err(err) => {
+                failed += 1;
+                append_carddb_log(
+                    root,
+                    &format!("repair_accounts_from_snapshot read error for {:?}: {err:#}", path),
+                );
+                continue;
+            }
+        };
+        if !precheck_corrupted {
             continue;
         }
 
-        corrupted += 1;
         let device_account = account_key_from_file(&path).unwrap_or_default();
         if device_account.is_empty() {
+            corrupted += 1;
             failed += 1;
             append_carddb_log(
                 root,
@@ -1167,6 +1806,33 @@ fn repair_accounts_from_snapshot(root: &Path) -> Result<()> {
             continue;
         }
 
+        let _lock = match acquire_account_lock(root, &device_account) {
+            Ok(lock) => lock,
+            Err(err) => {
+                failed += 1;
+                append_carddb_log(
+                    root,
+                    &format!(
+                        "repair_accounts_from_snapshot lock failed for {device_account}: {err:#}"
+                    ),
+                );
+                continue;
+            }
+        };
+        match is_account_json_corrupted(&path) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(err) => {
+                failed += 1;
+                append_carddb_log(
+                    root,
+                    &format!("repair_accounts_from_snapshot locked read error for {:?}: {err:#}", path),
+                );
+                continue;
+            }
+        }
+
+        corrupted += 1;
         if repair_lookup.is_none() {
             repair_lookup = if source.exists() {
                 Some(load_repair_archive_lookup(root)?)
@@ -1200,8 +1866,17 @@ fn repair_accounts_from_snapshot(root: &Path) -> Result<()> {
             );
         }
 
-        write_account_document(root, &device_account, snapshot_doc)?;
-        if let Err(err) = format_account(root, &device_account) {
+        if let Err(err) = write_account_document(root, &device_account, snapshot_doc) {
+            failed += 1;
+            append_carddb_log(
+                root,
+                &format!(
+                    "repair_accounts_from_snapshot write failed for {device_account}: {err:#}"
+                ),
+            );
+            continue;
+        }
+        if let Err(err) = format_account_unlocked(root, &device_account) {
             failed += 1;
             append_carddb_log(
                 root,
@@ -1219,13 +1894,25 @@ fn repair_accounts_from_snapshot(root: &Path) -> Result<()> {
         repair_archive_path(root)
     );
     append_carddb_log(root, &summary);
-    write_repair_scan_state(root, &signature, corrupted)?;
+    {
+        let _archive_lock = acquire_repair_archive_lock(root)?;
+        write_repair_scan_state(root, &signature, corrupted)?;
+    }
     println!("{summary}");
     Ok(())
 }
 
-pub(crate) fn load_dashboard_account_document(path: &Path, file_name: &str) -> Result<Value> {
-    let text = fs::read_to_string(path).with_context(|| format!("Could not read {:?}", path))?;
+fn modified_ns_from_metadata(meta: &fs::Metadata) -> u128 {
+    meta.modified()
+        .unwrap_or(SystemTime::UNIX_EPOCH)
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or(StdDuration::ZERO)
+        .as_nanos()
+}
+
+fn parse_dashboard_account_bytes(bytes: &[u8], path: &Path, file_name: &str) -> Result<Value> {
+    let text = std::str::from_utf8(bytes)
+        .with_context(|| format!("Account JSON {:?} is not valid UTF-8", path))?;
     let mut value: Value = serde_json::from_str(text.trim_start_matches('\u{feff}'))
         .with_context(|| format!("Could not parse {:?}", path))?;
     if !value.is_object() {
@@ -1292,6 +1979,29 @@ pub(crate) fn load_dashboard_account_document(path: &Path, file_name: &str) -> R
         }
     }
     Ok(value)
+}
+
+pub(crate) fn load_dashboard_account_document(path: &Path, file_name: &str) -> Result<Value> {
+    let bytes = fs::read(path).with_context(|| format!("Could not read {:?}", path))?;
+    parse_dashboard_account_bytes(&bytes, path, file_name)
+}
+
+pub(crate) fn load_dashboard_account_document_with_fingerprint(
+    path: &Path,
+    file_name: &str,
+) -> Result<(Value, u64, u128)> {
+    let mut file =
+        fs::File::open(path).with_context(|| format!("Could not read {:?}", path))?;
+    let meta = file
+        .metadata()
+        .with_context(|| format!("Could not stat {:?}", path))?;
+    let size = meta.len();
+    let modified_ns = modified_ns_from_metadata(&meta);
+    let mut bytes = Vec::with_capacity(size.min(4 * 1024 * 1024) as usize);
+    file.read_to_end(&mut bytes)
+        .with_context(|| format!("Could not read {:?}", path))?;
+    let doc = parse_dashboard_account_bytes(&bytes, path, file_name)?;
+    Ok((doc, size, modified_ns))
 }
 
 fn merge_card_db(root: &Path) -> Result<()> {
@@ -1526,13 +2236,6 @@ fn compact_store_for_write(store: &Value) -> Value {
     output
 }
 
-fn card_marks_object_is_empty(value: &Value) -> bool {
-    value
-        .as_object()
-        .map(Map::is_empty)
-        .unwrap_or(true)
-}
-
 fn hoist_card_marks_from_metadata(obj: &mut Map<String, Value>) {
     let moved_marks = {
         let Some(metadata) = obj.get_mut("metadata").and_then(Value::as_object_mut) else {
@@ -1545,12 +2248,21 @@ fn hoist_card_marks_from_metadata(obj: &mut Map<String, Value>) {
     };
 
     for (key, legacy) in moved_marks {
-        let root_empty = obj
-            .get(key)
-            .map(card_marks_object_is_empty)
-            .unwrap_or(true);
-        if root_empty && !card_marks_object_is_empty(&legacy) {
-            obj.insert(key.to_owned(), legacy);
+        let Some(legacy_obj) = legacy.as_object() else {
+            continue;
+        };
+        if legacy_obj.is_empty() {
+            continue;
+        }
+        let root_obj = obj.entry(key.to_owned()).or_insert_with(|| json!({}));
+        if !root_obj.is_object() {
+            *root_obj = json!({});
+        }
+        let target = root_obj.as_object_mut().expect("marks object");
+        for (card_id, val) in legacy_obj {
+            target
+                .entry(card_id.clone())
+                .or_insert_with(|| val.clone());
         }
     }
 }
@@ -1871,8 +2583,8 @@ fn append_pull_to_account_file(root: &Path, device_account: &str, pull: Value) -
     write_account_document(root, device_account, &doc)
 }
 
-fn is_valid_device_account(value: &str) -> bool {
-    value.len() == 16 && value.chars().all(|c| c.is_ascii_hexdigit())
+pub(crate) fn is_valid_device_account(value: &str) -> bool {
+    (8..=64).contains(&value.len()) && value.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 fn count_json_object_entries(value: &Value) -> usize {
@@ -1946,21 +2658,29 @@ pub(crate) fn set_account_card_marks_from_payload(
     let mut traded_count = 0usize;
     let mut shared_count = 0usize;
     if has_traded {
-        let traded = payload.get("tradedCards").cloned().unwrap_or_else(|| json!({}));
-        traded_count = count_json_object_entries(&traded);
-        doc["tradedCards"] = traded;
+        let Some(traded) = payload.get("tradedCards").filter(|v| v.is_object()) else {
+            return fail(400, "'tradedCards' must be a JSON object.");
+        };
+        traded_count = count_json_object_entries(traded);
+        doc["tradedCards"] = traded.clone();
     }
     if has_shared {
-        let shared = payload.get("sharedCards").cloned().unwrap_or_else(|| json!({}));
-        shared_count = count_json_object_entries(&shared);
-        doc["sharedCards"] = shared;
+        let Some(shared) = payload.get("sharedCards").filter(|v| v.is_object()) else {
+            return fail(400, "'sharedCards' must be a JSON object.");
+        };
+        shared_count = count_json_object_entries(shared);
+        doc["sharedCards"] = shared.clone();
+    }
+
+    if let Some(obj) = doc.as_object_mut() {
+        hoist_card_marks_from_metadata(obj);
+        if let Some(metadata) = doc.get_mut("metadata") {
+            compact_account_for_write(metadata);
+        }
     }
 
     if let Err(err) = write_account_document(root, &device_account, &doc) {
         return fail(500, &format!("Failed to write account JSON: {err:#}"));
-    }
-    if let Err(err) = format_account_unlocked(root, &device_account) {
-        eprintln!("format_account after card marks failed: {err:#}");
     }
     drop(_lock);
     if let Err(err) = dashboard_db::reindex_account_source_file(root, &device_account) {
@@ -1976,6 +2696,184 @@ pub(crate) fn set_account_card_marks_from_payload(
             "sharedCount": shared_count,
             "path": path.display().to_string(),
         }),
+    }
+}
+
+fn json_amount_i64(value: Option<&Value>) -> i64 {
+    let Some(val) = value else {
+        return 0;
+    };
+    if let Some(n) = val.as_i64() {
+        return n;
+    }
+    if let Some(f) = val.as_f64().filter(|f| f.is_finite()) {
+        return f.round() as i64;
+    }
+    if let Some(s) = val.as_str() {
+        if let Ok(n) = s.trim().parse::<i64>() {
+            return n;
+        }
+        if let Ok(f) = s.trim().parse::<f64>() {
+            if f.is_finite() {
+                return f.round() as i64;
+            }
+        }
+    }
+    0
+}
+
+pub(crate) fn deduct_account_shinedust_from_payload(
+    root: &Path,
+    payload: Value,
+) -> SetAccountCardMarksOutcome {
+    let fail = |status: u16, error: &str| SetAccountCardMarksOutcome {
+        status,
+        payload: json!({ "ok": false, "error": error }),
+    };
+
+    let Some(device_account) = payload
+        .get("deviceAccount")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+    else {
+        return fail(400, "Missing 'deviceAccount' field.");
+    };
+
+    if !is_valid_device_account(&device_account) {
+        return fail(400, "Invalid deviceAccount.");
+    }
+
+    let deduct = json_amount_i64(payload.get("deduct")).max(0);
+    let credit = json_amount_i64(payload.get("credit")).max(0);
+    if deduct > 0 && credit > 0 {
+        return fail(400, "Specify either 'deduct' or 'credit', not both.");
+    }
+    if deduct == 0 && credit == 0 {
+        return SetAccountCardMarksOutcome {
+            status: 200,
+            payload: json!({
+                "ok": true,
+                "skipped": true,
+                "deviceAccount": device_account,
+                "deducted": 0,
+                "credited": 0,
+            }),
+        };
+    }
+
+    let path = account_file_path(root, &device_account);
+    if !path.exists() {
+        return fail(
+            404,
+            &format!("Account JSON not found for deviceAccount '{device_account}'."),
+        );
+    }
+
+    let _lock = match acquire_account_lock(root, &device_account) {
+        Ok(lock) => lock,
+        Err(err) => {
+            return fail(500, &format!("Failed to lock account JSON: {err:#}"));
+        }
+    };
+
+    let mut doc = match load_account_document(root, &path, &device_account) {
+        Ok(doc) => doc,
+        Err(err) => {
+            return fail(500, &format!("Failed to read account JSON: {err:#}"));
+        }
+    };
+
+    let stored_account = doc
+        .get("deviceAccount")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("");
+    if stored_account != device_account {
+        return fail(400, "deviceAccount mismatch in account JSON.");
+    }
+
+    let previous = match doc
+        .get("metadata")
+        .and_then(|m| m.get("shinedust").or_else(|| m.get("Shinedust")))
+    {
+        Some(Value::Object(obj)) => obj
+            .get("value")
+            .and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_f64().filter(|f| f.is_finite()).map(|f| f.round() as i64))
+                    .or_else(|| v.as_str().and_then(|s| s.trim().parse::<i64>().ok()))
+            })
+            .unwrap_or(-1),
+        Some(Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f.round() as i64))
+            .unwrap_or(-1),
+        _ => -1,
+    };
+
+    if previous < 0 {
+        let mut resp = json!({
+            "ok": true,
+            "skipped": true,
+            "reason": "unknown_balance",
+            "deviceAccount": device_account,
+            "previous": previous,
+        });
+        if credit > 0 {
+            resp["credited"] = json!(0);
+        } else {
+            resp["deducted"] = json!(0);
+        }
+        return SetAccountCardMarksOutcome {
+            status: 200,
+            payload: resp,
+        };
+    }
+
+    let stamp = Local::now().format("%Y%m%d%H%M%S").to_string();
+    let (new_value, amount_field, actual_amount) = if credit > 0 {
+        (previous.saturating_add(credit), "credited", credit)
+    } else {
+        let actual = deduct.min(previous);
+        (previous - actual, "deducted", actual)
+    };
+
+    if !doc["metadata"].is_object() {
+        doc["metadata"] = json!({});
+    }
+    doc["metadata"]["shinedust"] = json!({
+        "value": new_value,
+        "lastUpdatedAt": stamp,
+    });
+    if let Some(obj) = doc.as_object_mut() {
+        hoist_card_marks_from_metadata(obj);
+        if let Some(metadata) = obj.get_mut("metadata") {
+            compact_account_for_write(metadata);
+        }
+    }
+
+    if let Err(err) = write_account_document(root, &device_account, &doc) {
+        return fail(500, &format!("Failed to write account JSON: {err:#}"));
+    }
+    drop(_lock);
+    if let Err(err) = dashboard_db::reindex_account_source_file(root, &device_account) {
+        eprintln!("sqlite reindex after shinedust update failed: {err:#}");
+    }
+
+    let mut resp = json!({
+        "ok": true,
+        "deviceAccount": device_account,
+        "previous": previous,
+        "value": new_value,
+        "lastUpdatedAt": stamp,
+        "path": path.display().to_string(),
+    });
+    resp[amount_field] = json!(actual_amount);
+    SetAccountCardMarksOutcome {
+        status: 200,
+        payload: resp,
     }
 }
 
@@ -2247,6 +3145,8 @@ fn ensure_metadata(root: &Path) -> Result<Value> {
                 write_migration_progress(root, 90, "Archiving legacy metadata")?;
             }
             archive_legacy_metadata(&metadata_path)?;
+        } else if metadata_path.exists() {
+            let _ = archive_legacy_metadata(&metadata_path);
         }
         if show_progress {
             write_migration_progress(root, 100, "Account data migration complete")?;
@@ -3746,7 +4646,11 @@ fn balance_xmls(root: &Path, instances: usize, options: ScheduleOptions) -> Resu
     write_balance_progress(root, 1, "Preparing XML balance")?;
     let save_dir = saved_dir(root);
     let tmp_dir = save_dir.join("tmp");
-    let staging_dir = tmp_dir.join(format!("balance_{}", Local::now().format("%Y%m%d%H%M%S")));
+    let staging_dir = tmp_dir.join(format!(
+        "balance_{}_{}",
+        Local::now().format("%Y%m%d%H%M%S"),
+        std::process::id()
+    ));
     append_carddb_log(
         root,
         &format!(
@@ -3781,7 +4685,14 @@ fn balance_xmls(root: &Path, instances: usize, options: ScheduleOptions) -> Resu
     );
 
     write_balance_progress(root, 28, "Reading metadata for balanced XMLs")?;
-    let mut store = if account_files_exist(root) && !legacy_metadata_path(root).exists() {
+    let mut store = if account_files_exist(root) {
+        if legacy_metadata_path(root).exists() {
+            append_carddb_log(
+                root,
+                "balance_xmls archiving legacy metadata before loading per-account files",
+            );
+            ensure_metadata(root).context("Failed while archiving legacy metadata")?;
+        }
         append_carddb_log(root, "balance_xmls loading per-account metadata files");
         load_account_files_for_xmls(root, &xmls)
             .context("Failed while loading account metadata for XMLs")?
@@ -3827,7 +4738,7 @@ fn balance_xmls(root: &Path, instances: usize, options: ScheduleOptions) -> Resu
 
     write_balance_progress(root, 82, "Writing account metadata")?;
     append_carddb_log(root, "balance_xmls writing account metadata files");
-    write_account_files_from_store(root, &store)
+    update_balanced_account_metadata_from_store(root, &store)
         .context("Failed while writing account metadata")?;
 
     write_balance_progress(root, 92, "Counting eligible XML files")?;
@@ -3847,6 +4758,121 @@ fn balance_xmls(root: &Path, instances: usize, options: ScheduleOptions) -> Resu
         &format!("balance_xmls completed; eligible_now={eligible_now}"),
     );
     println!("{eligible_now}");
+    Ok(())
+}
+
+fn update_balanced_account_metadata_from_store(root: &Path, store: &Value) -> Result<()> {
+    let Some(accounts) = store.get("accounts").and_then(Value::as_object) else {
+        return Ok(());
+    };
+
+    for (key, desired_meta) in accounts {
+        if key.starts_with("legacy:") || key.trim().is_empty() {
+            continue;
+        }
+        let _lock = match acquire_account_lock(root, key) {
+            Ok(lock) => lock,
+            Err(err) => {
+                append_carddb_log(root, &format!("balance_xmls lock failed for {key}: {err:#}"));
+                continue;
+            }
+        };
+        let path = account_file_path(root, key);
+        if !path.exists() {
+            let mut doc = load_account_document(root, &path, key)?;
+            let mut meta = desired_meta.clone();
+            compact_account_for_write(&mut meta);
+            doc["metadata"] = meta;
+            write_account_document(root, key, &doc)?;
+            continue;
+        }
+
+        let mut doc = match load_account_document(root, &path, key) {
+            Ok(doc) => doc,
+            Err(err) => {
+                append_carddb_log(
+                    root,
+                    &format!("balance_xmls preserving unreadable account {key}: {err:#}"),
+                );
+                continue;
+            }
+        };
+
+        let desired_instance = field_str(desired_meta, "instance");
+        let desired_file = field_str(desired_meta, "fileName");
+        let desired_pack = desired_meta
+            .get("packCount")
+            .and_then(|v| {
+                v.as_i64()
+                    .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+            })
+            .unwrap_or(0);
+        let desired_created = desired_meta
+            .get("createdAt")
+            .and_then(normalize_created_at_value)
+            .unwrap_or_else(|| json!("0"));
+
+        if !doc["metadata"].is_object() {
+            doc["metadata"] = json!({});
+        }
+        let mut changed = false;
+        if let Some(obj) = doc["metadata"].as_object_mut() {
+            let cur_instance = obj
+                .get("instance")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if cur_instance != desired_instance {
+                obj.insert("instance".to_owned(), json!(desired_instance));
+                changed = true;
+            }
+
+            let cur_file = obj
+                .get("fileName")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned();
+            if cur_file != desired_file {
+                obj.insert("fileName".to_owned(), json!(desired_file));
+                changed = true;
+            }
+
+            let cur_pack = obj
+                .get("packCount")
+                .and_then(|v| {
+                    v.as_i64()
+                        .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+                })
+                .unwrap_or(0);
+            if cur_pack == 0 && desired_pack > 0 {
+                obj.insert("packCount".to_owned(), json!(desired_pack));
+                changed = true;
+            }
+
+            let cur_created = obj
+                .get("createdAt")
+                .and_then(normalize_created_at_value)
+                .and_then(|v| v.as_str().map(str::to_owned))
+                .unwrap_or_default();
+            let desired_created_str = desired_created.as_str().unwrap_or("");
+            if (cur_created.is_empty() || cur_created == "0")
+                && !desired_created_str.is_empty()
+                && desired_created_str != "0"
+            {
+                obj.insert("createdAt".to_owned(), desired_created.clone());
+                changed = true;
+            }
+        }
+
+        if changed {
+            if let Some(metadata) = doc.get_mut("metadata") {
+                compact_account_for_write(metadata);
+            }
+            if let Err(err) = write_account_document(root, key, &doc) {
+                append_carddb_log(root, &format!("balance_xmls write failed for {key}: {err:#}"));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -3909,9 +4935,59 @@ fn extract_metadata(
     key: Option<String>,
     output: &Path,
 ) -> Result<()> {
-    let store = ensure_metadata(root)?;
     let mut out = json!({ "accounts": {} });
+    if account_files_exist(root) {
+        let lookup_dev = device_account
+            .as_deref()
+            .or_else(|| key.as_deref().map(|k| k.strip_prefix("deviceAccount:").unwrap_or(k)));
+        if let Some(dev) = lookup_dev.map(str::trim).filter(|s| !s.is_empty()) {
+            let path = account_file_path(root, dev);
+            if path.exists() {
+                if let Ok((found_key, meta)) = load_account_file(&path, dev) {
+                    out["accounts"]
+                        .as_object_mut()
+                        .expect("accounts object")
+                        .insert(found_key, meta);
+                    return write_store(output, &out);
+                }
+            }
+        }
 
+        let dir = account_files_dir(root);
+        let mut store_accounts = Map::new();
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("json"))
+                {
+                    continue;
+                }
+                let fallback = account_key_from_file(&path).unwrap_or_default();
+                if let Ok((found_key, meta)) = load_account_file(&path, &fallback) {
+                    store_accounts.insert(found_key, meta);
+                }
+            }
+        }
+        let store = json!({ "accounts": store_accounts });
+        if let Some((found_key, account)) = find_account(
+            &store,
+            device_account.as_deref(),
+            instance.as_deref(),
+            file_name.as_deref(),
+            key.as_deref(),
+        ) {
+            out["accounts"]
+                .as_object_mut()
+                .expect("accounts object")
+                .insert(found_key, account.clone());
+        }
+        return write_store(output, &out);
+    }
+
+    let store = ensure_metadata(root)?;
     if let Some((found_key, account)) = find_account(
         &store,
         device_account.as_deref(),
@@ -4007,15 +5083,9 @@ fn clear_flag(root: &Path, flag: &str, event: Option<&str>) -> Result<()> {
                 }
             } else {
                 if let Some(flags) = metadata.get_mut("flags").and_then(Value::as_object_mut) {
-                    let active = flags
-                        .get(flag)
-                        .and_then(|value| value.get("value"))
-                        .map(|value| {
-                            value.as_bool().unwrap_or(false) || value.as_i64().unwrap_or(0) != 0
-                        })
-                        .unwrap_or(false);
+                    let should_remove = flags.get(flag).is_some_and(flag_is_meaningful);
 
-                    if active {
+                    if should_remove {
                         flags.remove(flag);
                         if flags.is_empty() {
                             metadata.remove("flags");
@@ -4030,12 +5100,14 @@ fn clear_flag(root: &Path, flag: &str, event: Option<&str>) -> Result<()> {
             }
 
             if account_changed {
-                let device_account = doc
-                    .get("deviceAccount")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&fallback)
-                    .to_owned();
-                write_account_document(root, &device_account, &doc)?;
+                if let Err(err) = write_account_document(root, &fallback, &doc) {
+                    failed += 1;
+                    append_carddb_log(
+                        root,
+                        &format!("clear_flag write failed for {fallback}: {err:#}"),
+                    );
+                    continue;
+                }
                 changed += 1;
             }
             if index % 50 == 0 {
@@ -4049,9 +5121,9 @@ fn clear_flag(root: &Path, flag: &str, event: Option<&str>) -> Result<()> {
         append_carddb_log(root, &format!("clear_flag({flag}) changed={changed} failed={failed}"));
     }
     fs::create_dir_all(saved_dir(root))?;
-    fs::write(
-        saved_dir(root).join("clear_flag_result.txt"),
-        format!("{changed}\n"),
+    write_file_atomic(
+        &saved_dir(root).join("clear_flag_result.txt"),
+        format!("{changed}\n").as_bytes(),
     )?;
     write_clear_flag_progress(root, 100, "Reset complete")?;
     println!("{changed}");
@@ -4112,12 +5184,14 @@ fn clear_pull_history(root: &Path) -> Result<()> {
                 continue;
             };
             if clear_pull_history_document(&mut doc) {
-                let device_account = doc
-                    .get("deviceAccount")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&fallback)
-                    .to_owned();
-                write_account_document(root, &device_account, &doc)?;
+                if let Err(err) = write_account_document(root, &fallback, &doc) {
+                    failed += 1;
+                    append_carddb_log(
+                        root,
+                        &format!("clear_pull_history write failed for {fallback}: {err:#}"),
+                    );
+                    continue;
+                }
                 changed += 1;
             }
 
@@ -4132,9 +5206,9 @@ fn clear_pull_history(root: &Path) -> Result<()> {
         append_carddb_log(root, &format!("clear_pull_history changed={changed} failed={failed}"));
     }
     fs::create_dir_all(saved_dir(root))?;
-    fs::write(
-        saved_dir(root).join("clear_flag_result.txt"),
-        format!("{changed}\n"),
+    write_file_atomic(
+        &saved_dir(root).join("clear_flag_result.txt"),
+        format!("{changed}\n").as_bytes(),
     )?;
     write_clear_flag_progress(root, 100, "Reset complete")?;
     println!("{changed}");
@@ -4268,49 +5342,12 @@ fn missing_history_pulls(
         .collect()
 }
 
-fn cardmap_path(root: &Path) -> PathBuf {
+pub(crate) fn cardmap_path(root: &Path) -> PathBuf {
     root.join("Helper").join("cardmap.json")
 }
 
 const CARDMAP_URL: &str = "https://leanny.github.io/pocket_tcg_resources/data/cardmap.json";
 const CARDMAP_REFRESH_AFTER: StdDuration = StdDuration::from_secs(60 * 60);
-
-struct CardmapDownloadLock {
-    path: PathBuf,
-}
-
-impl Drop for CardmapDownloadLock {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-    }
-}
-
-fn acquire_cardmap_download_lock(path: &Path) -> Result<CardmapDownloadLock> {
-    let lock_path = path.with_extension("json.download.lock");
-    let started = Instant::now();
-    loop {
-        match OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&lock_path)
-        {
-            Ok(mut file) => {
-                let _ = writeln!(file, "pid={}", std::process::id());
-                return Ok(CardmapDownloadLock { path: lock_path });
-            }
-            Err(err) if err.kind() == ErrorKind::AlreadyExists => {
-                if started.elapsed() >= StdDuration::from_secs(60) {
-                    fs::remove_file(&lock_path).ok();
-                    continue;
-                }
-                thread::sleep(StdDuration::from_millis(250));
-            }
-            Err(err) => {
-                return Err(err).with_context(|| format!("Could not create {:?}", lock_path))
-            }
-        }
-    }
-}
 
 fn cardmap_is_fresh(path: &Path) -> bool {
     fs::metadata(path)
@@ -4320,40 +5357,99 @@ fn cardmap_is_fresh(path: &Path) -> bool {
         .is_some_and(|age| age < CARDMAP_REFRESH_AFTER)
 }
 
+pub(crate) async fn fetch_cardmap_bytes_async(client: &reqwest::Client) -> Result<Vec<u8>> {
+    let response = client
+        .get(CARDMAP_URL)
+        .header(reqwest::header::USER_AGENT, "PTCGPB-CardDB/1.0")
+        .send()
+        .await
+        .with_context(|| format!("Could not request {CARDMAP_URL}"))?
+        .error_for_status()
+        .with_context(|| format!("Failed HTTP status downloading {CARDMAP_URL}"))?;
+    let bytes = response
+        .bytes()
+        .await
+        .with_context(|| format!("Could not read response body from {CARDMAP_URL}"))?;
+    if bytes.is_empty() {
+        anyhow::bail!("Downloaded cardmap.json is empty from {}", CARDMAP_URL);
+    }
+    let parsed_ok = std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(s.trim_start_matches('\u{feff}')).ok())
+        .is_some();
+    if !parsed_ok {
+        anyhow::bail!("Downloaded cardmap.json from {} is invalid JSON", CARDMAP_URL);
+    }
+    Ok(bytes.to_vec())
+}
+
+fn download_cardmap_bytes_sync() -> Result<Vec<u8>> {
+    let handle = thread::spawn(|| -> Result<Vec<u8>> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .context("Could not start async runtime for cardmap download")?;
+        rt.block_on(async {
+            let client = reqwest::Client::builder()
+                .timeout(StdDuration::from_secs(30))
+                .build()
+                .context("Could not create HTTP client for cardmap download")?;
+            fetch_cardmap_bytes_async(&client).await
+        })
+    });
+    match handle.join() {
+        Ok(res) => res,
+        Err(_) => anyhow::bail!("cardmap download worker thread panicked"),
+    }
+}
+
+pub(crate) async fn ensure_cardmap_async(root: &Path, client: &reqwest::Client) -> Result<PathBuf> {
+    let path = cardmap_path(root);
+    if path.exists() && fs::metadata(&path).map(|m| m.len() > 0).unwrap_or(false) {
+        return Ok(path);
+    }
+    let bytes = fetch_cardmap_bytes_async(client).await?;
+    let root_owned = root.to_path_buf();
+    let path_owned = path.clone();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        if let Some(parent) = path_owned.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let _lock = acquire_named_file_lock(
+            &path_owned.with_extension("json.download.lock"),
+            60,
+            "cardmap.json",
+        )?;
+        if path_owned.exists() && fs::metadata(&path_owned).map(|m| m.len() > 0).unwrap_or(false) {
+            return Ok(());
+        }
+        write_file_atomic(&path_owned, &bytes)?;
+        append_carddb_log(&root_owned, &format!("downloaded cardmap.json to {:?}", path_owned));
+        Ok(())
+    })
+    .await
+    .context("cardmap write join failed")??;
+    Ok(path)
+}
+
 fn download_cardmap(root: &Path, path: &Path, force: bool) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
 
-    let _lock = acquire_cardmap_download_lock(path)?;
+    let _lock = acquire_named_file_lock(
+        &path.with_extension("json.download.lock"),
+        60,
+        "cardmap.json",
+    )?;
     if !force && path.exists() && fs::metadata(path)?.len() > 0 {
         return Ok(());
     }
 
-    if force {
-        fs::remove_file(path).ok();
-    }
-
-    let script = format!(
-        "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri '{}' -OutFile '{}'",
-        CARDMAP_URL,
-        path.to_string_lossy().replace('\'', "''")
-    );
-    let status = ProcessCommand::new("powershell")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .status()
+    let bytes = download_cardmap_bytes_sync()
         .with_context(|| format!("Could not download cardmap.json to {:?}", path))?;
 
-    if !status.success() || !path.exists() || fs::metadata(&path)?.len() == 0 {
-        anyhow::bail!("Could not download cardmap.json from {}", CARDMAP_URL);
-    }
-
+    write_file_atomic(path, &bytes)?;
     append_carddb_log(root, &format!("downloaded cardmap.json to {:?}", path));
     Ok(())
 }
@@ -4566,6 +5662,19 @@ fn import_history(root: &Path, device_account: &str, input: &Path, in_depth: boo
     if device_account.trim().is_empty() {
         return Ok(());
     }
+    if !input.exists() {
+        anyhow::bail!("History input file does not exist: {:?}", input);
+    }
+
+    let text = fs::read_to_string(input)
+        .with_context(|| format!("Could not read history file {:?}", input))?;
+    let cardmap = load_cardmap_for_cards(root, &card_ids_from_history(&text))?;
+    let mut parsed_lines = Vec::new();
+    for line in text.lines() {
+        if let Some((timestamp, pulls)) = history_pulls_from_line(line, &cardmap) {
+            parsed_lines.push((history_day_key(timestamp), pulls));
+        }
+    }
 
     let _lock = acquire_account_lock(root, device_account)?;
     let account_path = account_file_path(root, device_account);
@@ -4573,33 +5682,25 @@ fn import_history(root: &Path, device_account: &str, input: &Path, in_depth: boo
     if !doc["pulls"].is_array() {
         doc["pulls"] = json!([]);
     }
-    let mut existing_history_days = pull_history_day_keys(&doc);
+    let existing_history_days = pull_history_day_keys(&doc);
     let mut remaining_existing_cards = in_depth.then(|| pull_history_card_counts(&doc));
-    if input.exists() {
-        let text = fs::read_to_string(input)
-            .with_context(|| format!("Could not read history file {:?}", input))?;
-        let cardmap = load_cardmap_for_cards(root, &card_ids_from_history(&text))?;
-        for line in text.lines() {
-            if let Some((timestamp, pulls)) = history_pulls_from_line(line, &cardmap) {
-                let history_day = history_day_key(timestamp);
-                if let Some(existing_cards) = remaining_existing_cards.as_mut() {
-                    let missing_pulls = missing_history_pulls(&history_day, pulls, existing_cards);
-                    doc["pulls"]
-                        .as_array_mut()
-                        .expect("pulls array")
-                        .extend(missing_pulls);
-                    continue;
-                }
-                if existing_history_days.contains(&history_day) {
-                    continue;
-                }
-                doc["pulls"]
-                    .as_array_mut()
-                    .expect("pulls array")
-                    .extend(pulls);
-                existing_history_days.insert(history_day);
-            }
+
+    for (history_day, pulls) in parsed_lines {
+        if let Some(existing_cards) = remaining_existing_cards.as_mut() {
+            let missing_pulls = missing_history_pulls(&history_day, pulls, existing_cards);
+            doc["pulls"]
+                .as_array_mut()
+                .expect("pulls array")
+                .extend(missing_pulls);
+            continue;
         }
+        if existing_history_days.contains(&history_day) {
+            continue;
+        }
+        doc["pulls"]
+            .as_array_mut()
+            .expect("pulls array")
+            .extend(pulls);
     }
 
     set_doc_flag(&mut doc, "H");
@@ -4709,27 +5810,29 @@ fn import_collection(
     };
 
     let collection_path = collection_file_path(root, &collection_key);
+    let _lock = acquire_collection_lock(root, &collection_key)?;
     if name.is_some() && collection_path.exists() {
         anyhow::bail!(
             "A collection file already exists: {}",
             collection_path.display()
         );
     }
+    if !input.exists() {
+        anyhow::bail!("Registry input file does not exist: {:?}", input);
+    }
 
     let mut doc = load_collection_document(&collection_path, &collection_key, &display_name)?;
     let mut card_ids: HashSet<String> = HashSet::new();
 
-    if input.exists() {
-        let text = fs::read_to_string(input)
-            .with_context(|| format!("Could not read registry history file {:?}", input))?;
-        for line in text.lines() {
-            for card in registered_cards_from_history_line(line) {
-                card_ids.insert(card);
-            }
+    let text = fs::read_to_string(input)
+        .with_context(|| format!("Could not read registry history file {:?}", input))?;
+    for line in text.lines() {
+        for card in registered_cards_from_history_line(line) {
+            card_ids.insert(card);
         }
     }
 
-    let mut registered_cards: Vec<String> = card_ids.into_iter().collect();
+    let mut registered_cards: Vec<String> = card_ids.iter().cloned().collect();
     registered_cards.sort();
 
     let now = Local::now().format("%Y%m%d%H%M%S").to_string();
@@ -5914,6 +7017,68 @@ mod tests {
     }
 
     #[test]
+    fn balance_xmls_preserves_rich_metadata_even_when_legacy_metadata_json_exists() {
+        let root = make_integrity_temp_root("balance_with_legacy_meta");
+        let dev1 = "1111222233334444";
+        let dev2 = "5555666677778888";
+
+        write_account_document(
+            &root,
+            dev1,
+            &json!({
+                "deviceAccount": dev1,
+                "metadata": {
+                    "instance": "2",
+                    "fileName": "250P_acc1.xml",
+                    "accountName": "Alpha",
+                    "friendCode": "1234567890123456",
+                    "packCount": 250,
+                    "shinedust": { "value": 90000, "lastUpdatedAt": "20261217120000" },
+                    "flags": { "BT": { "value": 1, "setAt": "20261201000000" } }
+                },
+                "pulls": [{ "timestamp": "2026-12-10 10:00:00", "pack": "A1", "cards": ["PK_10_000010_00"] }],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+
+        // Corrupt / unreadable second account must not be overwritten with blank metadata.
+        let bad_path = account_file_path(&root, dev2);
+        fs::write(&bad_path, vec![0u8; 64]).unwrap();
+
+        let saved_1 = saved_dir(&root).join("1");
+        fs::create_dir_all(&saved_1).unwrap();
+        fs::write(
+            saved_1.join("250P_acc1.xml"),
+            format!(r#"<map><string name="deviceAccount">{dev1}</string></map>"#),
+        )
+        .unwrap();
+        fs::write(
+            saved_1.join("10P_acc2.xml"),
+            format!(r#"<map><string name="deviceAccount">{dev2}</string></map>"#),
+        )
+        .unwrap();
+
+        // Presence of legacy metadata.json previously wiped all per-account metadata.
+        fs::write(legacy_metadata_path(&root), r#"{"accounts":{}}"#).unwrap();
+
+        balance_xmls(&root, 2, shop_options()).unwrap();
+
+        assert!(!legacy_metadata_path(&root).exists());
+        let doc1: Value =
+            serde_json::from_str(&fs::read_to_string(account_file_path(&root, dev1)).unwrap())
+                .unwrap();
+        assert_eq!(doc1["metadata"]["accountName"], json!("Alpha"));
+        assert_eq!(doc1["metadata"]["shinedust"]["value"], json!(90000));
+        assert_eq!(doc1["metadata"]["packCount"], json!(250));
+        assert_eq!(fs::read(&bad_path).unwrap(), vec![0u8; 64]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn inject_rewards_ocr_shinedust_without_s4t_and_claim_special_pack() {
         let mut options = ScheduleOptions {
             ocr_shinedust: true,
@@ -5942,5 +7107,218 @@ mod tests {
             .to_string();
         let before_reset = json!({ "lastSpecialPackPulled": before_reset_ts });
         assert!(eligible(&before_reset, &options, &[]));
+    }
+
+    #[test]
+    fn snapshot_accounts_does_not_overwrite_real_account_with_collection_doc() {
+        let root = make_integrity_temp_root("snapshot_collection_isolation");
+        let dev = "abcdef0123456789";
+
+        write_account_document(
+            &root,
+            dev,
+            &json!({
+                "deviceAccount": dev,
+                "metadata": { "accountName": "RealMain" },
+                "pulls": [{ "timestamp": "2026-12-10 10:00:00", "pack": "A1", "cards": ["PK_10_000010_00"] }],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+
+        fs::create_dir_all(collections_dir(&root)).unwrap();
+        write_collection_document(
+            &root,
+            "main_coll",
+            &json!({
+                "collectionId": "main_coll",
+                "displayName": "Main",
+                "deviceAccount": dev,
+                "metadata": {},
+                "registeredCards": ["PK_10_000020_00"]
+            }),
+        )
+        .unwrap();
+
+        snapshot_accounts(&root).unwrap();
+
+        let lookup = load_repair_archive_lookup(&root).unwrap();
+        let archived = lookup.get(dev).expect("account should remain in archive");
+        assert_eq!(archived["pulls"].as_array().unwrap().len(), 1);
+        assert_eq!(archived["metadata"]["accountName"], json!("RealMain"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn repair_accounts_from_snapshot_restores_nul_and_non_object_files() {
+        let root = make_integrity_temp_root("repair_snapshot");
+        let dev = "9988776655443322";
+        write_account_document(
+            &root,
+            dev,
+            &json!({
+                "deviceAccount": dev,
+                "metadata": { "packCount": 77 },
+                "pulls": [{ "timestamp": "2026-12-10 10:00:00", "pack": "A1", "cards": ["PK_10_000010_00"] }],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+        snapshot_accounts(&root).unwrap();
+
+        let path = account_file_path(&root, dev);
+        fs::write(&path, b"null").unwrap();
+        assert!(is_account_json_corrupted(&path).unwrap());
+
+        repair_accounts_from_snapshot(&root).unwrap();
+
+        let restored: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(restored["metadata"]["packCount"], json!(77));
+        assert_eq!(restored["pulls"].as_array().unwrap().len(), 1);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn import_history_non_in_depth_imports_all_pulls_on_same_game_day() {
+        let root = make_integrity_temp_root("import_history_same_day");
+        let dev = "1212343456567878";
+        let helper_dir = root.join("Helper");
+        fs::create_dir_all(&helper_dir).unwrap();
+        fs::write(
+            cardmap_path(&root),
+            r#"{"PK_10_000010_00":"A1","PK_10_000020_00":"A1","PK_10_000030_00":"B1"}"#,
+        )
+        .unwrap();
+
+        let hist_path = root.join("hist.txt");
+        fs::write(
+            &hist_path,
+            "1733824800|PK_10_000010_00\n1733824900|PK_10_000020_00\n1733825000|PK_10_000030_00\n",
+        )
+        .unwrap();
+
+        import_history(&root, dev, &hist_path, false).unwrap();
+
+        let doc: Value =
+            serde_json::from_str(&fs::read_to_string(account_file_path(&root, dev)).unwrap())
+                .unwrap();
+        assert_eq!(doc["pulls"].as_array().unwrap().len(), 3);
+
+        // Second run on the same existing game day should skip already-imported day.
+        import_history(&root, dev, &hist_path, false).unwrap();
+        let doc2: Value =
+            serde_json::from_str(&fs::read_to_string(account_file_path(&root, dev)).unwrap())
+                .unwrap();
+        assert_eq!(doc2["pulls"].as_array().unwrap().len(), 3);
+
+        // Missing input must error cleanly.
+        assert!(import_history(&root, dev, &root.join("missing.txt"), false).is_err());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn hoist_card_marks_from_metadata_moves_legacy_marks() {
+        let mut doc = json!({
+            "deviceAccount": "0011223344556677",
+            "metadata": {
+                "tradedCards": { "PK_10_000010_00": 1, "PK_10_000020_00": true }
+            },
+            "pulls": [{
+                "timestamp": "2026-12-10 10:00:00",
+                "pack": "A1",
+                "cards": ["PK_10_000010_00", "PK_10_000020_00", "PK_10_000030_00", "PK_10_000040_00"]
+            }],
+            "registeredCards": ["PK_10_000010_00"],
+            "tradedCards": { "PK_10_000030_00": 1 },
+            "sharedCards": { "PK_10_000040_00": { "count": 1 } }
+        });
+
+        if let Some(obj) = doc.as_object_mut() {
+            hoist_card_marks_from_metadata(obj);
+        }
+        assert!(doc["metadata"].get("tradedCards").is_none());
+        assert_eq!(doc["tradedCards"]["PK_10_000010_00"], json!(1));
+        assert_eq!(doc["tradedCards"]["PK_10_000020_00"], json!(true));
+        assert_eq!(doc["tradedCards"]["PK_10_000030_00"], json!(1));
+    }
+
+    #[test]
+    fn clear_flag_removes_compacted_flag_and_uses_locked_stem() {
+        let root = make_integrity_temp_root("clear_compacted_flag");
+        let dev = "4444555566667777";
+        write_account_document(
+            &root,
+            dev,
+            &json!({
+                "deviceAccount": dev,
+                "metadata": {
+                    "flags": { "W": { "setAt": "20261201000000", "validUntil": "20261202000000" } }
+                },
+                "pulls": [],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+
+        clear_flag(&root, "W", None).unwrap();
+        let after: Value =
+            serde_json::from_str(&fs::read_to_string(account_file_path(&root, dev)).unwrap())
+                .unwrap();
+        assert!(after["metadata"].get("flags").is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn deduct_shinedust_and_card_marks_payload_handlers() {
+        let root = make_integrity_temp_root("shinedust_and_marks");
+        let dev = "a1b2c3d4e5f60718";
+        write_account_document(
+            &root,
+            dev,
+            &json!({
+                "deviceAccount": dev,
+                "metadata": { "shinedust": { "value": 1000 } },
+                "pulls": [],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+
+        let bad_marks = set_account_card_marks_from_payload(
+            &root,
+            json!({ "deviceAccount": dev, "tradedCards": [1, 2, 3] }),
+        );
+        assert_eq!(bad_marks.status, 400);
+
+        let d1 = deduct_account_shinedust_from_payload(
+            &root,
+            json!({ "deviceAccount": dev, "deduct": 250 }),
+        );
+        assert_eq!(d1.status, 200);
+        assert_eq!(d1.payload["previous"], json!(1000));
+        assert_eq!(d1.payload["value"], json!(750));
+        assert_eq!(d1.payload["deducted"], json!(250));
+
+        let c1 = deduct_account_shinedust_from_payload(
+            &root,
+            json!({ "deviceAccount": dev, "credit": 100 }),
+        );
+        assert_eq!(c1.status, 200);
+        assert_eq!(c1.payload["value"], json!(850));
+        assert_eq!(c1.payload["credited"], json!(100));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

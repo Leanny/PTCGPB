@@ -3,8 +3,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs::{self, File};
-use std::io::{BufWriter, Write};
+use std::io::{BufWriter, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 #[allow(dead_code)]
 pub struct DashboardIndexStats {
@@ -40,7 +42,11 @@ pub fn compute_dashboard_manifest_signature(root: &Path) -> Result<(String, usiz
     let mut source_bytes = 0u64;
 
     for (source_name, path) in &paths {
-        let metadata = fs::metadata(path)?;
+        let metadata = match fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == ErrorKind::NotFound => continue,
+            Err(err) => return Err(err.into()),
+        };
         source_count += 1;
         source_bytes = source_bytes.saturating_add(metadata.len());
         let modified = metadata
@@ -72,8 +78,12 @@ pub fn is_index_current(root: &Path) -> Result<bool> {
         return Ok(false);
     }
     let (signature, _, _) = compute_dashboard_manifest_signature(root)?;
-    let meta_text = fs::read_to_string(&meta_path)?;
-    let meta: Value = serde_json::from_str(&meta_text)?;
+    let Ok(meta_text) = fs::read_to_string(&meta_path) else {
+        return Ok(false);
+    };
+    let Ok(meta) = serde_json::from_str::<Value>(&meta_text) else {
+        return Ok(false);
+    };
     Ok(meta
         .get("signature")
         .and_then(Value::as_str)
@@ -142,36 +152,48 @@ fn card_ids_from_value(value: &Value) -> Vec<String> {
 }
 
 fn card_ids_from_pull(pull: &Value) -> Vec<String> {
-    card_ids_from_value(
-        &pull
-            .get("cards")
-            .or_else(|| pull.get("Cards"))
-            .or_else(|| pull.get("cardIds"))
-            .or_else(|| pull.get("CardIds"))
-            .or_else(|| pull.get("card"))
-            .or_else(|| pull.get("Card"))
-            .cloned()
-            .unwrap_or(Value::Null),
-    )
+    let Some(val) = pull
+        .get("cards")
+        .or_else(|| pull.get("Cards"))
+        .or_else(|| pull.get("cardIds"))
+        .or_else(|| pull.get("CardIds"))
+        .or_else(|| pull.get("card"))
+        .or_else(|| pull.get("Card"))
+    else {
+        return Vec::new();
+    };
+    card_ids_from_value(val)
 }
 
 fn pack_from_pull(pull: &Value) -> String {
-    let value = pull
+    let Some(value) = pull
         .get("pack")
         .or_else(|| pull.get("Pack"))
         .or_else(|| pull.get("packCode"))
         .or_else(|| pull.get("PackCode"))
         .or_else(|| pull.get("expansion"))
         .or_else(|| pull.get("Expansion"))
-        .cloned()
-        .unwrap_or(Value::Null);
+    else {
+        return "(blank pack)".to_owned();
+    };
 
     match value {
-        Value::Array(items) => items
-            .iter()
-            .filter_map(|item| item.as_str().map(str::trim).filter(|s| !s.is_empty()))
-            .collect::<Vec<_>>()
-            .join(", "),
+        Value::Array(items) => {
+            let mut seen = HashSet::new();
+            let mut parts = Vec::new();
+            for item in items {
+                if let Some(trimmed) = item.as_str().map(str::trim).filter(|s| !s.is_empty()) {
+                    if seen.insert(trimmed) {
+                        parts.push(trimmed);
+                    }
+                }
+            }
+            if parts.is_empty() {
+                "(blank pack)".to_owned()
+            } else {
+                parts.join(", ")
+            }
+        }
         Value::String(text) => {
             let trimmed = text.trim();
             if trimmed.is_empty() {
@@ -269,14 +291,14 @@ pub(crate) fn build_account_summary(doc: &Value) -> Option<AccountSummaryRecord>
         return None;
     }
 
+    let empty_meta = Value::Object(serde_json::Map::new());
     let metadata = doc
         .get("metadata")
         .or_else(|| doc.get("Metadata"))
-        .cloned()
-        .unwrap_or_else(|| json!({}));
+        .unwrap_or(&empty_meta);
 
     let file_label = json_str_value(
-        &metadata,
+        metadata,
         &[
             "fileName",
             "FileName",
@@ -296,11 +318,13 @@ pub(crate) fn build_account_summary(doc: &Value) -> Option<AccountSummaryRecord>
         .or_else(|| metadata.get("Shinedust"))
         .or_else(|| metadata.get("dust"));
     let shinedust = match shinedust_node {
-        Some(Value::Object(obj)) => {
-            json_i64_value(&Value::Object(obj.clone()), &["value", "Value", "amount"])
-        }
-        Some(other) => json_i64_value(other, &[]),
-        None => 0,
+        Some(Value::Object(_)) => json_i64_value(
+            shinedust_node.expect("object"),
+            &["value", "Value", "amount"],
+        ),
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+        Some(Value::String(s)) => s.trim().replace(',', "").parse::<i64>().unwrap_or(0),
+        _ => 0,
     };
 
     let registered_cards = doc
@@ -320,19 +344,21 @@ pub(crate) fn build_account_summary(doc: &Value) -> Option<AccountSummaryRecord>
         .get("pulls")
         .or_else(|| doc.get("Pulls"))
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
 
     let mut unique_cards = HashSet::new();
     let mut card_count = 0i64;
     let mut compact_row_count = 0i64;
-    for pull in &pulls {
-        let ids = card_ids_from_pull(pull);
-        if !ids.is_empty() {
-            compact_row_count += 1;
+    if !is_collection {
+        for pull in pulls {
+            let ids = card_ids_from_pull(pull);
+            if !ids.is_empty() {
+                compact_row_count += 1;
+            }
+            card_count += ids.len() as i64;
+            unique_cards.extend(ids);
         }
-        card_count += ids.len() as i64;
-        unique_cards.extend(ids);
     }
 
     Some(AccountSummaryRecord {
@@ -345,18 +371,18 @@ pub(crate) fn build_account_summary(doc: &Value) -> Option<AccountSummaryRecord>
         source_file_name,
         file_label,
         display_name: json_str_value(doc, &["displayName", "DisplayName"]),
-        account_name: json_str_value(&metadata, &["accountName", "AccountName"]),
-        friend_code: json_str_value(&metadata, &["friendCode", "FriendCode", "friend_code"]),
-        instance: json_str_value(&metadata, &["instance", "Instance"]),
-        created_at: json_str_value(&metadata, &["createdAt", "CreatedAt"]),
-        last_logged_in: json_str_value(&metadata, &["lastLoggedIn", "LastLoggedIn"]),
-        last_pack_pulled: json_str_value(&metadata, &["lastPackPulled", "LastPackPulled"]),
-        last_modified: json_str_value(&metadata, &["lastModified", "LastModified"]),
-        pack_count: json_i64_value(&metadata, &["packCount", "PackCount"]),
+        account_name: json_str_value(metadata, &["accountName", "AccountName"]),
+        friend_code: json_str_value(metadata, &["friendCode", "FriendCode", "friend_code"]),
+        instance: json_str_value(metadata, &["instance", "Instance"]),
+        created_at: json_str_value(metadata, &["createdAt", "CreatedAt"]),
+        last_logged_in: json_str_value(metadata, &["lastLoggedIn", "LastLoggedIn"]),
+        last_pack_pulled: json_str_value(metadata, &["lastPackPulled", "LastPackPulled"]),
+        last_modified: json_str_value(metadata, &["lastModified", "LastModified"]),
+        pack_count: json_i64_value(metadata, &["packCount", "PackCount"]),
         shinedust,
         shinedust_updated_at: match shinedust_node {
-            Some(Value::Object(obj)) => json_str_value(
-                &Value::Object(obj.clone()),
+            Some(Value::Object(_)) => json_str_value(
+                shinedust_node.expect("object"),
                 &["lastUpdatedAt", "updatedAt", "timestamp"],
             ),
             _ => String::new(),
@@ -366,30 +392,22 @@ pub(crate) fn build_account_summary(doc: &Value) -> Option<AccountSummaryRecord>
         } else {
             pulls.len() as i64
         },
-        compact_row_count: if is_collection {
+        compact_row_count,
+        card_count,
+        unique_card_count: if is_collection {
             0
         } else {
-            compact_row_count
+            unique_cards.len() as i64
         },
-        card_count,
-        unique_card_count: unique_cards.len() as i64,
         registry_card_count: registered_cards.len() as i64,
         registered_cards,
         device_account: json_str_value(doc, &["deviceAccount", "DeviceAccount"]),
         registry_imported_at: json_str_value(
-            &metadata,
+            metadata,
             &["registryImportedAt", "RegistryImportedAt"],
         ),
         collection_id: json_str_value(doc, &["collectionId", "CollectionId"]),
     })
-}
-
-pub(crate) fn compact_rows_from_doc(doc: &Value) -> Vec<CompactRow> {
-    let summary = match build_account_summary(doc) {
-        Some(summary) => summary,
-        None => return Vec::new(),
-    };
-    compact_rows_for_account(doc, &summary.account, summary.source_type == "collection")
 }
 
 pub(crate) fn compact_rows_for_account(
@@ -405,26 +423,61 @@ pub(crate) fn compact_rows_for_account(
         .get("pulls")
         .or_else(|| doc.get("Pulls"))
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
 
-    compact_rows_from_pull_values(&pulls, account, 0).2
+    compact_rows_from_pull_values(pulls, account, 0).2
 }
 
-/// Single pass over pulls: total compact row count, optional boundary row at `stored_rows - 1`,
-/// and compact rows from index `stored_rows` onward.
-pub(crate) fn scan_compact_pulls(
+fn hash_compact_row(hasher: &mut Sha256, row: &CompactRow) {
+    hasher.update(row.pack.as_bytes());
+    hasher.update(b"\x1f");
+    hasher.update(row.timestamp.as_bytes());
+    hasher.update(b"\x1f");
+    for card in &row.card_ids {
+        hasher.update(card.as_bytes());
+        hasher.update(b"\x00");
+    }
+    hasher.update(b"\x1e");
+}
+
+/// Single pass over pulls: computes `(compact_row_count, prefix_hash[0..stored_rows], full_hash, new_rows[stored_rows..])`.
+pub(crate) fn compute_pulls_hashes(
     doc: &Value,
     account: &str,
     stored_rows: usize,
-) -> (usize, Option<CompactRow>, Vec<CompactRow>) {
+) -> (usize, String, String, Vec<CompactRow>) {
     let pulls = doc
         .get("pulls")
         .or_else(|| doc.get("Pulls"))
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    compact_rows_from_pull_values(&pulls, account, stored_rows)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+
+    let mut compact_index = 0usize;
+    let mut prefix_hasher = Sha256::new();
+    let mut full_hasher = Sha256::new();
+    let mut new_rows = Vec::new();
+
+    for pull in pulls {
+        let Some(row) = compact_row_from_pull(pull, account) else {
+            continue;
+        };
+        hash_compact_row(&mut full_hasher, &row);
+        if compact_index < stored_rows {
+            hash_compact_row(&mut prefix_hasher, &row);
+        } else {
+            new_rows.push(row);
+        }
+        compact_index += 1;
+    }
+
+    (
+        compact_index,
+        format!("{:x}", prefix_hasher.finalize()),
+        format!("{:x}", full_hasher.finalize()),
+        new_rows,
+    )
 }
 
 fn compact_row_from_pull(pull: &Value, account: &str) -> Option<CompactRow> {
@@ -518,11 +571,18 @@ pub fn build_dashboard_index(
     source_count: Option<usize>,
     source_bytes: Option<u64>,
 ) -> Result<DashboardIndexStats> {
-    let (computed_signature, computed_count, computed_bytes) =
-        compute_dashboard_manifest_signature(root)?;
-    let signature = signature.unwrap_or(&computed_signature);
-    let source_count = source_count.unwrap_or(computed_count);
-    let source_bytes = source_bytes.unwrap_or(computed_bytes);
+    let computed = if signature.is_none() || source_count.is_none() || source_bytes.is_none() {
+        Some(compute_dashboard_manifest_signature(root)?)
+    } else {
+        None
+    };
+    let signature = signature
+        .map(str::to_owned)
+        .unwrap_or_else(|| computed.as_ref().expect("computed signature").0.clone());
+    let source_count =
+        source_count.unwrap_or_else(|| computed.as_ref().expect("computed count").1);
+    let source_bytes =
+        source_bytes.unwrap_or_else(|| computed.as_ref().expect("computed bytes").2);
 
     fs::create_dir_all(dashboard_cache_dir(root))?;
 
@@ -555,7 +615,11 @@ pub fn build_dashboard_index(
                     trade_account_count += 1;
                 }
 
-                for row in compact_rows_from_doc(&doc) {
+                for row in compact_rows_for_account(
+                    &doc,
+                    &summary.account,
+                    summary.source_type == "collection",
+                ) {
                     total_cards += row.card_ids.len();
                     for card_id in &row.card_ids {
                         unique_cards.insert(card_id.clone());
@@ -574,9 +638,32 @@ pub fn build_dashboard_index(
     }
     rows_writer.flush()?;
     drop(rows_writer);
-    if let Err(err) = fs::rename(&rows_tmp, &rows_path) {
+    let mut last_rename_err = None;
+    for attempt in 0..10u64 {
+        match fs::rename(&rows_tmp, &rows_path) {
+            Ok(()) => {
+                last_rename_err = None;
+                break;
+            }
+            Err(err)
+                if matches!(err.kind(), ErrorKind::PermissionDenied)
+                    || err.raw_os_error() == Some(5)
+                    || err.raw_os_error() == Some(32) =>
+            {
+                last_rename_err = Some(err);
+                thread::sleep(Duration::from_millis(20 * (attempt + 1)));
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&rows_tmp);
+                return Err(err)
+                    .with_context(|| format!("Could not move {:?} to {:?}", rows_tmp, rows_path));
+            }
+        }
+    }
+    if let Some(err) = last_rename_err {
         let _ = fs::remove_file(&rows_tmp);
-        return Err(err).with_context(|| format!("Could not move {:?} to {:?}", rows_tmp, rows_path));
+        return Err(err)
+            .with_context(|| format!("Could not move {:?} to {:?}", rows_tmp, rows_path));
     }
 
     summaries.sort_by(|a, b| a.account.cmp(&b.account));
@@ -653,5 +740,34 @@ mod tests {
             card_ids_from_pull(&pull),
             vec!["PK_01_000001".to_owned(), "PK_01_000002".to_owned()]
         );
+    }
+
+    #[test]
+    fn scalar_shinedust_dedup_packs_and_collection_pull_zeroing() {
+        assert_eq!(pack_from_pull(&json!({ "pack": ["B2", "B2", "A1", "B2"] })), "B2, A1");
+        assert_eq!(pack_from_pull(&json!({ "pack": [] })), "(blank pack)");
+
+        let doc = json!({
+            "deviceAccount": "dev_scalar",
+            "metadata": { "shinedust": 4567 },
+            "pulls": [{ "pack": "A1", "cards": ["PK_01_000001"] }]
+        });
+        let summary = build_account_summary(&doc).unwrap();
+        assert_eq!(summary.shinedust, 4567);
+        assert_eq!(summary.card_count, 1);
+
+        let coll = json!({
+            "sourceType": "collection",
+            "collectionId": "main",
+            "metadata": { "shinedust": "9,001" },
+            "pulls": [{ "pack": "A1", "cards": ["PK_01_000001"] }],
+            "registeredCards": ["PK_01_000002"]
+        });
+        let coll_summary = build_account_summary(&coll).unwrap();
+        assert_eq!(coll_summary.shinedust, 9001);
+        assert_eq!(coll_summary.pull_count, 0);
+        assert_eq!(coll_summary.compact_row_count, 0);
+        assert_eq!(coll_summary.card_count, 0);
+        assert_eq!(coll_summary.registry_card_count, 1);
     }
 }
