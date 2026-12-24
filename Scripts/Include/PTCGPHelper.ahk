@@ -661,3 +661,241 @@ StartCleanup() {
     }
     return true
 }
+
+;-------------------------------------------------------------------------------
+; GetPtcgpbSoloBattleStatus - Reads solo battle clear flags from running game
+; memory via `/data/ptcgp/ptcgpb battle-status --lines`.
+; Returns {ok, cleared, clearedList, pending, total, clearedCount, tryCounts}.
+;-------------------------------------------------------------------------------
+PTCGPHelper_ParseSoloBattleStatusLines(output) {
+    clearedMap := {}
+    clearedList := []
+    pendingMap := {}
+    tryCounts := {}
+    totalCount := 0
+    clearedCount := 0
+
+    for _, line in StrSplit(output, "`n") {
+        line := Trim(line, " `r`t")
+        if (line = "")
+            continue
+        if (RegExMatch(line, "^CLEAR\|([^|]+)\|(\d+)$", m)) {
+            bid := Trim(m1)
+            if (bid != "") {
+                if (!clearedMap.HasKey(bid)) {
+                    clearedMap[bid] := true
+                    clearedList.Push(bid)
+                    clearedCount++
+                    totalCount++
+                }
+            }
+        } else if (RegExMatch(line, "^PENDING\|([^|]+)\|(\d+)$", m)) {
+            bid := Trim(m1)
+            if (bid != "" && !pendingMap.HasKey(bid) && !clearedMap.HasKey(bid)) {
+                pendingMap[bid] := true
+                totalCount++
+            }
+        } else if (RegExMatch(line, "^TRY\|([^|]+)\|([^|]+)\|(-?\d+)$", m)) {
+            bid := Trim(m1)
+            tid := Trim(m2)
+            if (bid != "" && tid != "") {
+                if (!tryCounts.HasKey(bid))
+                    tryCounts[bid] := {}
+                tryCounts[bid][tid] := m3 + 0
+            }
+        } else if (RegExMatch(line, "^cleared=(.*)$", m)) {
+            bid := Trim(m1)
+            if (bid != "" && !clearedMap.HasKey(bid)) {
+                clearedMap[bid] := true
+                clearedList.Push(bid)
+            }
+        } else if (RegExMatch(line, "^pending=(.*)$", m)) {
+            bid := Trim(m1)
+            if (bid != "")
+                pendingMap[bid] := true
+        } else if (RegExMatch(line, "^total=(\d+)$", m)) {
+            totalCount := m1 + 0
+        } else if (RegExMatch(line, "^cleared_count=(\d+)$", m)) {
+            clearedCount := m1 + 0
+        }
+    }
+
+    if (clearedCount = 0 && clearedList.Length() > 0)
+        clearedCount := clearedList.Length()
+    return {ok: true, cleared: clearedMap, clearedList: clearedList, pending: pendingMap, total: totalCount, clearedCount: clearedCount, tryCounts: tryCounts}
+}
+
+GetPtcgpbSoloBattleStatus(maxAttempts := 3) {
+    prof := Prof_Scope(A_ThisFunc)
+
+    res := {ok: false, cleared: {}, clearedList: [], pending: {}, total: 0, clearedCount: 0, tryCounts: {}}
+    if (!EnsurePTCGPBHelperInstalled()) {
+        LogWarn("GetPtcgpbSoloBattleStatus skipped because the ptcgpb helper could not be installed")
+        return res
+    }
+
+    parsed := ""
+    Loop, %maxAttempts% {
+        output := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb battle-status --lines 2>&1; echo exit=$?", true, 15000), "`r"), "`n`t ")
+        if (!RegExMatch(output, "exit=0$")) {
+            LogDebug("GetPtcgpbSoloBattleStatus attempt " . A_Index . "/" . maxAttempts . " failed: " . output, "ADB.txt")
+            if (A_Index < maxAttempts)
+                Sleep, 400
+            continue
+        }
+
+        parsed := PTCGPHelper_ParseSoloBattleStatusLines(output)
+        if (parsed.total = 0 && parsed.clearedList.Length() = 0) {
+            LogDebug("GetPtcgpbSoloBattleStatus attempt " . A_Index . "/" . maxAttempts . " returned empty state", "ADB.txt")
+            parsed := ""
+            if (A_Index < maxAttempts)
+                Sleep, 400
+            continue
+        }
+        break
+    }
+
+    if (!IsObject(parsed))
+        return res
+
+    LogDebug("GetPtcgpbSoloBattleStatus ok | cleared=" . parsed.clearedCount . "/" . parsed.total, "ADB.txt")
+    return parsed
+}
+
+;-------------------------------------------------------------------------------
+; RunPtcgpbBattleFast - Writes the winning GameRecord payload into
+; SoloBattleResumeUserPrefs via `/data/ptcgp/ptcgpb battle`.
+;-------------------------------------------------------------------------------
+RunPtcgpbBattleFast() {
+    prof := Prof_Scope(A_ThisFunc)
+
+    res := {ok: false, output: ""}
+    if (!EnsurePTCGPBHelperInstalled()) {
+        LogWarn("RunPtcgpbBattleFast skipped because the ptcgpb helper could not be installed")
+        return res
+    }
+
+    output := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb battle 2>&1; echo exit=$?", true, 15000), "`r"), "`n`t ")
+    ok := RegExMatch(output, "exit=0$") ? true : false
+    LogInfo("RunPtcgpbBattleFast ok=" . (ok ? 1 : 0) . " | out=" . output, "ADB.txt")
+    return {ok: ok, output: output}
+}
+
+;-------------------------------------------------------------------------------
+; RefreshPtcgpbBattleCatalog - Mutex-serialized live extraction + pull of
+; Helper\battles_locale.json using `/data/ptcgp/ptcgpb battle-catalog`.
+;-------------------------------------------------------------------------------
+RefreshPtcgpbBattleCatalog(force := false) {
+    global session
+    prof := Prof_Scope(A_ThisFunc)
+
+    hMutex := DllCall("CreateMutexW", "Ptr", 0, "Int", 0, "Str", "Local\PTCGPB_BattleCatalogRefresh", "Ptr")
+    acquiredMutex := false
+    if (hMutex) {
+        waitRes := DllCall("WaitForSingleObject", "Ptr", hMutex, "UInt", 35000, "UInt")
+        acquiredMutex := (waitRes = 0 || waitRes = 0x80)
+        if (!acquiredMutex) {
+            DllCall("CloseHandle", "Ptr", hMutex)
+            LogWarn("RefreshPtcgpbBattleCatalog mutex wait failed (res=" . waitRes . ")", "ADB.txt")
+            return false
+        }
+    }
+
+    ok := false
+    try {
+        if (!force) {
+            curCat := BattleCatalog_Load(true)
+            if (IsObject(curCat) && curCat.ok && !BattleCatalog_NeedsRefresh(curCat)) {
+                ok := true
+                return true
+            }
+        } else {
+            curCat := BattleCatalog_Load(true)
+            if (IsObject(curCat) && curCat.ok && !BattleCatalog_NeedsRefresh(curCat)) {
+                FileGetTime, mtime, % BattleCatalog_Path(), M
+                if (mtime != "") {
+                    diffSec := A_Now
+                    EnvSub, diffSec, %mtime%, Seconds
+                    if (diffSec >= 0 && diffSec <= 60) {
+                        ok := true
+                        return true
+                    }
+                }
+            }
+        }
+
+        if (!EnsurePTCGPBHelperInstalled()) {
+            LogWarn("RefreshPtcgpbBattleCatalog skipped because ptcgpb helper could not be installed")
+            return false
+        }
+
+        safeScriptName := RegExReplace(session.get("scriptName"), "[^A-Za-z0-9_.-]", "_")
+        if (safeScriptName = "")
+            safeScriptName := "bot"
+
+        remoteJson := "/data/local/tmp/battles_locale." . safeScriptName . ".json"
+        localJson := BattleCatalog_Path()
+        localTmp := localJson . "." . safeScriptName . ".tmp"
+        if (FileExist(localTmp))
+            FileDelete, %localTmp%
+
+        out := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb battle-catalog --out " . remoteJson . " --force 2>&1; echo exit=$?", true, 30000), "`r"), "`n`t ")
+        isSuccess := (RegExMatch(out, "exit=0$") || RegExMatch(out, """status""\s*:\s*""(updated|up_to_date|kept_existing)"""))
+        if (!isSuccess) {
+            adbWriteRaw("rm -f " . remoteJson, true, 5000)
+            LogWarn("RefreshPtcgpbBattleCatalog extraction failed: " . out, "ADB.txt")
+            return false
+        }
+
+        adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
+        RunWait, % adbCommand . " pull " . remoteJson . " """ . localTmp . """",, Hide UseErrorLevel
+        pullExit := ErrorLevel
+        adbWriteRaw("rm -f " . remoteJson, true, 5000)
+
+        pulledSize := 0
+        if (FileExist(localTmp))
+            FileGetSize, pulledSize, %localTmp%
+        if (pullExit != 0 || !FileExist(localTmp) || pulledSize <= 200) {
+            if (FileExist(localTmp))
+                FileDelete, %localTmp%
+            LogWarn("RefreshPtcgpbBattleCatalog pull failed (exit=" . pullExit . ", size=" . pulledSize . ")", "ADB.txt")
+            return false
+        }
+
+        if (!BattleCatalog_ShouldReplaceExisting(localJson, localTmp)) {
+            if (FileExist(localTmp))
+                FileDelete, %localTmp%
+            LogWarn("RefreshPtcgpbBattleCatalog kept existing complete Helper\battles_locale.json because extracted catalog is partial", "ADB.txt")
+            return true
+        }
+
+        SplitPath, localJson, , helperDir
+        if (helperDir != "" && !FileExist(helperDir))
+            FileCreateDir, %helperDir%
+        moveOk := true
+        try {
+            FileMove, %localTmp%, %localJson%, 1
+        } catch {
+            moveOk := false
+        }
+        if (!moveOk || ErrorLevel) {
+            if (FileExist(localTmp))
+                FileDelete, %localTmp%
+            LogWarn("RefreshPtcgpbBattleCatalog failed moving temp file to " . localJson, "ADB.txt")
+            return false
+        }
+
+        BattleCatalog_Load(true)
+        LogInfo("RefreshPtcgpbBattleCatalog updated Helper\battles_locale.json (" . pulledSize . " bytes)", "ADB.txt")
+        ok := true
+    } catch e {
+        LogWarn("RefreshPtcgpbBattleCatalog exception: " . (IsObject(e) ? e.Message : e), "ADB.txt")
+        ok := false
+    } finally {
+        if (acquiredMutex)
+            DllCall("ReleaseMutex", "Ptr", hMutex)
+        if (hMutex)
+            DllCall("CloseHandle", "Ptr", hMutex)
+    }
+    return ok
+}

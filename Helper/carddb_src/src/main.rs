@@ -3010,6 +3010,7 @@ fn eligible(
         "Rename Account" => rename_account_eligible(account),
         "Claim Shop Packs" => claim_shop_packs_eligible(account),
         "Battle Tutorial" => !flag_value(account, "BT"),
+        "Solo Battles" => flag_value(account, "BT"),
         "Inject Rewards" => inject_rewards_eligible(account, options, active_events),
         "Inject 13P+" | "Inject Wonderpick 96P+" => inject_pack_eligible(account, options),
         _ => true,
@@ -3316,6 +3317,7 @@ fn schedule_accounts(root: &Path, options: ScheduleOptions) -> Result<()> {
             && options.delete_method != "Rename Account"
             && options.delete_method != "Claim Shop Packs"
             && options.delete_method != "Battle Tutorial"
+            && options.delete_method != "Solo Battles"
             && used_account_matches(&used_state.used, &file_name, &device_account)
         {
             continue;
@@ -3427,6 +3429,7 @@ fn count_eligible_for_all_instances(
                 && options.delete_method != "Rename Account"
             && options.delete_method != "Claim Shop Packs"
                 && options.delete_method != "Battle Tutorial"
+                && options.delete_method != "Solo Battles"
                 && used_account_matches(&used_state.used, &file_name, &device_account)
             {
                 continue;
