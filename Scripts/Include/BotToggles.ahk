@@ -29,10 +29,14 @@ ToggleStop() {
 
     ; Create confirmation GUI with checkbox
     Gui, StopConfirm:New, +AlwaysOnTop +Owner
-    Gui, StopConfirm:Add, Text, x20 y15 w260 Center, % title
-    Gui, StopConfirm:Add, Button, x20 y45 w130 h30 gStopImmediatelySingle, % btnImmediate
-    Gui, StopConfirm:Add, Button, x160 y45 w130 h30 gStopWaitEndSingle, % btnWaitEnd
-    Gui, StopConfirm:Add, Checkbox, x20 y85 w260 vRememberStopPreferenceSingle hwndhRememberStopPreferenceSingle, % chkRemember
+    Gui, StopConfirm:Color, 0B0C0E, 15171B
+    Gui, StopConfirm:Font, s9 Norm cWhite, Segoe UI
+    Gui, StopConfirm:Add, Text, x20 y15 w260 Center cE5E9F0, % title
+    Gui, StopConfirm:Add, Button, x20 y45 w130 h30 gStopImmediatelySingle BackgroundTrans, % btnImmediate
+    Gui, StopConfirm:Add, Button, x160 y45 w130 h30 gStopWaitEndSingle BackgroundTrans, % btnWaitEnd
+    Gui, StopConfirm:Add, Checkbox, x20 y85 w260 vRememberStopPreferenceSingle hwndhRememberStopPreferenceSingle cD8DEE9, % chkRemember
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("StopConfirm")
     Gui, StopConfirm:Show, w310 h115, % title
 
     session.set("RememberStopPreferenceSingleHwnd", hRememberStopPreferenceSingle)
@@ -76,11 +80,15 @@ ToggleStopAll() {
 
     ; Create confirmation GUI with checkbox
     Gui, StopConfirmAll:New, +AlwaysOnTop +Owner
-    Gui, StopConfirmAll:Add, Text, x20 y15 w400 Center, % title
-    Gui, StopConfirmAll:Add, Button, x20 y45 w130 h30 gStopImmediatelyAll, % btnImmediate
-    Gui, StopConfirmAll:Add, Button, x160 y45 w130 h30 gStopWaitEndAll, % btnWaitEnd
-    Gui, StopConfirmAll:Add, Button, x300 y45 w130 h30 gStopAndKillMuMuAll, % btnKillMumu
-    Gui, StopConfirmAll:Add, Checkbox, x20 y85 w400 vRememberStopPreference hwndhRememberStopPreference, % chkRemember
+    Gui, StopConfirmAll:Color, 0B0C0E, 15171B
+    Gui, StopConfirmAll:Font, s9 Norm cWhite, Segoe UI
+    Gui, StopConfirmAll:Add, Text, x20 y15 w400 Center cE5E9F0, % title
+    Gui, StopConfirmAll:Add, Button, x20 y45 w130 h30 gStopImmediatelyAll BackgroundTrans, % btnImmediate
+    Gui, StopConfirmAll:Add, Button, x160 y45 w130 h30 gStopWaitEndAll BackgroundTrans, % btnWaitEnd
+    Gui, StopConfirmAll:Add, Button, x300 y45 w130 h30 gStopAndKillMuMuAll BackgroundTrans, % btnKillMumu
+    Gui, StopConfirmAll:Add, Checkbox, x20 y85 w400 vRememberStopPreference hwndhRememberStopPreference cD8DEE9, % chkRemember
+    if (IsFunc("Ui_ApplyDarkTheme"))
+        Ui_ApplyDarkTheme("StopConfirmAll")
     Gui, StopConfirmAll:Show, w450 h115, % title
 
     session.set("RememberStopPreferenceHwnd", hRememberStopPreference)
@@ -103,9 +111,17 @@ ToggleTestScript() {
 }
 
 ToggleDevMode() {
-    global session
+    global session, DevBtnBBox, DevBtnBBoxP, DevBtnGrab, DevBtnLogout
 
     try {
+        Gui, DevMode%guiID%:+LastFoundExist
+        if (WinExist()) {
+            Gui, DevMode%guiID%:Destroy
+            if (IsFunc("Ui_ClearButtonAccent"))
+                Ui_ClearButtonAccent("1", "ToolbarBtnDev")
+            return
+        }
+
         OwnerWND := getMuMuHwnd(session.get("winTitle"))
         if (!OwnerWND) {
             CreateStatusMessage("Failed to create button GUI. Emulator window not found.",,,, false)
@@ -113,24 +129,28 @@ ToggleDevMode() {
         }
 
         WinGetPos, x, y, Width, Height, ahk_id %OwnerWND%
-        x4 := x + 5
+        x4 := x + 4
         y4 := y + 44
-        buttonWidth := 40
 
         guiSuffix := session.get("winTitle")
         Gui, DevMode%guiID%:Destroy
-        Gui, DevMode%guiID%:New, +Owner%OwnerWND% +LastFound
-        Gui, DevMode%guiID%:Font, s5 cGray Norm Bold, Segoe UI  ; Normal font for input labels
-        Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 0) . " y0 w" . buttonWidth . " h25 gbboxScript", bound box
-
-        Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 1) . " y0 w" . buttonWidth . " h25 gbboxNpauseScript", bbox pause
-
-        Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 2) . " y0 w" . buttonWidth . " h25 gscreenshotscript", screen grab
-        ;Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 3) . " y0 w" . buttonWidth . " h25 gStartStopRecording", Start Recording
-
-        Gui, DevMode%guiID%:Add, Button, % "x" . (buttonWidth * 0) . " y" . (25 + 5) " w" . buttonWidth . " h25 gLogout", Logout
-
-        Gui, DevMode%guiID%:Show, x%x4% y%y4% w250 h100, % "Dev Mode" session.get("winTitle")
+        Gui, DevMode%guiID%:New, +Owner%OwnerWND% -AlwaysOnTop +ToolWindow -Caption +LastFound -DPIScale
+        Gui, DevMode%guiID%:Margin, 0, 0
+        Gui, DevMode%guiID%:Color, 0B0C0E, 15171B
+        Gui, DevMode%guiID%:Add, Progress, x0 y0 w275 h1 Background2D323E c2D323E Disabled, 100
+        Gui, DevMode%guiID%:Add, Progress, x0 y37 w275 h1 Background2D323E c2D323E Disabled, 100
+        Gui, DevMode%guiID%:Font, s8 Bold cWhite, Segoe UI
+        Gui, DevMode%guiID%:Add, Button, x3   y6 w65 h26 vDevBtnBBox gbboxScript BackgroundTrans, BBox
+        Gui, DevMode%guiID%:Add, Button, x71  y6 w65 h26 vDevBtnBBoxP gbboxNpauseScript BackgroundTrans, BBox+P
+        Gui, DevMode%guiID%:Add, Button, x139 y6 w65 h26 vDevBtnGrab gscreenshotscript BackgroundTrans, Grab
+        Gui, DevMode%guiID%:Add, Button, x207 y6 w65 h26 vDevBtnLogout gLogout BackgroundTrans, Logout
+        if (IsFunc("Ui_ApplyDarkTheme"))
+            Ui_ApplyDarkTheme("DevMode" . guiID)
+        if (IsFunc("Ui_SetButtonAccent"))
+            Ui_SetButtonAccent("DevMode" . guiID, "DevBtnLogout", 0x531F22, 0x6E2A2A, 0x3D1619, 0x8F383D, 0xC45858)
+        Gui, DevMode%guiID%:Show, NoActivate x%x4% y%y4% w275 h38, % "Dev Mode" session.get("winTitle")
+        if (IsFunc("Ui_SetButtonAccent"))
+            Ui_SetButtonAccent("1", "ToolbarBtnDev", 0x20509B, 0x2A63BC, 0x193E7A, 0x4680D9, 0x669BEB)
 
     }
     catch e {

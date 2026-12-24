@@ -9,6 +9,7 @@ SetBatchLines, -1
 SetTitleMatchMode, 3
 
 #Include %A_ScriptDir%\..\Scripts\Include\MumuHelper.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\UiTheme.ahk
 
 global adbShell, adbPath, adbPorts, adbHost, winTitle, folderPath, selectedFilePath, mumuFolder, headless, injectInProgress
 
@@ -91,7 +92,7 @@ if (headless)
 ; Set a custom font and size for better appearance
 Gui, Destroy
 Gui, Font, s10, Segoe UI
-Gui, Color, 1E1E1E  ; Dark background color
+Gui, Color, 0B0C0E, 15171B
 Gui, Font, cDCDCDC  ; Light text color
 
 ; Add a title with warning styling
@@ -100,7 +101,7 @@ Gui, Add, Text, x10 y+5 w450 cRed, It will LOG OUT OF any current account in tha
 Gui, Add, Text, x10 y+5 w450 cWhite, Ensure you have the login info of the current account (either a .xml file, nintendo account link, etc.) or you will LOSE it.
 
 ; Create a horizontal line for visual separation
-Gui, Add, Text, x10 y+15 w450 h1 0x10 c3F3F3F ; Darker separator
+Gui, Add, Progress, x10 y+15 w450 h1 Background22262E c22262E, 100
 
 ; Instance section
 instanceList := GetInstanceList(folderPath)
@@ -116,17 +117,17 @@ if (instanceList != "") {
     }
 }
 Gui, Add, Text, x10 y+15 w450, Instance Name:
-Gui, Add, DropDownList, x10 y+5 vwinTitle w340 Choose%selectedIndex%, %instanceList%
+Gui, Add, DropDownList, x10 y+5 vwinTitle w340 Choose%selectedIndex% Background15171B cWhite, %instanceList%
 Gui, Add, Button, x+10 yp w100 gRefreshInstances, Refresh
 
 ; File section
 Gui, Add, Text, x10 y+15 w450 cDCDCDC, File Name (without spaces and without .xml):
-Gui, Add, Edit, x10 y+5 vfileName w340 c000000 BackgroundFFFFFF, %fileName%
+Gui, Add, Edit, x10 y+5 vfileName w340 cE8E8E8 Background15171B, %fileName%
 Gui, Add, Button, x+10 yp w100 gBrowseFile, Browse
 
 ; Folder section
 Gui, Add, Text, x10 y+15 w450 cDCDCDC, MuMu Folder same as main script (C:\Program Files\Netease)
-Gui, Add, Edit, x10 y+5 vfolderPath w450 c000000 BackgroundFFFFFF, %folderPath%
+Gui, Add, Edit, x10 y+5 vfolderPath w450 cE8E8E8 Background15171B, %folderPath%
 
 ; Friend request options — 2 columns aligned to MuMu folder field (x10 + w450)
 friendCheckText := "Send friend request(s) after inject"
@@ -140,11 +141,11 @@ favColGap := 16
 favColW := (favGridW - favColGap) // 2
 favC1EndX := favGridX + favColW
 favEditH := 22
-favChkH := 13
-favChkW := 13
+favChkH := 16
+favChkW := 16
 favChkYOffset := (favEditH - favChkH) // 2
-favNameOff := 16
-favNameW := 71
+favNameOff := 20
+favNameW := 67
 favFieldGap := 4
 favC1ChkX := favGridX
 favC1NameX := favGridX + favNameOff
@@ -181,21 +182,23 @@ Loop, 5 {
     idValL := %idVarL%
     labelValR := %labelVarR%
     idValR := %idVarR%
-    Gui, Add, Edit, x%favC1NameX% y+4 w%favNameW% h%favEditH% v%ctrlLabelL% c000000 BackgroundFFFFFF, %labelValL%
+    Gui, Add, Edit, x%favC1NameX% y+4 w%favNameW% h%favEditH% v%ctrlLabelL% cE8E8E8 Background15171B, %labelValL%
     Gui, Add, Checkbox, x%favC1ChkX% yp+%favChkYOffset% w%favChkW% h%favChkH% v%ctrlPickL% %pickOptL% cDCDCDC
-    Gui, Add, Edit, x%favC1IdX% yp-%favChkYOffset% w%favC1IdW% h%favEditH% v%ctrlIdL% Number Limit16 c000000 BackgroundFFFFFF, %idValL%
-    Gui, Add, Edit, x%favC2NameX% yp w%favNameW% h%favEditH% v%ctrlLabelR% c000000 BackgroundFFFFFF, %labelValR%
+    Gui, Add, Edit, x%favC1IdX% yp-%favChkYOffset% w%favC1IdW% h%favEditH% v%ctrlIdL% Number Limit16 cE8E8E8 Background15171B, %idValL%
+    Gui, Add, Edit, x%favC2NameX% yp w%favNameW% h%favEditH% v%ctrlLabelR% cE8E8E8 Background15171B, %labelValR%
     Gui, Add, Checkbox, x%favC2ChkX% yp+%favChkYOffset% w%favChkW% h%favChkH% v%ctrlPickR% %pickOptR% cDCDCDC
-    Gui, Add, Edit, x%favC2IdX% yp-%favChkYOffset% w%favC2IdW% h%favEditH% v%ctrlIdR% Number Limit16 c000000 BackgroundFFFFFF, %idValR%
+    Gui, Add, Edit, x%favC2IdX% yp-%favChkYOffset% w%favC2IdW% h%favEditH% v%ctrlIdR% Number Limit16 cE8E8E8 Background15171B, %idValR%
 }
 
-Gui, Add, Text, x10 y+8 w450 h1 0x10 c3F3F3F
+Gui, Add, Progress, x10 y+8 w450 h1 Background22262E c22262E, 100
 
 Gui, Add, Text, x10 y+6 w450 vInjectStatusText c8FD18A, Ready.
-Gui, Add, Progress, x10 y+4 w450 h8 vInjectProgress c4AAE3A Background303030, 0
-Gui, Add, Button, x130 y+8 w100 h40 vSubmitBtn gSaveSettings cBlue, Submit
-Gui, Add, Button, x+10 yp w100 h40 vRunInstanceBtn gRunInstance cGreen, Run Instance
+Gui, Add, Progress, x10 y+4 w450 h8 vInjectProgress c4AAE3A Background15171B, 0
+Gui, Add, Button, x130 y+8 w100 h40 vSubmitBtn gSaveSettings Default, Submit
+Gui, Add, Button, x+10 yp w100 h40 vRunInstanceBtn gRunInstance, Run Instance
 
+Ui_ApplyDarkTheme("1")
+Ui_SetButtonAccent("1", "RunInstanceBtn", 0x12485B, 0x185C74, 0x0D3645, 0x2C7D9B, 0x429BB8)
 Gui, Show, w470 AutoSize, Account Injection Tool ;'
 ApplyInjectFriendEditPlaceholders()
 Return
@@ -711,12 +714,18 @@ RunAdbShellOutput(shellCommand) {
 }
 
 DownloadInjectPtcgpbHelper(url, localPath) {
+    proxyEnabled := 0
+    proxyServer := ""
     try {
         RegRead, proxyEnabled, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyEnable
         RegRead, proxyServer, HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings, ProxyServer
-
+    } catch {
+        proxyEnabled := 0
+        proxyServer := ""
+    }
+    try {
         request := ComObjCreate("WinHttp.WinHttpRequest.5.1")
-        if (proxyEnabled)
+        if (proxyEnabled && proxyServer != "")
             request.SetProxy(2, proxyServer)
         request.SetTimeouts(10000, 10000, 30000, 120000)
         request.Open("GET", url, false)

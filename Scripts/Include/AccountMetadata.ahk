@@ -200,11 +200,15 @@ AccountMetadata_NewFlag(value := 0, setAt := "", validUntil := "") {
 ;-------------------------------------------------------------------------------
 ; Special-event helpers (no Gdip). Shared by AccountManager / Cockpit / SpecialEvent.
 ;-------------------------------------------------------------------------------
+SpecialEvent_GetLocalUtcOffsetMinutes() {
+    diffSec := A_Now
+    utcNow := A_NowUTC
+    EnvSub, diffSec, %utcNow%, Seconds
+    return Round(diffSec / 60)
+}
+
 SpecialEvent_GetLocalUtcOffsetHours() {
-    offset := A_Now
-    currenttimeutc := A_NowUTC
-    EnvSub, offset, %currenttimeutc%, Hours
-    return offset
+    return Round(SpecialEvent_GetLocalUtcOffsetMinutes() / 60)
 }
 
 ; Game-day key (UTC YYYYMMDD of the cutoff that ends the current period).
@@ -214,11 +218,9 @@ SpecialEvent_GetGameDayKey(timestamp := "", expiryTime := "055959") {
     if (expiryTime = "" || expiryTime = "ERROR")
         expiryTime := "055959"
 
-    offset := SpecialEvent_GetLocalUtcOffsetHours()
+    offsetMin := SpecialEvent_GetLocalUtcOffsetMinutes()
     utcTs := timestamp
-    ; EnvSub,var,N,Hours treats N as a timestamp (difference mode) and clears var.
-    ; Use += to shift a YYYYMMDDHHMMSS stamp by local→UTC offset hours.
-    utcTs += -offset, Hours
+    utcTs += -offsetMin, Minutes
     utcDate := SubStr(utcTs, 1, 8)
     utcTime := SubStr(utcTs, 9, 6)
     if (utcTime >= expiryTime) {
@@ -233,7 +235,7 @@ SpecialEvent_GetNextDailyResetLocal(expiryTime := "055959") {
     if (expiryTime = "" || expiryTime = "ERROR")
         expiryTime := "055959"
 
-    offset := SpecialEvent_GetLocalUtcOffsetHours()
+    offsetMin := SpecialEvent_GetLocalUtcOffsetMinutes()
     utcNow := A_NowUTC
     utcDate := SubStr(utcNow, 1, 8)
     utcTime := SubStr(utcNow, 9, 6)
@@ -242,14 +244,69 @@ SpecialEvent_GetNextDailyResetLocal(expiryTime := "055959") {
         nextResetUtc += 1, Days
     }
     nextResetLocal := nextResetUtc
-    nextResetLocal += offset, Hours
+    nextResetLocal += offsetMin, Minutes
     return nextResetLocal
+}
+
+SpecialEvent_GetNextDailyResetUtc(expiryTime := "055959") {
+    if (expiryTime = "" || expiryTime = "ERROR")
+        expiryTime := "055959"
+
+    utcNow := A_NowUTC
+    utcDate := SubStr(utcNow, 1, 8)
+    utcTime := SubStr(utcNow, 9, 6)
+    nextResetUtc := utcDate . expiryTime
+    if (utcTime >= expiryTime) {
+        nextResetUtc += 1, Days
+    }
+    nextResetUtc += 1, Seconds
+    return nextResetUtc
+}
+
+SpecialEvent_UtcToLocal(utcTs) {
+    if (!RegExMatch(utcTs, "^\d{14}$"))
+        return ""
+    offsetMin := SpecialEvent_GetLocalUtcOffsetMinutes()
+    localTs := utcTs
+    localTs += offsetMin, Minutes
+    return localTs
 }
 
 SpecialEvent_IsSameGameDay(timestampA, timestampB := "", expiryTime := "055959") {
     if (timestampA = "" || timestampA = "0")
         return false
     return SpecialEvent_GetGameDayKey(timestampA, expiryTime) = SpecialEvent_GetGameDayKey(timestampB, expiryTime)
+}
+
+SpecialEvent_ReadSevtValue(filePath, section, key, defaultVal := "") {
+    if (!FileExist(filePath))
+        return defaultVal
+    FileRead, raw, *P65001 %filePath%
+    if (raw = "")
+        return defaultVal
+    inSection := false
+    targetSec := Trim(section)
+    targetKey := Trim(key)
+    Loop, Parse, raw, `n, `r
+    {
+        line := Trim(A_LoopField)
+        if (line = "" || SubStr(line, 1, 1) = ";")
+            continue
+        if (SubStr(line, 1, 1) = "[" && SubStr(line, 0) = "]") {
+            secName := Trim(SubStr(line, 2, StrLen(line) - 2))
+            inSection := (secName = targetSec)
+            continue
+        }
+        if (!inSection)
+            continue
+        eqPos := InStr(line, "=")
+        if (!eqPos)
+            continue
+        curKey := Trim(SubStr(line, 1, eqPos - 1))
+        if (curKey = targetKey)
+            return Trim(SubStr(line, eqPos + 1))
+    }
+    return defaultVal
 }
 
 ; Lightweight list for eligibility (no bitmaps).
@@ -261,18 +318,55 @@ SpecialEvent_ListActiveEventInfos() {
     Loop, Files, %TargetPath%\*.sevt, F
     {
         FilePath := A_LoopFileFullPath
-        IniRead, vName, %FilePath%, TargetInfo, EventName
+        vName := SpecialEvent_ReadSevtValue(FilePath, "TargetInfo", "EventName", "")
         if (vName = "ERROR" || vName = "")
             continue
-        IniRead, vDate, %FilePath%, TargetInfo, ExpiryDate
-        IniRead, vTime, %FilePath%, TargetInfo, ExpiryTime
+        IniRead, vDate, %FilePath%, TargetInfo, ExpiryDate, % ""
+        if (vDate = "ERROR")
+            vDate := ""
+        IniRead, vTime, %FilePath%, TargetInfo, ExpiryTime, % "055959"
+        if (vTime = "ERROR" || vTime = "")
+            vTime := "055959"
+        IniRead, vIsPermRaw, %FilePath%, TargetInfo, IsPermanent, 0
+        vIsPermanent := (vIsPermRaw != "ERROR" && vIsPermRaw != "" && (vIsPermRaw + 0) != 0) ? 1 : 0
+        IniRead, vMissionGroupId, %FilePath%, TargetInfo, MissionGroupId, % ""
+        if (vMissionGroupId = "ERROR")
+            vMissionGroupId := ""
+        IniRead, vMasterGroupId, %FilePath%, TargetInfo, MasterGroupId, % ""
+        if (vMasterGroupId = "ERROR")
+            vMasterGroupId := ""
+        IniRead, vClaimPolicy, %FilePath%, TargetInfo, ClaimPolicy, % ""
+        if (vClaimPolicy = "ERROR")
+            vClaimPolicy := ""
+        IniRead, vAutoWp, %FilePath%, TargetInfo, AutoWonderPick, 0
+        if (vAutoWp = "ERROR")
+            vAutoWp := 0
+        IniRead, vAutoThanks, %FilePath%, TargetInfo, AutoSendThanks, 0
+        if (vAutoThanks = "ERROR")
+            vAutoThanks := 0
+        IniRead, vAutoBattle, %FilePath%, TargetInfo, AutoBattle, 0
+        if (vAutoBattle = "ERROR")
+            vAutoBattle := 0
+        IniRead, vAutoWishlist, %FilePath%, TargetInfo, AutoWishlist, 0
+        if (vAutoWishlist = "ERROR")
+            vAutoWishlist := 0
+        IniRead, vAutoAccessories, %FilePath%, TargetInfo, AutoAccessories, 0
+        if (vAutoAccessories = "ERROR")
+            vAutoAccessories := 0
+        IniRead, vClaimGiftBox, %FilePath%, TargetInfo, ClaimGiftBox, % ""
+        if (vClaimGiftBox = "ERROR" || vClaimGiftBox = "")
+            vClaimGiftBox := 1
+        else
+            vClaimGiftBox := (vClaimGiftBox + 0) ? 1 : 0
         vClaimSteps := SpecialEvent_ReadClaimSteps(FilePath)
         vClaimDays := SpecialEvent_ReadDayList(FilePath, "ClaimDays")
         vGiftDays := SpecialEvent_ReadDayList(FilePath, "GiftDays")
         vIsEliteDeck := SpecialEvent_ReadEliteDeck(FilePath)
-        if (SpecialEvent_IsExpiredByDateTime(vDate, vTime))
+        isModern := (Trim(vMasterGroupId) != "" || Trim(vMissionGroupId) != "") ? 1 : 0
+        isPerm := (vIsPermanent || (isModern && Trim(vDate) = "")) ? 1 : 0
+        if (SpecialEvent_IsExpiredByDateTime(vDate, vTime, isPerm))
             continue
-        infos.Push({"eventName": vName, "claimSteps": vClaimSteps, "claimDays": vClaimDays, "giftDays": vGiftDays, "isEliteDeck": vIsEliteDeck, "expiryDate": vDate, "expiryTime": vTime})
+        infos.Push({"eventName": vName, "claimSteps": vClaimSteps, "claimDays": vClaimDays, "giftDays": vGiftDays, "isEliteDeck": vIsEliteDeck, "expiryDate": vDate, "expiryTime": vTime, "isPermanent": isPerm, "missionGroupId": Trim(vMissionGroupId), "masterGroupId": Trim(vMasterGroupId), "claimPolicy": Trim(vClaimPolicy), "autoWonderPick": (vAutoWp + 0) ? 1 : 0, "autoSendThanks": (vAutoThanks + 0) ? 1 : 0, "autoBattle": (vAutoBattle + 0) ? 1 : 0, "autoWishlist": (vAutoWishlist + 0) ? 1 : 0, "autoAccessories": (vAutoAccessories + 0) ? 1 : 0, "claimGiftBox": vClaimGiftBox, "isModern": isModern})
     }
     return infos
 }
@@ -331,20 +425,18 @@ SpecialEvent_DayListContains(dayList, step, emptyMeansAll := false) {
     return false
 }
 
-SpecialEvent_IsExpiredByDateTime(expiryDate, expiryTime) {
+SpecialEvent_IsExpiredByDateTime(expiryDate, expiryTime, isPermanent := 0) {
+    if (isPermanent)
+        return false
     if (expiryDate = "" || expiryTime = "" || expiryDate = "ERROR" || expiryTime = "ERROR")
         return true
-    waitTime := -5
-    currentDateTime := A_Now
-    offset := SpecialEvent_GetLocalUtcOffsetHours()
-    expireEventTime := expiryDate . expiryTime
-    expireEventTime += offset, Hours
-    expireEventTime += waitTime, Minutes
-    return currentDateTime > expireEventTime
+    expireEventUtc := expiryDate . expiryTime
+    expireEventUtc += -5, Minutes
+    return A_NowUTC > expireEventUtc
 }
 
-AccountMetadata_NewSpecialEventProgress(claimCount := 0, lastClaimAt := "") {
-    return {"claimCount": claimCount + 0, "lastClaimAt": lastClaimAt}
+AccountMetadata_NewSpecialEventProgress(claimCount := 0, lastClaimAt := "", done := 0, nextCheckAt := "", blockedBy := "") {
+    return {"claimCount": claimCount + 0, "lastClaimAt": lastClaimAt, "done": (done ? 1 : 0), "nextCheckAt": Trim(nextCheckAt), "blockedBy": Trim(blockedBy)}
 }
 
 AccountMetadata_NormalizeSpecialEvents(specialEvents) {
@@ -356,24 +448,92 @@ AccountMetadata_NormalizeSpecialEvents(specialEvents) {
             continue
         claimCount := progress.HasKey("claimCount") ? progress["claimCount"] + 0 : 0
         lastClaimAt := progress.HasKey("lastClaimAt") ? progress["lastClaimAt"] : ""
-        if (claimCount <= 0 && lastClaimAt = "")
+        done := (progress.HasKey("done") && progress["done"]) ? 1 : 0
+        nextCheckAt := progress.HasKey("nextCheckAt") ? Trim(progress["nextCheckAt"]) : ""
+        blockedBy := (done && progress.HasKey("blockedBy")) ? Trim(progress["blockedBy"]) : ""
+        if (claimCount <= 0 && lastClaimAt = "" && !done && nextCheckAt = "")
             continue
-        normalized[eventName] := AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt)
+        normalized[eventName] := AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt, done, nextCheckAt, blockedBy)
     }
     return normalized
 }
 
 AccountMetadata_GetSpecialEventProgress(accountMeta, eventName) {
     if (!IsObject(accountMeta) || eventName = "")
-        return AccountMetadata_NewSpecialEventProgress(0, "")
+        return AccountMetadata_NewSpecialEventProgress(0, "", 0, "", "")
     if (!IsObject(accountMeta["specialEvents"]) || !accountMeta["specialEvents"].HasKey(eventName))
-        return AccountMetadata_NewSpecialEventProgress(0, "")
+        return AccountMetadata_NewSpecialEventProgress(0, "", 0, "", "")
     progress := accountMeta["specialEvents"][eventName]
     if (!IsObject(progress))
-        return AccountMetadata_NewSpecialEventProgress(0, "")
+        return AccountMetadata_NewSpecialEventProgress(0, "", 0, "", "")
     claimCount := progress.HasKey("claimCount") ? progress["claimCount"] + 0 : 0
     lastClaimAt := progress.HasKey("lastClaimAt") ? progress["lastClaimAt"] : ""
-    return AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt)
+    done := (progress.HasKey("done") && progress["done"]) ? 1 : 0
+    nextCheckAt := progress.HasKey("nextCheckAt") ? Trim(progress["nextCheckAt"]) : ""
+    blockedBy := (done && progress.HasKey("blockedBy")) ? Trim(progress["blockedBy"]) : ""
+    return AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt, done, nextCheckAt, blockedBy)
+}
+
+AccountMetadata_HasBT(account) {
+    return (IsObject(account) && IsObject(account["flags"]) && account["flags"].HasKey("BT") && IsObject(account["flags"]["BT"]) && (account["flags"]["BT"]["value"] + 0) = 1) ? true : false
+}
+
+AccountMetadata_IsBlockedByUnlocked(blockedBy, eventInfo := "", botCfg := "", account := "") {
+    global botConfig
+    blockedBy := Trim(blockedBy)
+    if (blockedBy = "")
+        return false
+    if (!IsObject(botCfg))
+        botCfg := botConfig
+    method := IsObject(botCfg) ? botCfg.get("deleteMethod") : ""
+    wpOn := (method != "Create Bots (13P)" && ((IsObject(botCfg) && botCfg.get("wonderpickForEventMissions")) || (IsObject(eventInfo) && eventInfo["autoWonderPick"])))
+    thanksOn := (method != "Create Bots (13P)" && IsObject(eventInfo) && eventInfo["autoSendThanks"])
+    battleOn := (method != "Create Bots (13P)" && IsObject(eventInfo) && eventInfo["autoBattle"] && AccountMetadata_HasBT(account))
+    wishlistOn := (method != "Create Bots (13P)" && IsObject(eventInfo) && eventInfo["autoWishlist"])
+    accOn := (method != "Create Bots (13P)" && IsObject(eventInfo) && eventInfo["autoAccessories"] && AccountMetadata_HasBT(account))
+    packOn := (method = "Inject 13P+" || method = "Inject Wonderpick 96P+")
+    friendOn := (method = "Inject Wonderpick 96P+")
+    if (wpOn && InStr(blockedBy, "W"))
+        return true
+    if (thanksOn && InStr(blockedBy, "T"))
+        return true
+    if (battleOn && InStr(blockedBy, "B"))
+        return true
+    if (wishlistOn && InStr(blockedBy, "L"))
+        return true
+    if (accOn && InStr(blockedBy, "A"))
+        return true
+    if (packOn && InStr(blockedBy, "P"))
+        return true
+    if (friendOn && InStr(blockedBy, "F"))
+        return true
+    return false
+}
+
+AccountMetadata_MarkSpecialEventState(instance, fileName, eventName, done, nextCheckAtUtc := "", bumpClaim := false, filePath := "", blockedBy := "") {
+    if (eventName = "" || instance = "" || fileName = "")
+        return false
+
+    account := AccountMetadata_Get(instance, fileName, filePath)
+    if (account["deviceAccount"] = "") {
+        deviceAccount := AccountMetadata_CurrentDeviceAccount()
+        if (deviceAccount = "")
+            deviceAccount := AccountMetadata_GetDeviceAccountFromFile(filePath)
+        if (deviceAccount != "")
+            account["deviceAccount"] := deviceAccount
+    }
+    if (!IsObject(account["specialEvents"]))
+        account["specialEvents"] := {}
+    progress := AccountMetadata_GetSpecialEventProgress(account, eventName)
+    progress["done"] := done ? 1 : 0
+    progress["nextCheckAt"] := done ? "" : Trim(nextCheckAtUtc)
+    progress["blockedBy"] := done ? Trim(blockedBy) : ""
+    if (bumpClaim) {
+        progress["claimCount"] := progress["claimCount"] + 1
+        progress["lastClaimAt"] := AccountMetadata_Now()
+    }
+    account["specialEvents"][eventName] := progress
+    return AccountMetadata_SaveAccount(instance, fileName, account)
 }
 
 AccountMetadata_BumpSpecialEventClaim(instance, fileName, eventName, filePath := "") {
@@ -397,12 +557,13 @@ AccountMetadata_BumpSpecialEventClaim(instance, fileName, eventName, filePath :=
     return AccountMetadata_SaveAccount(instance, fileName, account)
 }
 
-; Plan each active event's next step on a new game day without persisting it. Returns:
-; { advancedAny, needClaimUi, forceGift, eliteDeckClaim, claimUiEvents }
+; Plan each active event's next step without persisting it. Returns:
+; { advancedAny, needClaimUi, forceGift, eliteDeckClaim, claimUiEvents, loginOnlyEvents }
 ; claimUiEvents maps eventName → newStep for events that should open claim UI.
+; loginOnlyEvents maps eventName → newStep for events whose step is skipped in UI (not in ClaimDays).
 ; eliteDeckClaim is true when any advanced event is an Elite Deck event.
 AccountMetadata_AdvanceSpecialEventSteps(instance, fileName, filePath := "") {
-    result := {"advancedAny": false, "needClaimUi": false, "forceGift": false, "eliteDeckClaim": false, "claimUiEvents": {}}
+    result := {"advancedAny": false, "needClaimUi": false, "forceGift": false, "eliteDeckClaim": false, "claimUiEvents": {}, "loginOnlyEvents": {}}
     if (instance = "" || fileName = "")
         return result
 
@@ -418,6 +579,7 @@ AccountMetadata_AdvanceSpecialEventSteps(instance, fileName, filePath := "") {
         account["specialEvents"] := {}
 
     activeEvents := SpecialEvent_ListActiveEventInfos()
+    utcNow := A_NowUTC
     eventCount := activeEvents.MaxIndex()
     if (eventCount = "")
         eventCount := 0
@@ -425,6 +587,31 @@ AccountMetadata_AdvanceSpecialEventSteps(instance, fileName, filePath := "") {
         info := activeEvents[A_Index]
         eventName := info["eventName"]
         progress := AccountMetadata_GetSpecialEventProgress(account, eventName)
+        unlocked := false
+        if (progress["done"]) {
+            if (!info["isModern"] || !AccountMetadata_IsBlockedByUnlocked(progress["blockedBy"], info, "", account))
+                continue
+            unlocked := true
+        }
+
+        if (info["isModern"]) {
+            if (!unlocked) {
+                if (progress["nextCheckAt"] != "") {
+                    if (utcNow < progress["nextCheckAt"])
+                        continue
+                } else if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"])) {
+                    continue
+                }
+            }
+            newStep := progress["claimCount"] + 1
+            result["advancedAny"] := true
+            result["needClaimUi"] := true
+            result["claimUiEvents"][eventName] := newStep
+            if (info["isEliteDeck"])
+                result["eliteDeckClaim"] := true
+            continue
+        }
+
         if (progress["claimCount"] >= info["claimSteps"])
             continue
         if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
@@ -433,23 +620,24 @@ AccountMetadata_AdvanceSpecialEventSteps(instance, fileName, filePath := "") {
         newStep := progress["claimCount"] + 1
         result["advancedAny"] := true
 
-        if (info["isEliteDeck"])
-            result["eliteDeckClaim"] := true
-
         ; Empty ClaimDays = claim every step.
         if (SpecialEvent_DayListContains(info["claimDays"], newStep, true)) {
             result["needClaimUi"] := true
             result["claimUiEvents"][eventName] := newStep
+            if (info["isEliteDeck"])
+                result["eliteDeckClaim"] := true
+        } else {
+            result["loginOnlyEvents"][eventName] := newStep
         }
         ; Empty GiftDays = no forced gift.
-        if (SpecialEvent_DayListContains(info["giftDays"], newStep, false))
+        if (info["claimGiftBox"] && SpecialEvent_DayListContains(info["giftDays"], newStep, false))
             result["forceGift"] := true
     }
 
     return result
 }
 
-; After successful claims: X=1 with validUntil=next game-day while under ClaimSteps; permanent when all done.
+; After successful claims: X=1 with validUntil=next check/reset while events remain pending; permanent when all done.
 AccountMetadata_ApplySpecialMissionXFlag(instance, fileName, accountMeta := "") {
     if (instance = "" || fileName = "")
         return false
@@ -458,19 +646,38 @@ AccountMetadata_ApplySpecialMissionXFlag(instance, fileName, accountMeta := "") 
 
     activeEvents := SpecialEvent_ListActiveEventInfos()
     stillNeeds := false
-    nextReset := SpecialEvent_GetNextDailyResetLocal("055959")
+    earliestReset := ""
     eventCount := activeEvents.MaxIndex()
     if (eventCount = "")
         eventCount := 0
     Loop, % eventCount {
         info := activeEvents[A_Index]
         progress := AccountMetadata_GetSpecialEventProgress(accountMeta, info["eventName"])
-        if (progress["claimCount"] < info["claimSteps"]) {
+        candReset := ""
+        if (info["isModern"]) {
+            if (progress["done"]) {
+                if (!AccountMetadata_IsBlockedByUnlocked(progress["blockedBy"], info, "", accountMeta))
+                    continue
+                stillNeeds := true
+                candReset := A_Now
+            } else {
+                stillNeeds := true
+                if (progress["nextCheckAt"] != "")
+                    candReset := SpecialEvent_UtcToLocal(progress["nextCheckAt"])
+                if (candReset = "")
+                    candReset := SpecialEvent_GetNextDailyResetLocal(info["expiryTime"])
+            }
+        } else {
+            if (progress["claimCount"] >= info["claimSteps"])
+                continue
             stillNeeds := true
-            nextReset := SpecialEvent_GetNextDailyResetLocal(info["expiryTime"])
-            break
+            candReset := SpecialEvent_GetNextDailyResetLocal(info["expiryTime"])
         }
+        if (candReset != "" && (earliestReset = "" || candReset < earliestReset))
+            earliestReset := candReset
     }
+    if (stillNeeds && earliestReset = "")
+        earliestReset := SpecialEvent_GetNextDailyResetLocal("055959")
 
     if (!IsObject(accountMeta["flags"]))
         accountMeta["flags"] := {}
@@ -480,8 +687,266 @@ AccountMetadata_ApplySpecialMissionXFlag(instance, fileName, accountMeta := "") 
     accountMeta["flags"]["X"]["value"] := 1
     if (accountMeta["flags"]["X"]["setAt"] = "")
         accountMeta["flags"]["X"]["setAt"] := AccountMetadata_Now()
-    accountMeta["flags"]["X"]["validUntil"] := stillNeeds ? nextReset : ""
+    accountMeta["flags"]["X"]["validUntil"] := stillNeeds ? earliestReset : ""
     return AccountMetadata_SaveAccount(instance, fileName, accountMeta)
+}
+
+AccountMetadata_ClearSpecialEventsEverywhere() {
+    changed := 0
+    accountDir := AccountMetadata_AccountDir()
+    if (FileExist(accountDir)) {
+        Loop, Files, %accountDir%\*.json, F
+        {
+            SplitPath, A_LoopFileName,,,, deviceAccount
+            if (deviceAccount = "")
+                continue
+            account := AccountMetadata_ReadAccountUnlocked(deviceAccount)
+            if (!IsObject(account["specialEvents"]))
+                continue
+            hasAny := false
+            for k, v in account["specialEvents"] {
+                hasAny := true
+                break
+            }
+            if (!hasAny)
+                continue
+            account["specialEvents"] := {}
+            AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+            changed++
+        }
+    }
+
+    hMutex := AccountMetadata_AcquireLock()
+    if (hMutex) {
+        store := AccountMetadata_ReadStoreUnlocked()
+        for key, account in store["accounts"] {
+            if (!IsObject(account["specialEvents"]))
+                continue
+            hasAny := false
+            for k, v in account["specialEvents"] {
+                hasAny := true
+                break
+            }
+            if (!hasAny)
+                continue
+            account["specialEvents"] := {}
+            store["accounts"][key] := account
+            changed++
+        }
+        AccountMetadata_WriteStoreUnlocked(store)
+        AccountMetadata_ReleaseLock(hMutex)
+    }
+    return changed
+}
+
+AccountMetadata_InvalidateEventInAccount(account, eventName, utcNow, clearLegacyDone := false) {
+    if (!IsObject(account) || !IsObject(account["specialEvents"]) || !account["specialEvents"].HasKey(eventName))
+        return false
+    prog := AccountMetadata_GetSpecialEventProgress(account, eventName)
+    changedAcc := false
+    if (prog["done"]) {
+        if (clearLegacyDone && prog["blockedBy"] = "") {
+            prog["done"] := 0
+            prog["nextCheckAt"] := utcNow
+            changedAcc := true
+        }
+    } else if (prog["nextCheckAt"] != "" && prog["nextCheckAt"] > utcNow) {
+        prog["nextCheckAt"] := utcNow
+        changedAcc := true
+    }
+    if (!changedAcc)
+        return false
+    account["specialEvents"][eventName] := prog
+    if (IsObject(account["flags"]) && account["flags"].HasKey("X") && IsObject(account["flags"]["X"])) {
+        account["flags"]["X"]["value"] := 0
+        account["flags"]["X"]["validUntil"] := ""
+    }
+    return true
+}
+
+AccountMetadata_InvalidateSpecialEventWait(eventName, clearLegacyDone := false) {
+    if (eventName = "")
+        return 0
+    changed := 0
+    utcNow := A_NowUTC
+    accountDir := AccountMetadata_AccountDir()
+    fileStems := []
+    if (FileExist(accountDir)) {
+        Loop, Files, %accountDir%\*.json, F
+        {
+            SplitPath, A_LoopFileName,,,, deviceAccount
+            if (deviceAccount != "")
+                fileStems.Push(deviceAccount)
+        }
+    }
+
+    totalFiles := fileStems.Length()
+    title := "Update Special Event"
+    showProgress := (totalFiles > 50)
+    if (showProgress)
+        Progress, M B1 FS10 ZH0 FM10 WM700 W480, Updating account schedules..., %title%, %title%
+
+    needle := """" . eventName . """"
+    For idx, deviceAccount in fileStems {
+        accPath := AccountMetadata_AccountPath(deviceAccount)
+        rawText := AccountMetadata_ReadUtf8(accPath)
+        if (InStr(rawText, needle)) {
+            account := AccountMetadata_ReadAccountUnlocked(deviceAccount)
+            if (AccountMetadata_InvalidateEventInAccount(account, eventName, utcNow, clearLegacyDone)) {
+                AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+                changed++
+            }
+        }
+        if (showProgress && (Mod(idx, 25) = 0 || idx = totalFiles)) {
+            pct := Round((idx * 95) / totalFiles)
+            Progress, %pct%, % "Updating account schedules (" . idx . "/" . totalFiles . ")...", %title%, %title%
+        }
+    }
+
+    hMutex := AccountMetadata_AcquireLock()
+    if (hMutex) {
+        store := AccountMetadata_ReadStoreUnlocked()
+        storeDirty := false
+        for key, account in store["accounts"] {
+            if (!AccountMetadata_InvalidateEventInAccount(account, eventName, utcNow, clearLegacyDone))
+                continue
+            store["accounts"][key] := account
+            storeDirty := true
+            changed++
+        }
+        if (storeDirty)
+            AccountMetadata_WriteStoreUnlocked(store)
+        AccountMetadata_ReleaseLock(hMutex)
+    }
+
+    if (showProgress) {
+        Progress, 100, Update complete, %title%, %title%
+        Sleep, 150
+        Progress, Off
+    }
+    return changed
+}
+
+AccountMetadata_ResetEventInAccount(account, eventName) {
+    if (!IsObject(account) || !IsObject(account["specialEvents"]) || !account["specialEvents"].HasKey(eventName))
+        return false
+    account["specialEvents"].Delete(eventName)
+    if (IsObject(account["flags"]) && account["flags"].HasKey("X") && IsObject(account["flags"]["X"])) {
+        account["flags"]["X"]["value"] := 0
+        account["flags"]["X"]["validUntil"] := ""
+    }
+    return true
+}
+
+AccountMetadata_ResetSpecialEventEverywhere(eventName) {
+    eventName := Trim(eventName)
+    if (eventName = "")
+        return 0
+    if (AccountMetadata_MigrationNeeded())
+        AccountMetadata_Ensure()
+
+    title := "Reset Event Claims"
+    helperPath := AccountMetadata_HelperPath()
+    if (FileExist(helperPath)) {
+        root := getScriptBaseFolder()
+        resultPath := root . "\Accounts\Saved\clear_flag_result.txt"
+        errorPath := root . "\Accounts\Saved\carddb_error.txt"
+        progressPath := root . "\Accounts\Saved\clear_flag_progress.txt"
+        FileDelete, %resultPath%
+        FileDelete, %errorPath%
+        FileDelete, %progressPath%
+
+        command := """" . helperPath . """ --root """ . root . """ clear-flag --flag ""X"" --event """ . eventName . """"
+        Progress, M B1 FS10 ZH0 FM10 WM700 W480, Starting reset..., %title%, %title%
+        Run, %command%,, Hide, helperPid
+        if (!ErrorLevel) {
+            lastPercent := 0
+            lastMessage := "Starting reset..."
+            Loop {
+                if (FileExist(progressPath)) {
+                    FileRead, progressText, %progressPath%
+                    progressText := Trim(progressText, "`r`n ")
+                    if (progressText != "") {
+                        parts := StrSplit(progressText, "|")
+                        if (parts.MaxIndex() >= 1)
+                            lastPercent := parts[1] + 0
+                        if (parts.MaxIndex() >= 2 && parts[2] != "")
+                            lastMessage := parts[2]
+                        Progress, %lastPercent%, %lastMessage%, %title%, %title%
+                    }
+                } else if (lastPercent < 5) {
+                    Progress, 5, Preparing reset..., %title%, %title%
+                }
+                Process, Exist, %helperPid%
+                if (!ErrorLevel)
+                    break
+                Sleep, 250
+            }
+
+            if (!FileExist(errorPath) && FileExist(resultPath)) {
+                Progress, 100, Reset complete, %title%, %title%
+                Sleep, 300
+                Progress, Off
+                FileRead, resultText, %resultPath%
+                resultText := Trim(resultText, "`r`n ")
+                return resultText = "" ? 0 : resultText + 0
+            }
+        }
+        Progress, Off
+        FileDelete, %errorPath%
+        FileDelete, %progressPath%
+    }
+
+    accountDir := AccountMetadata_AccountDir()
+    fileStems := []
+    if (FileExist(accountDir)) {
+        Loop, Files, %accountDir%\*.json, F
+        {
+            SplitPath, A_LoopFileName,,,, deviceAccount
+            if (deviceAccount != "")
+                fileStems.Push(deviceAccount)
+        }
+    }
+
+    changed := 0
+    totalFiles := fileStems.Length()
+    if (totalFiles > 0) {
+        Progress, M B1 FS10 ZH0 FM10 WM700 W480, Scanning account files..., %title%, %title%
+        For idx, deviceAccount in fileStems {
+            account := AccountMetadata_ReadAccountUnlocked(deviceAccount)
+            if (AccountMetadata_ResetEventInAccount(account, eventName)) {
+                AccountMetadata_WriteAccountUnlocked(deviceAccount, account)
+                changed++
+            }
+            if (Mod(idx, 25) = 0 || idx = totalFiles) {
+                pct := Round((idx * 90) / totalFiles)
+                Progress, %pct%, Resetting event claims..., %title%, %title%
+            }
+        }
+    }
+
+    hMutex := AccountMetadata_AcquireLock()
+    if (hMutex) {
+        store := AccountMetadata_ReadStoreUnlocked()
+        storeDirty := false
+        for key, account in store["accounts"] {
+            if (!AccountMetadata_ResetEventInAccount(account, eventName))
+                continue
+            store["accounts"][key] := account
+            storeDirty := true
+            changed++
+        }
+        if (storeDirty)
+            AccountMetadata_WriteStoreUnlocked(store)
+        AccountMetadata_ReleaseLock(hMutex)
+    }
+
+    if (totalFiles > 0) {
+        Progress, 100, Reset complete, %title%, %title%
+        Sleep, 300
+        Progress, Off
+    }
+    return changed
 }
 
 AccountMetadata_NewShinedust(value := -1, lastUpdatedAt := "0") {
@@ -617,6 +1082,21 @@ AccountMetadata_WriteAccountUnlocked(deviceAccount, account, pullsJsonOverride :
     if (FileExist(path)) {
         oldJson := AccountMetadata_ReadUtf8(path)
         if (pullsJsonOverride = "") {
+            metaKeyPos := RegExMatch(oldJson, """metadata""\s*:\s*\{")
+            metaBrace := metaKeyPos ? InStr(oldJson, "{", false, metaKeyPos) : 0
+            if (metaBrace > 0) {
+                metaBody := AccountMetadata_ExtractObjectBody(oldJson, metaBrace)
+                metaEnd := metaBrace + StrLen(metaBody) + 1
+                if (SubStr(oldJson, metaEnd, 1) = "}") {
+                    jsonText := SubStr(oldJson, 1, metaBrace - 1) . AccountMetadata_SerializeAccount(account) . SubStr(oldJson, metaEnd + 1)
+                    tempPath := path . ".tmp"
+                    if FileExist(tempPath)
+                        FileDelete, %tempPath%
+                    FileAppend, %jsonText%, %tempPath%, UTF-8-RAW
+                    FileMove, %tempPath%, %path%, 1
+                    return !ErrorLevel
+                }
+            }
             pullsJson := AccountMetadata_ExtractArrayValue(oldJson, "pulls")
             if (pullsJson = "")
                 pullsJson := "[]"
@@ -861,7 +1341,10 @@ AccountMetadata_ParseAccount(accountJson) {
             flagBody := AccountMetadata_ExtractObjectBody(flagsBody, flagBrace)
             if (flagBody != "") {
                 flagJson := "{" . flagBody . "}"
-                account["flags"][flag] := AccountMetadata_NewFlag(AccountMetadata_ParseBool(flagJson, "value"), AccountMetadata_ParseString(flagJson, "setAt"), AccountMetadata_ParseString(flagJson, "validUntil"))
+                flagObj := AccountMetadata_NewFlag(AccountMetadata_ParseBool(flagJson, "value"), AccountMetadata_ParseString(flagJson, "setAt"), AccountMetadata_ParseString(flagJson, "validUntil"))
+                if (AccountMetadata_ParseBool(flagJson, "cleared"))
+                    flagObj["cleared"] := 1
+                account["flags"][flag] := flagObj
             }
         }
     }
@@ -886,8 +1369,11 @@ AccountMetadata_ParseAccount(accountJson) {
             eventJson := "{" . eventBody . "}"
             claimCount := AccountMetadata_ParseNumber(eventJson, "claimCount", 0)
             lastClaimAt := AccountMetadata_ParseString(eventJson, "lastClaimAt", "")
-            if (claimCount > 0 || lastClaimAt != "")
-                account["specialEvents"][eventName] := AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt)
+            done := AccountMetadata_ParseBool(eventJson, "done", 0) ? 1 : 0
+            nextCheckAt := AccountMetadata_ParseString(eventJson, "nextCheckAt", "")
+            blockedBy := AccountMetadata_ParseString(eventJson, "blockedBy", "")
+            if (claimCount > 0 || lastClaimAt != "" || done || nextCheckAt != "" || blockedBy != "")
+                account["specialEvents"][eventName] := AccountMetadata_NewSpecialEventProgress(claimCount, lastClaimAt, done, nextCheckAt, blockedBy)
             pos := eventBrace + StrLen(eventBody) + 2
         }
     }
@@ -984,7 +1470,7 @@ AccountMetadata_SerializeAccount(account, indent := "") {
         if (!IsObject(flagObj))
             flagObj := AccountMetadata_NewFlag(0)
 
-        if (!flagObj["value"] && flagObj["setAt"] = "" && flagObj["validUntil"] = "")
+        if (!flagObj["value"] && flagObj["setAt"] = "" && flagObj["validUntil"] = "" && !flagObj["cleared"])
             continue
 
         if (!firstFlag)
@@ -997,6 +1483,8 @@ AccountMetadata_SerializeAccount(account, indent := "") {
             AccountMetadata_AppendJsonString(flagsJson, firstFlagField, "setAt", flagObj["setAt"], "")
         if (flagObj["validUntil"] != "")
             AccountMetadata_AppendJsonString(flagsJson, firstFlagField, "validUntil", flagObj["validUntil"], "")
+        if (!flagObj["value"] && flagObj["cleared"])
+            AccountMetadata_AppendJsonNumber(flagsJson, firstFlagField, "cleared", 1, "")
         flagsJson .= "}"
         firstFlag := false
     }
@@ -1018,6 +1506,13 @@ AccountMetadata_SerializeAccount(account, indent := "") {
             AccountMetadata_AppendJsonNumber(specialJson, firstSpecialField, "claimCount", progress["claimCount"] + 0, "")
         if (progress["lastClaimAt"] != "")
             AccountMetadata_AppendJsonString(specialJson, firstSpecialField, "lastClaimAt", progress["lastClaimAt"], "")
+        if (progress["done"]) {
+            AccountMetadata_AppendJsonBool(specialJson, firstSpecialField, "done", true, "")
+            if (progress["blockedBy"] != "")
+                AccountMetadata_AppendJsonString(specialJson, firstSpecialField, "blockedBy", progress["blockedBy"], "")
+        }
+        if (progress["nextCheckAt"] != "")
+            AccountMetadata_AppendJsonString(specialJson, firstSpecialField, "nextCheckAt", progress["nextCheckAt"], "")
         specialJson .= "}"
         firstSpecial := false
     }
@@ -1046,6 +1541,11 @@ AccountMetadata_AppendJsonString(ByRef json, ByRef firstField, key, value, inden
 AccountMetadata_AppendJsonNumber(ByRef json, ByRef firstField, key, value, indent) {
     AccountMetadata_AppendComma(json, firstField)
     json .= indent . """" . key . """: " . value
+}
+
+AccountMetadata_AppendJsonBool(ByRef json, ByRef firstField, key, value, indent) {
+    AccountMetadata_AppendComma(json, firstField)
+    json .= indent . """" . key . """: " . (value ? "true" : "false")
 }
 
 AccountMetadata_FindKey(ByRef store, instance, fileName, filePath := "", deviceAccount := "") {
@@ -1112,7 +1612,7 @@ AccountMetadata_EnsureAccount(ByRef store, instance, fileName, filePath := "", d
     return store["accounts"][key]
 }
 
-AccountMetadata_MergeAccount(baseAccount, patchAccount) {
+AccountMetadata_MergeAccount(baseAccount, patchAccount, preserveCleared := false) {
     if (!IsObject(baseAccount))
         baseAccount := AccountMetadata_NewAccount(patchAccount["instance"], patchAccount["fileName"])
 
@@ -1161,7 +1661,12 @@ AccountMetadata_MergeAccount(baseAccount, patchAccount) {
         patchFlag := patchAccount["flags"][flag]
         if (!IsObject(patchFlag))
             continue
-        if (patchFlag["value"] || patchFlag["setAt"] != "" || patchFlag["validUntil"] != "")
+        if (!patchFlag["value"] && patchFlag["cleared"]) {
+            clearedObj := AccountMetadata_NewFlag(0)
+            if (preserveCleared)
+                clearedObj["cleared"] := 1
+            baseAccount["flags"][flag] := clearedObj
+        } else if (patchFlag["value"] || patchFlag["setAt"] != "" || patchFlag["validUntil"] != "")
             baseAccount["flags"][flag] := patchFlag
         else if (!baseAccount["flags"].HasKey(flag))
             baseAccount["flags"][flag] := AccountMetadata_NewFlag(0)
@@ -1191,7 +1696,7 @@ AccountMetadata_SaveTempAccount(instance, fileName, account) {
     baseAccount := tempStore["accounts"].HasKey(key) ? tempStore["accounts"][key] : AccountMetadata_NewAccount(instance, fileName)
     account["instance"] := instance
     account["fileName"] := fileName
-    mergedAccount := AccountMetadata_MergeAccount(baseAccount, account)
+    mergedAccount := AccountMetadata_MergeAccount(baseAccount, account, false)
     newKey := mergedAccount["deviceAccount"] != "" ? AccountMetadata_DeviceKey(mergedAccount["deviceAccount"]) : AccountMetadata_Key(instance, fileName)
     if (key != newKey && tempStore["accounts"].HasKey(key))
         tempStore["accounts"].Delete(key)
@@ -1518,6 +2023,8 @@ AccountMetadata_SetFlag(instance, fileName, flag, value, validUntil := "") {
             account["flags"][flag]["setAt"] := value ? AccountMetadata_Now() : ""
         if (validUntil != "")
             account["flags"][flag]["validUntil"] := validUntil
+        if (!value)
+            account["flags"][flag]["cleared"] := 1
         return AccountMetadata_SaveTempAccount(instance, fileName, account)
     }
 
@@ -1534,8 +2041,12 @@ AccountMetadata_SetFlag(instance, fileName, flag, value, validUntil := "") {
     account["flags"][flag]["value"] := value ? 1 : 0
     if (oldValue != account["flags"][flag]["value"] || account["flags"][flag]["setAt"] = "")
         account["flags"][flag]["setAt"] := value ? AccountMetadata_Now() : ""
-    if (validUntil != "")
+    if (!value) {
+        account["flags"][flag]["setAt"] := ""
+        account["flags"][flag]["validUntil"] := ""
+    } else if (validUntil != "") {
         account["flags"][flag]["validUntil"] := validUntil
+    }
 
     key := account["deviceAccount"] != "" ? AccountMetadata_DeviceKey(account["deviceAccount"]) : AccountMetadata_Key(instance, fileName)
     store["accounts"][key] := account

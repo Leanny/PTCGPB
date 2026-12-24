@@ -51,6 +51,7 @@ loadAccount(favoritePackName := "") {
     session.get("missionDoneList")["specialMissionsDone"] := 0
     session.get("missionDoneList")["accountHasPackInTesting"] := 0
     session.get("missionDoneList")["receivedGiftDone"] := 0
+    session.set("forceReceiveGiftThisRun", 0)
 
     if (session.get("stopToggle")) {
         CreateStatusMessage("Stopping...",,,, false)
@@ -106,7 +107,7 @@ loadAccount(favoritePackName := "") {
 
                     ; Reserve FI only when this account is using its one-time force
                     ; override. FI=1 accounts may still enter through normal gates.
-                    forceClaimNeeded := botConfig.get("forceInjectAccounts") && !AccountEligibility_FlagIsSet(accountMeta, "FI")
+                    forceClaimNeeded := InStr(botConfig.get("deleteMethod"), "Inject") && botConfig.get("forceInjectAccounts") && !AccountEligibility_FlagIsSet(accountMeta, "FI")
                     if (forceClaimNeeded && !AccountMetadata_TryClaimForceInject(session.get("scriptName"), currentFile, testFile)) {
                         skippedIndexes[A_Index] := true
                         skippedCount++
@@ -276,7 +277,8 @@ MarkAccountAsUsed() {
 MarkAccountAsClaimed() {
     global session
 
-    if (!session.get("currentLoadedAccountIndex") || !session.get("accountFileName")) {
+    accName := Trim(session.get("accountFileName"))
+    if (!accName) {
         LogWarn("MarkAccountAsClaimed called but no current account tracked")
         return
     }
@@ -284,15 +286,21 @@ MarkAccountAsClaimed() {
     saveDir := A_ScriptDir "\..\Accounts\Saved\" . session.get("scriptName")
     outputTxt := saveDir . "\list_current.txt"
 
-    ; Remove the account from list_current.txt (so this session doesn't reprocess it)
+    ; Remove the account from list_current.txt by filename (so mid-run refreshes cannot delete the wrong row)
     if FileExist(outputTxt) {
         FileRead, fileContent, %outputTxt%
         fileLines := StrSplit(fileContent, "`n", "`r")
 
         newListContent := ""
+        removed := false
         Loop, % fileLines.MaxIndex() {
-            if (A_Index != session.get("currentLoadedAccountIndex"))
-                newListContent .= fileLines[A_Index] "`r`n"
+            line := fileLines[A_Index]
+            if (!removed && Trim(line) = accName) {
+                removed := true
+                continue
+            }
+            if (line != "")
+                newListContent .= line "`r`n"
         }
 
         FileDelete, %outputTxt%
@@ -606,6 +614,7 @@ getMetaData() {
     session.get("missionDoneList")["specialMissionsDone"] := 0
     session.get("missionDoneList")["accountHasPackInTesting"] := 0
     session.get("missionDoneList")["receivedGiftDone"] := 0
+    session.set("forceReceiveGiftThisRun", 0)
 
     saveDir := A_ScriptDir "\..\Accounts\Saved\" . session.get("scriptName")
     accountPath := saveDir . "\" . session.get("accountFileName")
@@ -632,6 +641,8 @@ getMetaData() {
         }
         if(validUntil != "" && A_Now >= validUntil) {
             session.get("missionDoneList")["accountHasPackInTesting"] := 0
+            accountMeta["flags"]["T"] := AccountMetadata_NewFlag(0)
+            accountMeta["flags"]["T"]["cleared"] := 1
             setMetaData()
         }
     }
@@ -663,6 +674,10 @@ setMetaData() {
         accountMeta["flags"][flag]["value"] := value ? 1 : 0
         if (oldValue != accountMeta["flags"][flag]["value"])
             accountMeta["flags"][flag]["setAt"] := value ? AccountMetadata_Now() : ""
+        if (oldValue && !value)
+            accountMeta["flags"][flag]["cleared"] := 1
+        else if (value && accountMeta["flags"][flag].HasKey("cleared"))
+            accountMeta["flags"][flag].Delete("cleared")
         if (flag = "T" && value && accountMeta["flags"][flag]["setAt"] != "") {
             validUntil := accountMeta["flags"][flag]["setAt"]
             validUntil += 5, Days
@@ -826,18 +841,32 @@ AccountEligibility_FlagIsSet(accountMeta, flag) {
     return flagObj["value"] ? true : false
 }
 
-; True when at least one active .sevt event needs a game-day advance
-; (new game day and claimCount still below ClaimSteps). Claim UI / gift
-; filtering happens inside ClaimSpecialMissionRewards via ClaimDays/GiftDays.
+; True when at least one active .sevt event is ready for a special mission check/claim.
 AccountEligibility_NeedsSpecialMissionClaim(accountMeta) {
     activeEvents := SpecialEvent_ListActiveEventInfos()
     eventCount := activeEvents.MaxIndex()
     if (eventCount = "" || eventCount < 1)
         return false
 
+    utcNow := A_NowUTC
     Loop, % eventCount {
         info := activeEvents[A_Index]
         progress := AccountMetadata_GetSpecialEventProgress(accountMeta, info["eventName"])
+        if (progress["done"]) {
+            if (info["isModern"] && AccountMetadata_IsBlockedByUnlocked(progress["blockedBy"], info, "", accountMeta))
+                return true
+            continue
+        }
+        if (progress["nextCheckAt"] != "") {
+            if (utcNow < progress["nextCheckAt"])
+                continue
+            return true
+        }
+        if (info["isModern"]) {
+            if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
+                continue
+            return true
+        }
         if (progress["claimCount"] >= info["claimSteps"])
             continue
         if (SpecialEvent_IsSameGameDay(progress["lastClaimAt"], "", info["expiryTime"]))
@@ -931,7 +960,7 @@ AccountEligibility_IsEligible(instance, fileName, filePath, accountMeta := "") {
 
     ; An unused FI slot overrides normal gates once. A consumed FI slot falls
     ; through so daily and per-event eligibility can still schedule the account.
-    if (botConfig.get("forceInjectAccounts") && !AccountEligibility_FlagIsSet(accountMeta, "FI"))
+    if (InStr(method, "Inject") && botConfig.get("forceInjectAccounts") && !AccountEligibility_FlagIsSet(accountMeta, "FI"))
         return true
 
     if (method = "Inject Rewards")
@@ -996,6 +1025,27 @@ UpdateSavedXml(xmlPath) {
 
 }
 
+AccountManager_CarddbSupportsClaimSpecialPack(helperPath) {
+    static cachedPath := "", cachedSupported := false
+    if (helperPath = "" || !FileExist(helperPath))
+        return false
+    if (helperPath = cachedPath)
+        return cachedSupported
+
+    tmpOut := A_Temp . "\carddb_help_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
+    FileDelete, %tmpOut%
+    cmd := """" . helperPath . """ schedule-accounts --help > """ . tmpOut . """ 2>&1"
+    RunWait, %A_ComSpec% /c "%cmd%",, Hide UseErrorLevel
+    outText := ""
+    if (FileExist(tmpOut)) {
+        FileRead, outText, *P65001 %tmpOut%
+        FileDelete, %tmpOut%
+    }
+    cachedPath := helperPath
+    cachedSupported := (InStr(outText, "--claim-special-pack") > 0)
+    return cachedSupported
+}
+
 ;-------------------------------------------------------------------------------
 ; CreateAccountList - Create account queue list for injection
 ; Note: This is a large function (300+ lines) included in full for completeness
@@ -1016,11 +1066,6 @@ CreateAccountList(instance) {
     ; Check if we need to regenerate the lists
     needRegeneration := false
     forceRegeneration := false
-
-    ; Rename Account must rescan all XMLs (including used) whenever the queue is built.
-    ; Do not set forceRegeneration — that passes --force-clear-used and wipes used_accounts.txt.
-    if (botConfig.get("deleteMethod") = "Rename Account" || botConfig.get("deleteMethod") = "Claim Shop Packs" || botConfig.get("deleteMethod") = "Battle Tutorial")
-        needRegeneration := true
 
     ; First check: Do list files exist and are they not empty?
     if (!FileExist(outputTxt) || !FileExist(outputTxt_current)) {
@@ -1091,6 +1136,8 @@ CreateAccountList(instance) {
         command .= " --ocr-shinedust"
     if (botConfig.get("s4tEnabled"))
         command .= " --s4t-enabled"
+    if (botConfig.get("claimSpecialPack") && AccountManager_CarddbSupportsClaimSpecialPack(helperPath))
+        command .= " --claim-special-pack"
     if (botConfig.get("spendHourGlass"))
         command .= " --spend-hourglass"
     if (botConfig.get("forceInjectAccounts") && InStr(botConfig.get("deleteMethod"), "Inject"))

@@ -95,10 +95,11 @@ CreateStatusMessage(Message, GuiName := "StatusMessage", X := 0, Y := 565, debug
             sy := wy + wh - 2
 
             Gui, SendFriendStatus:New, +Owner%g_mumuHwnd% -AlwaysOnTop +ToolWindow -Caption -DPIScale +LastFound
-            Gui, SendFriendStatus:Margin, 2, 2
-            Gui, SendFriendStatus:Color, 1c1c1c
-            Gui, SendFriendStatus:Font, s8 cWhite Norm, Segoe UI
-            Gui, SendFriendStatus:Add, Text, hwndstatusTextHwnd w%guiWidth% h%guiHeight% Center, %Message%
+            Gui, SendFriendStatus:Margin, 0, 0
+            Gui, SendFriendStatus:Color, 0B0C0E
+            Gui, SendFriendStatus:Add, Progress, x0 y0 w275 h1 Background22262E c22262E Disabled, 100
+            Gui, SendFriendStatus:Font, s8 cE7ECEF Norm, Segoe UI
+            Gui, SendFriendStatus:Add, Text, hwndstatusTextHwnd x8 y1 w259 h28 Center +0x200 +0x80 BackgroundTrans, %Message%
             statusHwnd := WinExist()
 
             DllCall("SetWindowPos", "Ptr", statusHwnd, "Ptr", 1

@@ -540,7 +540,7 @@ AddFriends(renew := false, getFC := false) {
 ;-------------------------------------------------------------------------------
 ; RemoveFriends - Remove all friends from account
 ;-------------------------------------------------------------------------------
-RemoveFriends() {
+RemoveFriends(allowStopExit := true) {
     prof := Prof_Scope(A_ThisFunc)
     global botConfig, session, interceptProc, DeadCheck
 
@@ -773,7 +773,7 @@ RemoveFriends() {
     LogDebug("RemoveFriends cleanup state cleared | account=" . cleanupAccount . " | processed=" . friendsProcessed)
     CreateStatusMessage("Friends removed successfully!",,,, false)
 
-    if(session.get("stopToggle")) {
+    if(allowStopExit && session.get("stopToggle")) {
         CreateStatusMessage("Stopping...",,,, false)
         ExitApp
     }

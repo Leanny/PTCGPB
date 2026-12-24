@@ -1,5 +1,5 @@
 use anyhow::{Context, Result};
-use chrono::{DateTime, Duration, Local, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDateTime, TimeZone, Utc};
 use clap::{Parser, Subcommand};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -58,6 +58,8 @@ enum Command {
         #[arg(long, default_value_t = false)]
         s4t_enabled: bool,
         #[arg(long, default_value_t = false)]
+        claim_special_pack: bool,
+        #[arg(long, default_value_t = false)]
         spend_hourglass: bool,
         #[arg(long, default_value_t = false)]
         force_inject: bool,
@@ -86,6 +88,8 @@ enum Command {
         #[arg(long, default_value_t = false)]
         s4t_enabled: bool,
         #[arg(long, default_value_t = false)]
+        claim_special_pack: bool,
+        #[arg(long, default_value_t = false)]
         spend_hourglass: bool,
         #[arg(long, default_value_t = false)]
         force_inject: bool,
@@ -105,6 +109,8 @@ enum Command {
     ClearFlag {
         #[arg(long)]
         flag: String,
+        #[arg(long)]
+        event: Option<String>,
     },
     ClearPullHistory,
     ImportHistory {
@@ -272,6 +278,7 @@ fn run(cli: Cli) -> Result<()> {
             receive_gift,
             ocr_shinedust,
             s4t_enabled,
+            claim_special_pack,
             spend_hourglass,
             force_inject,
             force_clear_used,
@@ -288,6 +295,7 @@ fn run(cli: Cli) -> Result<()> {
                 receive_gift,
                 ocr_shinedust,
                 s4t_enabled,
+                claim_special_pack,
                 spend_hourglass,
                 force_inject,
                 force_clear_used,
@@ -304,6 +312,7 @@ fn run(cli: Cli) -> Result<()> {
             receive_gift,
             ocr_shinedust,
             s4t_enabled,
+            claim_special_pack,
             spend_hourglass,
             force_inject,
         } => balance_xmls(
@@ -320,6 +329,7 @@ fn run(cli: Cli) -> Result<()> {
                 receive_gift,
                 ocr_shinedust,
                 s4t_enabled,
+                claim_special_pack,
                 spend_hourglass,
                 force_inject,
                 force_clear_used: false,
@@ -332,7 +342,7 @@ fn run(cli: Cli) -> Result<()> {
             key,
             output,
         } => extract_metadata(&cli.root, device_account, instance, file_name, key, &output),
-        Command::ClearFlag { flag } => clear_flag(&cli.root, &flag),
+        Command::ClearFlag { flag, event } => clear_flag(&cli.root, &flag, event.as_deref()),
         Command::ClearPullHistory => clear_pull_history(&cli.root),
         Command::ImportHistory {
             device_account,
@@ -2367,7 +2377,21 @@ fn merge_flags(base_obj: &mut Map<String, Value>, patch_flags: &Value) {
     let flags_obj = flags.as_object_mut().expect("flags object");
 
     for (flag, patch_flag) in patch_flags {
-        if flag_is_meaningful(patch_flag) {
+        let is_cleared = patch_flag
+            .get("cleared")
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+            != 0
+            || patch_flag
+                .get("cleared")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+        if is_cleared {
+            flags_obj.insert(
+                flag.clone(),
+                json!({ "value": 0, "setAt": "", "validUntil": "" }),
+            );
+        } else if flag_is_meaningful(patch_flag) {
             flags_obj.insert(flag.clone(), patch_flag.clone());
         } else {
             flags_obj
@@ -2448,7 +2472,9 @@ struct ScheduleOptions {
     claim_special_missions: bool,
     receive_gift: bool,
     ocr_shinedust: bool,
+    #[allow(dead_code)]
     s4t_enabled: bool,
+    claim_special_pack: bool,
     spend_hourglass: bool,
     force_inject: bool,
     force_clear_used: bool,
@@ -2477,6 +2503,14 @@ struct ActiveSpecialEvent {
     name: String,
     claim_steps: i64,
     expiry_time: String,
+    is_modern: bool,
+    #[allow(dead_code)]
+    is_permanent: bool,
+    auto_wonder_pick: bool,
+    auto_send_thanks: bool,
+    auto_battle: bool,
+    auto_wishlist: bool,
+    auto_accessories: bool,
 }
 
 fn parse_local(timestamp: &str) -> Option<DateTime<Local>> {
@@ -2485,7 +2519,7 @@ fn parse_local(timestamp: &str) -> Option<DateTime<Local>> {
     }
     NaiveDateTime::parse_from_str(timestamp, "%Y%m%d%H%M%S")
         .ok()
-        .and_then(|dt| Local.from_local_datetime(&dt).single())
+        .and_then(|dt| Local.from_local_datetime(&dt).earliest())
 }
 
 fn hours_since(timestamp: &str) -> i64 {
@@ -2683,12 +2717,85 @@ fn special_event_last_claim_at<'a>(account: &'a Value, event_name: &str) -> &'a 
         .unwrap_or("")
 }
 
-fn needs_special_mission_claim(account: &Value, active_events: &[ActiveSpecialEvent]) -> bool {
+fn special_event_done(account: &Value, event_name: &str) -> bool {
+    let Some(val) = special_event_progress(account, event_name).and_then(|progress| progress.get("done")) else {
+        return false;
+    };
+    val.as_bool()
+        .or_else(|| val.as_i64().map(|n| n != 0))
+        .unwrap_or(false)
+}
+
+fn special_event_next_check_at<'a>(account: &'a Value, event_name: &str) -> &'a str {
+    special_event_progress(account, event_name)
+        .and_then(|progress| progress.get("nextCheckAt"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+fn special_event_blocked_by<'a>(account: &'a Value, event_name: &str) -> &'a str {
+    special_event_progress(account, event_name)
+        .and_then(|progress| progress.get("blockedBy"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+fn blocked_by_unlocked(
+    account: &Value,
+    blocked_by: &str,
+    options: &ScheduleOptions,
+    event: &ActiveSpecialEvent,
+) -> bool {
+    if blocked_by.is_empty() {
+        return false;
+    }
+    let wp_on = options.delete_method != "Create Bots (13P)"
+        && (options.wonderpick_for_event_missions || event.auto_wonder_pick);
+    let thanks_on = options.delete_method != "Create Bots (13P)" && event.auto_send_thanks;
+    let battle_on =
+        options.delete_method != "Create Bots (13P)" && event.auto_battle && flag_value(account, "BT");
+    let wishlist_on = options.delete_method != "Create Bots (13P)" && event.auto_wishlist;
+    let acc_on =
+        options.delete_method != "Create Bots (13P)" && event.auto_accessories && flag_value(account, "BT");
+    let pack_on = matches!(
+        options.delete_method.as_str(),
+        "Inject 13P+" | "Inject Wonderpick 96P+"
+    );
+    let friend_on = options.delete_method == "Inject Wonderpick 96P+";
+    (wp_on && blocked_by.contains('W'))
+        || (thanks_on && blocked_by.contains('T'))
+        || (battle_on && blocked_by.contains('B'))
+        || (wishlist_on && blocked_by.contains('L'))
+        || (acc_on && blocked_by.contains('A'))
+        || (pack_on && blocked_by.contains('P'))
+        || (friend_on && blocked_by.contains('F'))
+}
+
+fn needs_special_mission_claim(
+    account: &Value,
+    options: &ScheduleOptions,
+    active_events: &[ActiveSpecialEvent],
+) -> bool {
     if active_events.is_empty() {
         return false;
     }
 
+    let now_utc = Utc::now().format("%Y%m%d%H%M%S").to_string();
     active_events.iter().any(|event| {
+        if special_event_done(account, &event.name) {
+            return event.is_modern
+                && blocked_by_unlocked(account, special_event_blocked_by(account, &event.name), options, event);
+        }
+        let next_check = special_event_next_check_at(account, &event.name);
+        if !next_check.is_empty() {
+            return now_utc.as_str() >= next_check;
+        }
+        if event.is_modern {
+            return !special_event_is_same_game_day(
+                special_event_last_claim_at(account, &event.name),
+                &event.expiry_time,
+            );
+        }
         special_event_claim_count(account, &event.name) < event.claim_steps
             && !special_event_is_same_game_day(
                 special_event_last_claim_at(account, &event.name),
@@ -2698,13 +2805,29 @@ fn needs_special_mission_claim(account: &Value, active_events: &[ActiveSpecialEv
 }
 
 fn parse_special_event_file(path: &Path) -> Option<ActiveSpecialEvent> {
-    let content = fs::read_to_string(path).ok()?;
+    let raw = fs::read(path).ok()?;
+    let content = if raw.len() >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
+        let words: Vec<u16> = raw[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&words)
+    } else {
+        String::from_utf8_lossy(&raw).into_owned()
+    };
     let mut in_target_info = false;
     let mut event_name = String::new();
     let mut expiry_date = String::new();
     let mut expiry_time = String::new();
     let mut claim_steps = None;
     let mut max_claims = None;
+    let mut is_modern = false;
+    let mut is_permanent = false;
+    let mut auto_wonder_pick = false;
+    let mut auto_send_thanks = false;
+    let mut auto_battle = false;
+    let mut auto_wishlist = false;
+    let mut auto_accessories = false;
 
     for raw_line in content.lines() {
         let line = raw_line.trim().trim_start_matches('\u{feff}');
@@ -2730,17 +2853,40 @@ fn parse_special_event_file(path: &Path) -> Option<ActiveSpecialEvent> {
             claim_steps = value.parse::<i64>().ok();
         } else if key.eq_ignore_ascii_case("MaxClaims") {
             max_claims = value.parse::<i64>().ok();
+        } else if key.eq_ignore_ascii_case("IsPermanent") {
+            is_permanent = value.parse::<i64>().is_ok_and(|v| v != 0);
+        } else if key.eq_ignore_ascii_case("AutoWonderPick") {
+            auto_wonder_pick = value.parse::<i64>().is_ok_and(|v| v != 0);
+        } else if key.eq_ignore_ascii_case("AutoSendThanks") {
+            auto_send_thanks = value.parse::<i64>().is_ok_and(|v| v != 0);
+        } else if key.eq_ignore_ascii_case("AutoBattle") {
+            auto_battle = value.parse::<i64>().is_ok_and(|v| v != 0);
+        } else if key.eq_ignore_ascii_case("AutoWishlist") {
+            auto_wishlist = value.parse::<i64>().is_ok_and(|v| v != 0);
+        } else if key.eq_ignore_ascii_case("AutoAccessories") {
+            auto_accessories = value.parse::<i64>().is_ok_and(|v| v != 0);
+        } else if (key.eq_ignore_ascii_case("MasterGroupId")
+            || key.eq_ignore_ascii_case("MissionGroupId"))
+            && !value.is_empty()
+        {
+            is_modern = true;
         }
     }
 
-    if event_name.is_empty() || expiry_date.len() != 8 || expiry_time.len() != 6 {
+    if expiry_time.is_empty() {
+        expiry_time = "055959".to_owned();
+    }
+    let treat_permanent = is_permanent || (is_modern && expiry_date.is_empty());
+    if event_name.is_empty() || expiry_time.len() != 6 || (!treat_permanent && expiry_date.len() != 8) {
         return None;
     }
-    let expiry =
-        NaiveDateTime::parse_from_str(&format!("{expiry_date}{expiry_time}"), "%Y%m%d%H%M%S")
-            .ok()?;
-    if Utc::now().naive_utc() > expiry - Duration::minutes(5) {
-        return None;
+    if !treat_permanent {
+        let expiry =
+            NaiveDateTime::parse_from_str(&format!("{expiry_date}{expiry_time}"), "%Y%m%d%H%M%S")
+                .ok()?;
+        if Utc::now().naive_utc() > expiry - Duration::minutes(5) {
+            return None;
+        }
     }
 
     Some(ActiveSpecialEvent {
@@ -2750,6 +2896,13 @@ fn parse_special_event_file(path: &Path) -> Option<ActiveSpecialEvent> {
             .filter(|steps| *steps >= 1)
             .unwrap_or(1),
         expiry_time,
+        is_modern,
+        is_permanent: treat_permanent,
+        auto_wonder_pick,
+        auto_send_thanks,
+        auto_battle,
+        auto_wishlist,
+        auto_accessories,
     })
 }
 
@@ -2770,18 +2923,42 @@ fn active_special_events(root: &Path) -> Vec<ActiveSpecialEvent> {
         .collect()
 }
 
+fn last_special_pack_reset_utc(now: DateTime<Utc>) -> DateTime<Utc> {
+    let today = now.date_naive();
+    let days_since_sat = i64::from((today.weekday().num_days_from_sunday() + 1) % 7);
+    let reset_naive = (today - Duration::days(days_since_sat))
+        .and_hms_opt(1, 0, 0)
+        .expect("valid reset time");
+    let mut reset = Utc.from_utc_datetime(&reset_naive);
+    if now < reset {
+        reset -= Duration::days(7);
+    }
+    reset
+}
+
+fn special_pack_available(account: &Value) -> bool {
+    let last = field_str(account, "lastSpecialPackPulled");
+    if last.is_empty() || last == "0" {
+        return true;
+    }
+    timestamp_to_utc(last)
+        .map(|dt| dt < last_special_pack_reset_utc(Utc::now()))
+        .unwrap_or(true)
+}
+
 fn inject_rewards_eligible(
     account: &Value,
     options: &ScheduleOptions,
     active_events: &[ActiveSpecialEvent],
 ) -> bool {
-    let do_shinedust = options.ocr_shinedust && options.s4t_enabled;
+    let do_shinedust = options.ocr_shinedust;
 
     if !options.wonderpick_for_event_missions
         && !options.claim_daily_mission
         && !options.claim_special_missions
         && !options.receive_gift
         && !do_shinedust
+        && !options.claim_special_pack
     {
         return !was_after_daily_reset(field_str(account, "lastLoggedIn"));
     }
@@ -2789,9 +2966,11 @@ fn inject_rewards_eligible(
     (options.wonderpick_for_event_missions && flag_is_expired(account, "W", 24))
         || (options.claim_daily_mission
             && !was_after_daily_reset(field_str(account, "lastLoggedIn")))
-        || (options.claim_special_missions && needs_special_mission_claim(account, active_events))
+        || (options.claim_special_missions
+            && needs_special_mission_claim(account, options, active_events))
         || (options.receive_gift && !flag_value(account, "R"))
         || (do_shinedust && hours_since(shinedust_updated_at(account)) >= 24)
+        || (options.claim_special_pack && special_pack_available(account))
 }
 
 fn inject_pack_eligible(account: &Value, options: &ScheduleOptions) -> bool {
@@ -3771,8 +3950,9 @@ fn lock_and_load_for_bulk(
     }
 }
 
-fn clear_flag(root: &Path, flag: &str) -> Result<()> {
+fn clear_flag(root: &Path, flag: &str, event: Option<&str>) -> Result<()> {
     let dir = account_files_dir(root);
+    let event_filter = event.map(str::trim).filter(|s| !s.is_empty());
     let mut changed = 0usize;
     let mut failed = 0usize;
 
@@ -3808,24 +3988,45 @@ fn clear_flag(root: &Path, flag: &str) -> Result<()> {
             };
 
             let mut account_changed = false;
-            if let Some(flags) = metadata.get_mut("flags").and_then(Value::as_object_mut) {
-                let active = flags
-                    .get(flag)
-                    .and_then(|value| value.get("value"))
-                    .map(|value| value.as_bool().unwrap_or(false) || value.as_i64().unwrap_or(0) != 0)
-                    .unwrap_or(false);
-
-                if active {
-                    flags.remove(flag);
-                    if flags.is_empty() {
-                        metadata.remove("flags");
+            if let Some(ev_name) = event_filter.filter(|_| flag == "X") {
+                if let Some(special_events) =
+                    metadata.get_mut("specialEvents").and_then(Value::as_object_mut)
+                {
+                    if special_events.remove(ev_name).is_some() {
+                        if special_events.is_empty() {
+                            metadata.remove("specialEvents");
+                        }
+                        if let Some(flags) = metadata.get_mut("flags").and_then(Value::as_object_mut)
+                        {
+                            if flags.remove("X").is_some() && flags.is_empty() {
+                                metadata.remove("flags");
+                            }
+                        }
+                        account_changed = true;
                     }
+                }
+            } else {
+                if let Some(flags) = metadata.get_mut("flags").and_then(Value::as_object_mut) {
+                    let active = flags
+                        .get(flag)
+                        .and_then(|value| value.get("value"))
+                        .map(|value| {
+                            value.as_bool().unwrap_or(false) || value.as_i64().unwrap_or(0) != 0
+                        })
+                        .unwrap_or(false);
+
+                    if active {
+                        flags.remove(flag);
+                        if flags.is_empty() {
+                            metadata.remove("flags");
+                        }
+                        account_changed = true;
+                    }
+                }
+
+                if flag == "X" && metadata.remove("specialEvents").is_some() {
                     account_changed = true;
                 }
-            }
-
-            if flag == "X" && metadata.remove("specialEvents").is_some() {
-                account_changed = true;
             }
 
             if account_changed {
@@ -3950,7 +4151,7 @@ fn parse_pull_timestamp(timestamp: &str) -> Option<DateTime<Utc>> {
         if timestamp.len() == 14 {
             return NaiveDateTime::parse_from_str(timestamp, "%Y%m%d%H%M%S")
                 .ok()
-                .and_then(|dt| Local.from_local_datetime(&dt).single())
+                .and_then(|dt| Local.from_local_datetime(&dt).earliest())
                 .map(|dt| dt.with_timezone(&Utc));
         }
         if let Ok(seconds) = timestamp.parse::<i64>() {
@@ -3964,7 +4165,7 @@ fn parse_pull_timestamp(timestamp: &str) -> Option<DateTime<Utc>> {
 
     NaiveDateTime::parse_from_str(timestamp, "%Y-%m-%d %H:%M:%S")
         .ok()
-        .and_then(|dt| Local.from_local_datetime(&dt).single())
+        .and_then(|dt| Local.from_local_datetime(&dt).earliest())
         .map(|dt| dt.with_timezone(&Utc))
 }
 
@@ -4831,6 +5032,7 @@ mod tests {
                 receive_gift: false,
                 ocr_shinedust: false,
                 s4t_enabled: false,
+                claim_special_pack: false,
                 spend_hourglass: false,
                 force_inject: false,
                 force_clear_used: false,
@@ -4865,6 +5067,7 @@ mod tests {
             receive_gift: false,
             ocr_shinedust: false,
             s4t_enabled: false,
+            claim_special_pack: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -4906,6 +5109,7 @@ mod tests {
             receive_gift: false,
             ocr_shinedust: false,
             s4t_enabled: false,
+            claim_special_pack: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -4938,6 +5142,7 @@ mod tests {
             receive_gift: false,
             ocr_shinedust: false,
             s4t_enabled: false,
+            claim_special_pack: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -4947,11 +5152,25 @@ mod tests {
                 name: "completed-event".to_owned(),
                 claim_steps: 1,
                 expiry_time: "055959".to_owned(),
+                is_modern: false,
+                is_permanent: false,
+                auto_wonder_pick: false,
+                auto_send_thanks: false,
+                auto_battle: false,
+                auto_wishlist: false,
+                auto_accessories: false,
             },
             ActiveSpecialEvent {
                 name: "new-event".to_owned(),
                 claim_steps: 1,
                 expiry_time: "055959".to_owned(),
+                is_modern: false,
+                is_permanent: false,
+                auto_wonder_pick: false,
+                auto_send_thanks: false,
+                auto_battle: false,
+                auto_wishlist: false,
+                auto_accessories: false,
             },
         ];
 
@@ -4989,6 +5208,7 @@ mod tests {
             receive_gift: false,
             ocr_shinedust: false,
             s4t_enabled: false,
+            claim_special_pack: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -4997,6 +5217,13 @@ mod tests {
             name: "multi-day".to_owned(),
             claim_steps: 2,
             expiry_time: "055959".to_owned(),
+            is_modern: false,
+            is_permanent: false,
+            auto_wonder_pick: false,
+            auto_send_thanks: false,
+            auto_battle: false,
+            auto_wishlist: false,
+            auto_accessories: false,
         }];
         let claimed_today = json!({
             "flags": { "X": new_flag(1, &now, "") },
@@ -5016,6 +5243,176 @@ mod tests {
         assert!(!eligible(&completed, &options, &events));
     }
 
+    #[test]
+    fn inject_rewards_supports_modern_done_and_next_check_at() {
+        let old_claim = (Local::now() - Duration::days(2))
+            .format("%Y%m%d%H%M%S")
+            .to_string();
+        let future_utc = (Utc::now() + Duration::hours(6))
+            .format("%Y%m%d%H%M%S")
+            .to_string();
+        let past_utc = (Utc::now() - Duration::hours(1))
+            .format("%Y%m%d%H%M%S")
+            .to_string();
+        let options = ScheduleOptions {
+            instance: "1".to_owned(),
+            delete_method: "Inject Rewards".to_owned(),
+            sort_method: "ModifiedAsc".to_owned(),
+            inject_wonderpick_min_packs: 96,
+            wonderpick_for_event_missions: false,
+            claim_daily_mission: false,
+            claim_special_missions: true,
+            receive_gift: false,
+            ocr_shinedust: false,
+            s4t_enabled: false,
+            claim_special_pack: false,
+            spend_hourglass: false,
+            force_inject: false,
+            force_clear_used: false,
+        };
+        let events = vec![ActiveSpecialEvent {
+            name: "modern-ev".to_owned(),
+            claim_steps: 1,
+            expiry_time: "055959".to_owned(),
+            is_modern: true,
+            is_permanent: false,
+            auto_wonder_pick: false,
+            auto_send_thanks: false,
+            auto_battle: false,
+            auto_wishlist: false,
+            auto_accessories: false,
+        }];
+
+        let done_acc = json!({
+            "specialEvents": { "modern-ev": { "claimCount": 1, "lastClaimAt": old_claim, "done": true } }
+        });
+        assert!(!eligible(&done_acc, &options, &events));
+
+        let wait_acc = json!({
+            "specialEvents": { "modern-ev": { "claimCount": 0, "done": false, "nextCheckAt": future_utc } }
+        });
+        assert!(!eligible(&wait_acc, &options, &events));
+
+        let ready_acc = json!({
+            "specialEvents": { "modern-ev": { "claimCount": 1, "lastClaimAt": old_claim, "nextCheckAt": past_utc } }
+        });
+        assert!(eligible(&ready_acc, &options, &events));
+
+        let stale_count_acc = json!({
+            "specialEvents": { "modern-ev": { "claimCount": 9, "lastClaimAt": old_claim } }
+        });
+        assert!(eligible(&stale_count_acc, &options, &events));
+    }
+
+    #[test]
+    fn inject_rewards_unlocks_blocked_by_capabilities() {
+        let mut options = ScheduleOptions {
+            instance: "1".to_owned(),
+            delete_method: "Inject Rewards".to_owned(),
+            sort_method: "ModifiedAsc".to_owned(),
+            inject_wonderpick_min_packs: 96,
+            wonderpick_for_event_missions: false,
+            claim_daily_mission: false,
+            claim_special_missions: true,
+            receive_gift: false,
+            ocr_shinedust: false,
+            s4t_enabled: false,
+            claim_special_pack: false,
+            spend_hourglass: false,
+            force_inject: false,
+            force_clear_used: false,
+        };
+        let mut events = vec![ActiveSpecialEvent {
+            name: "modern-ev".to_owned(),
+            claim_steps: 1,
+            expiry_time: "055959".to_owned(),
+            is_modern: true,
+            is_permanent: false,
+            auto_wonder_pick: false,
+            auto_send_thanks: false,
+            auto_battle: false,
+            auto_wishlist: false,
+            auto_accessories: false,
+        }];
+
+        let no_block = json!({ "specialEvents": { "modern-ev": { "done": true } } });
+        let blocked_w = json!({ "specialEvents": { "modern-ev": { "done": true, "blockedBy": "W" } } });
+        let blocked_t = json!({ "specialEvents": { "modern-ev": { "done": true, "blockedBy": "T" } } });
+        let blocked_p = json!({ "specialEvents": { "modern-ev": { "done": true, "blockedBy": "P" } } });
+        let blocked_f = json!({ "specialEvents": { "modern-ev": { "done": true, "blockedBy": "F" } } });
+        let blocked_wp = json!({ "specialEvents": { "modern-ev": { "done": true, "blockedBy": "WP" } } });
+
+        assert!(!needs_special_mission_claim(&no_block, &options, &events));
+        assert!(!needs_special_mission_claim(&blocked_w, &options, &events));
+        assert!(!needs_special_mission_claim(&blocked_t, &options, &events));
+        assert!(!needs_special_mission_claim(&blocked_p, &options, &events));
+        assert!(!needs_special_mission_claim(&blocked_f, &options, &events));
+
+        events[0].auto_send_thanks = true;
+        assert!(needs_special_mission_claim(&blocked_t, &options, &events));
+        options.delete_method = "Create Bots (13P)".to_owned();
+        assert!(!needs_special_mission_claim(&blocked_t, &options, &events));
+        options.delete_method = "Inject Rewards".to_owned();
+        events[0].auto_send_thanks = false;
+        assert!(!needs_special_mission_claim(&blocked_t, &options, &events));
+
+        events[0].auto_wonder_pick = true;
+        assert!(!needs_special_mission_claim(&no_block, &options, &events));
+        assert!(needs_special_mission_claim(&blocked_w, &options, &events));
+        assert!(!needs_special_mission_claim(&blocked_p, &options, &events));
+        assert!(needs_special_mission_claim(&blocked_wp, &options, &events));
+
+        events[0].auto_wonder_pick = false;
+        options.wonderpick_for_event_missions = true;
+        assert!(needs_special_mission_claim(&blocked_w, &options, &events));
+
+        options.wonderpick_for_event_missions = false;
+        options.delete_method = "Inject 13P+".to_owned();
+        assert!(!needs_special_mission_claim(&blocked_w, &options, &events));
+        assert!(needs_special_mission_claim(&blocked_p, &options, &events));
+        assert!(!needs_special_mission_claim(&blocked_f, &options, &events));
+        assert!(needs_special_mission_claim(&blocked_wp, &options, &events));
+
+        options.delete_method = "Inject Wonderpick 96P+".to_owned();
+        assert!(needs_special_mission_claim(&blocked_p, &options, &events));
+        assert!(needs_special_mission_claim(&blocked_f, &options, &events));
+
+        let blocked_b_no_bt = json!({ "specialEvents": { "modern-ev": { "done": true, "blockedBy": "B" } } });
+        let blocked_b_with_bt = json!({
+            "flags": { "BT": new_flag(1, "20261115000000", "") },
+            "specialEvents": { "modern-ev": { "done": true, "blockedBy": "B" } }
+        });
+        assert!(!needs_special_mission_claim(&blocked_b_no_bt, &options, &events));
+        assert!(!needs_special_mission_claim(&blocked_b_with_bt, &options, &events));
+        events[0].auto_battle = true;
+        assert!(!needs_special_mission_claim(&blocked_b_no_bt, &options, &events));
+        assert!(needs_special_mission_claim(&blocked_b_with_bt, &options, &events));
+        options.delete_method = "Create Bots (13P)".to_owned();
+        assert!(!needs_special_mission_claim(&blocked_b_with_bt, &options, &events));
+
+        let blocked_l = json!({ "specialEvents": { "modern-ev": { "done": true, "blockedBy": "L" } } });
+        options.delete_method = "Inject Rewards".to_owned();
+        assert!(!needs_special_mission_claim(&blocked_l, &options, &events));
+        events[0].auto_wishlist = true;
+        assert!(needs_special_mission_claim(&blocked_l, &options, &events));
+        options.delete_method = "Create Bots (13P)".to_owned();
+        assert!(!needs_special_mission_claim(&blocked_l, &options, &events));
+
+        let blocked_a_no_bt = json!({ "specialEvents": { "modern-ev": { "done": true, "blockedBy": "A" } } });
+        let blocked_a_with_bt = json!({
+            "flags": { "BT": new_flag(1, "20261115000000", "") },
+            "specialEvents": { "modern-ev": { "done": true, "blockedBy": "A" } }
+        });
+        options.delete_method = "Inject Rewards".to_owned();
+        assert!(!needs_special_mission_claim(&blocked_a_no_bt, &options, &events));
+        assert!(!needs_special_mission_claim(&blocked_a_with_bt, &options, &events));
+        events[0].auto_accessories = true;
+        assert!(!needs_special_mission_claim(&blocked_a_no_bt, &options, &events));
+        assert!(needs_special_mission_claim(&blocked_a_with_bt, &options, &events));
+        options.delete_method = "Create Bots (13P)".to_owned();
+        assert!(!needs_special_mission_claim(&blocked_a_with_bt, &options, &events));
+    }
+
     fn shop_options() -> ScheduleOptions {
         ScheduleOptions {
             instance: "1".to_owned(),
@@ -5028,6 +5425,7 @@ mod tests {
             receive_gift: false,
             ocr_shinedust: false,
             s4t_enabled: false,
+            claim_special_pack: false,
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
@@ -5426,5 +5824,123 @@ mod tests {
         assert_eq!(fs::metadata(&old_path).unwrap().len(), CARDDB_LOG_MAX_BYTES);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_flag_x_single_event_preserves_other_events() {
+        let root = make_integrity_temp_root("clear_flag_single_event");
+        let acc_a = "0000000000000001";
+        let acc_b = "0000000000000002";
+
+        write_account_document(
+            &root,
+            acc_a,
+            &json!({
+                "deviceAccount": acc_a,
+                "metadata": {
+                    "flags": { "X": { "value": 1, "setAt": "2026-12-01 00:00:00", "validUntil": "" } },
+                    "specialEvents": {
+                        "evA": { "done": true, "claimCount": 3 },
+                        "evB": { "done": true, "claimCount": 5 }
+                    }
+                },
+                "pulls": [],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+
+        write_account_document(
+            &root,
+            acc_b,
+            &json!({
+                "deviceAccount": acc_b,
+                "metadata": {
+                    "flags": { "X": { "value": 1, "setAt": "2026-12-01 00:00:00", "validUntil": "" } },
+                    "specialEvents": {
+                        "evB": { "done": true, "claimCount": 5 }
+                    }
+                },
+                "pulls": [],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            }),
+        )
+        .unwrap();
+
+        clear_flag(&root, "X", Some("evA")).unwrap();
+
+        let result = fs::read_to_string(saved_dir(&root).join("clear_flag_result.txt")).unwrap();
+        assert_eq!(result.trim(), "1");
+
+        let doc_a: Value =
+            serde_json::from_str(&fs::read_to_string(account_file_path(&root, acc_a)).unwrap())
+                .unwrap();
+        assert!(doc_a["metadata"]["specialEvents"].get("evA").is_none());
+        assert_eq!(doc_a["metadata"]["specialEvents"]["evB"]["done"], json!(true));
+        assert!(doc_a["metadata"].get("flags").is_none());
+
+        let doc_b: Value =
+            serde_json::from_str(&fs::read_to_string(account_file_path(&root, acc_b)).unwrap())
+                .unwrap();
+        assert_eq!(doc_b["metadata"]["specialEvents"]["evB"]["done"], json!(true));
+        assert_eq!(doc_b["metadata"]["flags"]["X"]["value"], json!(1));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parse_special_event_file_supports_permanent_empty_expiry() {
+        let root = make_integrity_temp_root("perm_sevt");
+        let events_dir = root.join("SpecialEvents").join("Events");
+        fs::create_dir_all(&events_dir).unwrap();
+        let path = events_dir.join("AdvancedMissions.sevt");
+        fs::write(
+            &path,
+            "[TargetInfo]\r\nEventName=AdvancedMissions\r\nExpiryDate=\r\nExpiryTime=055959\r\nIsPermanent=1\r\nMasterGroupId=MI_GR_0002010_SENIOR_01\r\n",
+        )
+        .unwrap();
+
+        let parsed = parse_special_event_file(&path).expect("permanent event must parse");
+        assert_eq!(parsed.name, "AdvancedMissions");
+        assert!(parsed.is_modern);
+        assert!(parsed.is_permanent);
+        assert_eq!(parsed.expiry_time, "055959");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn inject_rewards_ocr_shinedust_without_s4t_and_claim_special_pack() {
+        let mut options = ScheduleOptions {
+            ocr_shinedust: true,
+            s4t_enabled: false,
+            ..shop_options()
+        };
+        options.delete_method = "Inject Rewards".to_owned();
+
+        let missing_sd = json!({});
+        assert!(eligible(&missing_sd, &options, &[]));
+
+        let fresh = Local::now().format("%Y%m%d%H%M%S").to_string();
+        let fresh_sd = json!({ "shinedust": { "lastUpdatedAt": fresh } });
+        assert!(!eligible(&fresh_sd, &options, &[]));
+
+        options.ocr_shinedust = false;
+        options.claim_special_pack = true;
+        assert!(eligible(&fresh_sd, &options, &[]));
+
+        let after_reset = json!({ "lastSpecialPackPulled": fresh });
+        assert!(!eligible(&after_reset, &options, &[]));
+
+        let before_reset_ts = (last_special_pack_reset_utc(Utc::now()) - Duration::minutes(5))
+            .with_timezone(&Local)
+            .format("%Y%m%d%H%M%S")
+            .to_string();
+        let before_reset = json!({ "lastSpecialPackPulled": before_reset_ts });
+        assert!(eligible(&before_reset, &options, &[]));
     }
 }
