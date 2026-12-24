@@ -1716,6 +1716,7 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
 
     ; Stage B: pure visual state loop to open menu, tap Concede, and confirm
     concedeDone := false
+    sawBattleMenu := false
     exitReason := ""
     tMenu := 0
     endedFrames := 0
@@ -1727,10 +1728,11 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
             Sleep, 150
             continue
         }
-        if (BTT_ConcedeConfirmOpen(cap)) {
+        elapsed := A_TickCount - t0
+        if (elapsed >= 5000 && sawBattleMenu && BTT_ConcedeConfirmOpen(cap)) {
             endedFrames := 0
             if (!tMenu)
-                tMenu := A_TickCount - t0
+                tMenu := elapsed
             BTT_DevTap(270, 552)
             closedCount := 0
             Loop, 10 {
@@ -1751,17 +1753,19 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
             }
             if (concedeDone)
                 break
-        } else if (BTT_ConcedeMenuOpen(cap)) {
+        } else if (elapsed >= 5000 && BTT_ConcedeMenuOpen(cap)) {
+            sawBattleMenu := true
             endedFrames := 0
             if (!tMenu)
-                tMenu := A_TickCount - t0
+                tMenu := elapsed
             BTT_DevTap(233, 626)
             Sleep, 250
-        } else if (BTT_BattleMenuButtonVisible(cap)) {
+        } else if (elapsed >= 5000 && BTT_BattleMenuButtonVisible(cap)) {
+            sawBattleMenu := true
             endedFrames := 0
             BTT_DevTap(42, 796)
             Sleep, 350
-        } else if ((A_TickCount - t0) >= 20000 && BTT_DefeatScreenOpen(cap)) {
+        } else if (elapsed >= 20000 && BTT_DefeatScreenOpen(cap)) {
             endedFrames++
             if (endedFrames >= 2) {
                 concedeDone := true
@@ -2708,8 +2712,12 @@ BTT_AccApplyTabSlot(tabName, label, ByRef applied) {
 }
 
 BTT_OpenStepUpBattle1() {
-    if (BTT_Match("AutoOn") || BTT_Match("AutoOff"))
+    if (BTT_Match("AutoOn") || BTT_Match("AutoOff")) {
+        prepDeadline := A_TickCount + 2000
+        while (A_TickCount < prepDeadline && !BTT_PrepScreenOpen())
+            Sleep, 100
         return true
+    }
     Loop, 2 {
         if (BTT_Match("BattleTutorialComplete"))
             break
@@ -2718,12 +2726,12 @@ BTT_OpenStepUpBattle1() {
     }
     lobbyDeadline := A_TickCount + 45000
     nextCardTap := 0
-    while (!(BTT_Match("AutoOn") || BTT_Match("AutoOff"))) {
+    while (!((BTT_Match("AutoOn") || BTT_Match("AutoOff")) && BTT_PrepScreenOpen())) {
         if (A_TickCount > lobbyDeadline) {
             BTT_Log("Step-Up fail: battle prep screen never opened from BattleLobby")
             return false
         }
-        if (A_TickCount >= nextCardTap) {
+        if (!(BTT_Match("AutoOn") || BTT_Match("AutoOff")) && A_TickCount >= nextCardTap) {
             BTT_Tap(135, 282)
             nextCardTap := A_TickCount + 1500
         }
