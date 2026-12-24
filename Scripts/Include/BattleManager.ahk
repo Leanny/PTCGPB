@@ -868,46 +868,25 @@ BattleMgr_RunUpdateCatalog() {
     errMsg := ""
     try {
         MuMu_EnsureAdbRoot(adbPath, serial)
-        MuMu_EnsurePtcgpbHelper(adbPath, serial, false)
+        MuMu_EnsurePtcgpbHelper(adbPath, serial)
 
         remoteJson := "/data/local/tmp/battles_locale.json"
         localJson := BattleCatalog_Path()
         localTmp := localJson . ".tmp"
+        if (FileExist(localTmp))
+            FileDelete, %localTmp%
+
         outTmp := A_Temp . "\battle_catalog_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
         cmd := """" . adbPath . """ -s " . serial . " shell ""/data/ptcgp/ptcgpb battle-catalog --out " . remoteJson . " --force"" > """ . outTmp . """ 2>&1"
+        RunWait, %A_ComSpec% /c "%cmd%", , Hide UseErrorLevel
+        exitCode := ErrorLevel
+        if (FileExist(outTmp)) {
+            FileRead, outText, *P65001 %outTmp%
+            FileDelete, %outTmp%
+        }
 
-        upgradeTried := false
-        Loop, 2 {
-            if (FileExist(localTmp))
-                FileDelete, %localTmp%
-            if (FileExist(outTmp))
-                FileDelete, %outTmp%
-            RunWait, %A_ComSpec% /c "%cmd%", , Hide UseErrorLevel
-            exitCode := ErrorLevel
-            outText := ""
-            if (FileExist(outTmp)) {
-                FileRead, outText, *P65001 %outTmp%
-                if (FileExist(outTmp))
-                    FileDelete, %outTmp%
-            }
-
-            if (InStr(outText, "unknown mode") || InStr(outText, "No such file") || InStr(outText, "not found")) {
-                if (A_Index = 1 && !upgradeTried) {
-                    upgradeTried := true
-                    if (MuMu_EnsurePtcgpbHelper(adbPath, serial, true))
-                        continue
-                }
-                errMsg := "The on-device helper (/data/ptcgp/ptcgpb) on " . serial . " is missing or does not support 'battle-catalog'.`n`nDetails:`n" . Trim(outText)
-                break
-            }
-
-            isSuccess := (exitCode = 0 || RegExMatch(outText, """status""\s*:\s*""(updated|up_to_date|kept_existing)"""))
-            if (!isSuccess) {
-                rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
-                RunWait, %rmCmd%, , Hide UseErrorLevel
-                break
-            }
-
+        isSuccess := (exitCode = 0 || RegExMatch(outText, """status""\s*:\s*""(updated|up_to_date|kept_existing)"""))
+        if (isSuccess) {
             pullCmd := """" . adbPath . """ -s " . serial . " pull " . remoteJson . " """ . localTmp . """"
             RunWait, %pullCmd%, , Hide UseErrorLevel
             pullExit := ErrorLevel
@@ -921,37 +900,30 @@ BattleMgr_RunUpdateCatalog() {
                     FileDelete, %localTmp%
                 isSuccess := false
                 errMsg := "battle-catalog succeeded on " . serial . " but pulling " . remoteJson . " failed (exit=" . pullExit . ", size=" . pulledSize . ")."
-                break
-            }
-            if (!BattleCatalog_ShouldReplaceExisting(localJson, localTmp)) {
+            } else if (!BattleCatalog_ShouldReplaceExisting(localJson, localTmp)) {
                 if (FileExist(localTmp))
                     FileDelete, %localTmp%
                 errMsg := "The extracted catalog from " . serial . " is missing core battle tables; kept the existing complete battles_locale.json."
-                break
+            } else {
+                SplitPath, localJson, , helperDir
+                if (helperDir != "" && !FileExist(helperDir))
+                    FileCreateDir, %helperDir%
+                moveOk := true
+                try {
+                    FileMove, %localTmp%, %localJson%, 1
+                } catch {
+                    moveOk := false
+                }
+                if (!moveOk || ErrorLevel) {
+                    if (FileExist(localTmp))
+                        FileDelete, %localTmp%
+                    isSuccess := false
+                    errMsg := "Failed to move pulled catalog file to " . localJson . "."
+                }
             }
-            SplitPath, localJson, , helperDir
-            if (helperDir != "" && !FileExist(helperDir))
-                FileCreateDir, %helperDir%
-            moveOk := true
-            try {
-                FileMove, %localTmp%, %localJson%, 1
-            } catch {
-                moveOk := false
-            }
-            if (!moveOk || ErrorLevel) {
-                if (FileExist(localTmp))
-                    FileDelete, %localTmp%
-                isSuccess := false
-                errMsg := "Failed to move pulled catalog file to " . localJson . "."
-                break
-            }
-            pulledCat := BattleCatalog_Load(true)
-            if (A_Index = 1 && !upgradeTried && BattleCatalog_NeedsUpgrade(pulledCat)) {
-                upgradeTried := true
-                if (MuMu_EnsurePtcgpbHelper(adbPath, serial, true))
-                    continue
-            }
-            break
+        } else {
+            rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
+            RunWait, %rmCmd%, , Hide UseErrorLevel
         }
     } catch e {
         isSuccess := false

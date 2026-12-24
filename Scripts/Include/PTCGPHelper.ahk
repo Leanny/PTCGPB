@@ -738,10 +738,6 @@ GetPtcgpbSoloBattleStatus(maxAttempts := 3) {
     Loop, %maxAttempts% {
         output := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb battle-status --lines 2>&1; echo exit=$?", true, 15000), "`r"), "`n`t ")
         if (!RegExMatch(output, "exit=0$")) {
-            if (InStr(output, "unknown mode") || InStr(output, "unknown flag") || InStr(output, "not found")) {
-                LogWarn("GetPtcgpbSoloBattleStatus unsupported by on-device helper: " . output, "ADB.txt")
-                break
-            }
             LogDebug("GetPtcgpbSoloBattleStatus attempt " . A_Index . "/" . maxAttempts . " failed: " . output, "ADB.txt")
             if (A_Index < maxAttempts)
                 Sleep, 400
@@ -840,75 +836,58 @@ RefreshPtcgpbBattleCatalog(force := false) {
         remoteJson := "/data/local/tmp/battles_locale." . safeScriptName . ".json"
         localJson := BattleCatalog_Path()
         localTmp := localJson . "." . safeScriptName . ".tmp"
-        Loop, 2 {
+        if (FileExist(localTmp))
+            FileDelete, %localTmp%
+
+        out := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb battle-catalog --out " . remoteJson . " --force 2>&1; echo exit=$?", true, 30000), "`r"), "`n`t ")
+        isSuccess := (RegExMatch(out, "exit=0$") || RegExMatch(out, """status""\s*:\s*""(updated|up_to_date|kept_existing)"""))
+        if (!isSuccess) {
+            adbWriteRaw("rm -f " . remoteJson, true, 5000)
+            LogWarn("RefreshPtcgpbBattleCatalog extraction failed: " . out, "ADB.txt")
+            return false
+        }
+
+        adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
+        RunWait, % adbCommand . " pull " . remoteJson . " """ . localTmp . """",, Hide UseErrorLevel
+        pullExit := ErrorLevel
+        adbWriteRaw("rm -f " . remoteJson, true, 5000)
+
+        pulledSize := 0
+        if (FileExist(localTmp))
+            FileGetSize, pulledSize, %localTmp%
+        if (pullExit != 0 || !FileExist(localTmp) || pulledSize <= 200) {
             if (FileExist(localTmp))
                 FileDelete, %localTmp%
-
-            out := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb battle-catalog --out " . remoteJson . " --force 2>&1; echo exit=$?", true, 30000), "`r"), "`n`t ")
-            if (InStr(out, "unknown mode") || InStr(out, "No such file") || InStr(out, "not found")) {
-                LogWarn("RefreshPtcgpbBattleCatalog unsupported by on-device helper: " . out, "ADB.txt")
-                return false
-            }
-
-            isSuccess := (RegExMatch(out, "exit=0$") || RegExMatch(out, """status""\s*:\s*""(updated|up_to_date|kept_existing)"""))
-            if (!isSuccess) {
-                adbWriteRaw("rm -f " . remoteJson, true, 5000)
-                LogWarn("RefreshPtcgpbBattleCatalog extraction failed: " . out, "ADB.txt")
-                return false
-            }
-
-            adbCommand := """" . session.get("adbPath") . """ -s " . AdbAddress()
-            RunWait, % adbCommand . " pull " . remoteJson . " """ . localTmp . """",, Hide UseErrorLevel
-            pullExit := ErrorLevel
-            adbWriteRaw("rm -f " . remoteJson, true, 5000)
-
-            pulledSize := 0
-            if (FileExist(localTmp))
-                FileGetSize, pulledSize, %localTmp%
-            if (pullExit != 0 || !FileExist(localTmp) || pulledSize <= 200) {
-                if (FileExist(localTmp))
-                    FileDelete, %localTmp%
-                LogWarn("RefreshPtcgpbBattleCatalog pull failed (exit=" . pullExit . ", size=" . pulledSize . ")", "ADB.txt")
-                return false
-            }
-
-            if (!BattleCatalog_ShouldReplaceExisting(localJson, localTmp)) {
-                if (FileExist(localTmp))
-                    FileDelete, %localTmp%
-                LogWarn("RefreshPtcgpbBattleCatalog kept existing complete Helper\battles_locale.json because extracted catalog is partial", "ADB.txt")
-                return true
-            }
-
-            SplitPath, localJson, , helperDir
-            if (helperDir != "" && !FileExist(helperDir))
-                FileCreateDir, %helperDir%
-            moveOk := true
-            try {
-                FileMove, %localTmp%, %localJson%, 1
-            } catch {
-                moveOk := false
-            }
-            if (!moveOk || ErrorLevel) {
-                if (FileExist(localTmp))
-                    FileDelete, %localTmp%
-                LogWarn("RefreshPtcgpbBattleCatalog failed moving temp file to " . localJson, "ADB.txt")
-                return false
-            }
-
-            newCat := BattleCatalog_Load(true)
-            if (A_Index = 1 && BattleCatalog_NeedsUpgrade(newCat) && !session.get("ptcgpbHelperForcedUpgradeAttempted")) {
-                LogWarn("RefreshPtcgpbBattleCatalog extracted catalog v" . newCat.version . " (< v" . BattleCatalog_ExpectedVersion() . "); probing helper upgrade", "ADB.txt")
-                upgraded := false
-                EnsurePTCGPBHelperInstalled(true, upgraded)
-                if (upgraded) {
-                    LogInfo("RefreshPtcgpbBattleCatalog re-running battle-catalog immediately after helper upgrade", "ADB.txt")
-                    continue
-                }
-            }
-            LogInfo("RefreshPtcgpbBattleCatalog updated Helper\battles_locale.json (" . pulledSize . " bytes)", "ADB.txt")
-            ok := true
-            break
+            LogWarn("RefreshPtcgpbBattleCatalog pull failed (exit=" . pullExit . ", size=" . pulledSize . ")", "ADB.txt")
+            return false
         }
+
+        if (!BattleCatalog_ShouldReplaceExisting(localJson, localTmp)) {
+            if (FileExist(localTmp))
+                FileDelete, %localTmp%
+            LogWarn("RefreshPtcgpbBattleCatalog kept existing complete Helper\battles_locale.json because extracted catalog is partial", "ADB.txt")
+            return true
+        }
+
+        SplitPath, localJson, , helperDir
+        if (helperDir != "" && !FileExist(helperDir))
+            FileCreateDir, %helperDir%
+        moveOk := true
+        try {
+            FileMove, %localTmp%, %localJson%, 1
+        } catch {
+            moveOk := false
+        }
+        if (!moveOk || ErrorLevel) {
+            if (FileExist(localTmp))
+                FileDelete, %localTmp%
+            LogWarn("RefreshPtcgpbBattleCatalog failed moving temp file to " . localJson, "ADB.txt")
+            return false
+        }
+
+        BattleCatalog_Load(true)
+        LogInfo("RefreshPtcgpbBattleCatalog updated Helper\battles_locale.json (" . pulledSize . " bytes)", "ADB.txt")
+        ok := true
     } catch e {
         LogWarn("RefreshPtcgpbBattleCatalog exception: " . (IsObject(e) ? e.Message : e), "ADB.txt")
         ok := false

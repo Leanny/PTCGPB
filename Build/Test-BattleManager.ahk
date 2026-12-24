@@ -637,8 +637,7 @@ MuMu_EnsureAdbRoot(p*) {
 MuMu_EnsurePtcgpbHelper(p*) {
     return false
 }
-EnsurePTCGPBHelperInstalled(forceUpgradeCheck := false, ByRef outUpgraded := false) {
-    outUpgraded := false
+EnsurePTCGPBHelperInstalled() {
     return false
 }
 ExtractAllAccountMetadataFromDirectory(p*) {
