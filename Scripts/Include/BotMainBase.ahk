@@ -234,15 +234,9 @@ if(firstRun) {
             failSafeTime := 0
             Loop {
                 Delay(1)
-                clickButton := FindOrLoseImage("Common_ColorChangeButton", 0, failSafeTime, 80)
-                if(FindOrLoseImage("FriendLimit", 0, failSafeTime)) {
-                    LogThrottled("warn", "friendLimit", "Friend limit reached; cannot accept more friend requests", 300)
-                    done := true
-                    break
-                } else if(DismissExpiredFriendRequestInApprove()) {
-                    break
-                } else if(FindOrLoseImage("Common_Error", 0, failSafeTime)) {
-                    ; Handle communication error
+                clickButton := FindOrLoseImage("Common_ColorChangeButton", 0, 0, 80)
+                if(FindOrLoseImage("Common_Error", 0, 0)) {
+                    ; Handle communication error before FriendLimit (7x5 needle can false-match error popups)
                     CreateStatusMessage("Error message detected. Clicking retry...",,,, false)
                     LogWarn("Error message in Main " . session.get("scriptName") . ". Clicking retry...")
                     Sleep, 1000
@@ -251,7 +245,7 @@ if(firstRun) {
                     adbClick(139, 386) ; Click OK/confirm
                     Sleep, 1000
                     SafeReload("Main communication error")
-                } else if(FindOrLoseImage("StartupErrorX", 0, failSafeTime)) {
+                } else if(FindOrLoseImage("StartupErrorX", 0, 0)) {
                     ; Handle startup error with X button
                     CreateStatusMessage("Start-up error detected. Clearing and reloading...",,,, false)
                     LogWarn("Start-up error in Main " . session.get("scriptName") . ". Reloading...")
@@ -259,6 +253,12 @@ if(firstRun) {
                     adbClick(139, 440)  ; Click X to close error
                     Sleep, 4000
                     SafeReload("Main startup error")
+                } else if(DismissExpiredFriendRequestInApprove()) {
+                    break
+                } else if(FindOrLoseImage("FriendLimit", 0, 0)) {
+                    LogThrottled("warn", "friendLimit", "Friend limit reached; cannot accept more friend requests", 300)
+                    done := true
+                    break
                 } else if(DownloadUpdate(true)) {
                     ; update downloaded: restart the failsafe timer
                     session.set("failSafe", A_TickCount)
@@ -284,12 +284,14 @@ if(firstRun) {
                             adbClick(137, 365)
                         Sleep, %okClickSpacing%
                     }
+                    session.set("failSafe", A_TickCount)
+                    failSafeTime := 0
                     Sleep, 500
-                } else if(FindOrLoseImage("Friend_AcceptButtonInApproveSubmenu", 0, failSafeTime)) {
+                } else if(FindOrLoseImage("Friend_AcceptButtonInApproveSubmenu", 0, 0)) {
                     if (session.get("GPTest"))
                         break
                     adbClick(245, 210)
-                } else if(FindOrLoseImage("Friend_DisabledDenyAllRequestButtonInApproveSubmenu", 0, failSafeTime)) {
+                } else if(FindOrLoseImage("Friend_DisabledDenyAllRequestButtonInApproveSubmenu", 0, 0)) {
                     done := true
                     break
                 }
@@ -297,6 +299,12 @@ if(firstRun) {
                     break
                 failSafeTime := (A_TickCount - session.get("failSafe")) // 1000
                 CreateStatusMessage("Failsafe " . failSafeTime . "/180 seconds")
+                if (failSafeTime >= 180) {
+                    LogWarn("Instance " . session.get("scriptName") . " stuck in Approve friend requests for " . failSafeTime . "s. Killing it...")
+                    restartGameInstance("Stuck in Approve...")
+                    session.set("failSafe", A_TickCount)
+                    break
+                }
             }
         }
         if(done || session.get("GPTest"))
