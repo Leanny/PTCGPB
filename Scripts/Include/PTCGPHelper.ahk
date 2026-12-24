@@ -174,33 +174,6 @@ EnsurePTCGPBHelperInstalled() {
     remoteSize := Trim(StrReplace(adbWriteRaw("if [ -x " . remotePath . " ]; then wc -c < " . remotePath . "; else echo 0; fi", true), "`r"), "`n`t ")
     remoteSize := RegExReplace(remoteSize, "[^\d]")
     if (remoteSize >= minHelperSize) {
-        if (!session.get("ptcgpbHelperUpgradeAttempted")) {
-            probeOut := Trim(StrReplace(adbWriteRaw(remotePath . " mission --help 2>&1; echo exit=$?", true, 5000), "`r"), "`n`t ")
-            session.set("ptcgpbHelperUpgradeAttempted", true)
-            if (InStr(probeOut, "unknown mode")) {
-                LogWarn("Stale ptcgpb helper on device (lacks 'mission' mode); attempting upgrade", "ADB.txt")
-                if (DownloadPTCGPBHelperToFile(helperUrl, localPath)) {
-                    FileGetSize, helperSize, %localPath%
-                    pushed := false
-                    if (helperSize >= minHelperSize && helperSize != remoteSize) {
-                        pushed := PtcgpbHelper_PushAndVerify(localPath, sdcardTmpPath, remoteTmpPath, remotePath, minHelperSize)
-                        if (pushed)
-                            LogInfo("ptcgpb helper upgraded on device to support 'mission' mode")
-                    } else {
-                        LogWarn("ptcgpb helper on device lacks 'mission' support and remote binary is unchanged/unavailable", "ADB.txt")
-                    }
-                    FileDelete, %localPath%
-                    if (pushed) {
-                        session.set("ptcgpbHelperVerified", true)
-                        return true
-                    }
-                } else {
-                    LogWarn("ptcgpb helper on device lacks 'mission' support and remote binary is unchanged/unavailable", "ADB.txt")
-                }
-                session.set("ptcgpbHelperVerified", true)
-                return true
-            }
-        }
         LogTrace("ptcgpb helper already exists on device size=" . remoteSize, "ADB.txt")
         session.set("ptcgpbHelperVerified", true)
         return true
@@ -228,7 +201,6 @@ EnsurePTCGPBHelperInstalled() {
         return false
 
     LogInfo("ptcgpb helper installed via Windows download and adb push")
-    session.set("ptcgpbHelperUpgradeAttempted", true)
     session.set("ptcgpbHelperVerified", true)
     return true
 }
@@ -299,49 +271,10 @@ RecoverPtcgpbCardRarity() {
     return true
 }
 
-GetPtcgpbPresents(maxAttempts := 10) {
-    prof := Prof_Scope(A_ThisFunc)
-
-    if (!EnsurePTCGPBHelperInstalled()) {
-        LogWarn("GetPtcgpbPresents skipped because the ptcgpb helper could not be installed")
-        return ""
-    }
-
-    presentsPath := "/data/ptcgp/presents.rc"
-    succeeded := false
-    Loop, %maxAttempts% {
-        output := Trim(StrReplace(adbWriteRaw("rm -f " . presentsPath . " && /data/ptcgp/ptcgpb --present; echo exit=$?", true), "`r"), "`n`t ")
-        if (RegExMatch(output, "exit=0$")) {
-            succeeded := true
-            break
-        }
-        LogDebug("GetPtcgpbPresents attempt " . A_Index . "/" . maxAttempts . " failed: " . output, "ADB.txt")
-        Sleep, 500
-    }
-
-    if (!succeeded) {
-        adbWriteRaw("rm -f " . presentsPath)
-        LogWarn("GetPtcgpbPresents failed after " . maxAttempts . " attempts", "ADB.txt")
-        return ""
-    }
-
-    content := StrReplace(adbWriteRaw("cat " . presentsPath . " 2>/dev/null", true), "`r")
-    adbWriteRaw("rm -f " . presentsPath)
-
-    presents := []
-    for _, line in StrSplit(content, "`n") {
-        line := Trim(line, " `t")
-        if (line != "")
-            presents.Push(line)
-    }
-    LogDebug("GetPtcgpbPresents count=" . presents.Length() . " content=" . Trim(content, "`n`t "), "ADB.txt")
-    return presents
-}
-
 ;-------------------------------------------------------------------------------
 ; GetPtcgpbPresentsInfo - Queries the in-memory present inbox as JSON via
 ; `/data/ptcgp/ptcgpb --present --json`, returning item kinds, IDs, amounts,
-; server-page and snapshot metadata. Falls back cleanly to legacy GetPtcgpbPresents.
+; server-page and snapshot metadata.
 ; Returns {ok: bool, presents: [...], items: [{kind, id, amount}, ...], partial: bool, snapshots: N}.
 ;-------------------------------------------------------------------------------
 GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
@@ -360,17 +293,6 @@ GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
         if (RegExMatch(output, "exit=0$")) {
             succeeded := true
             break
-        }
-        if (InStr(output, "unknown flag")) {
-            LogDebug("GetPtcgpbPresentsInfo: --json not supported by helper, falling back to legacy --present", "ADB.txt")
-            legacyArr := GetPtcgpbPresents(maxAttempts)
-            if (IsObject(legacyArr)) {
-                fallbackItems := []
-                for _, k in legacyArr
-                    fallbackItems.Push({kind: k, id: "", amount: 1, empty: false})
-                return {ok: true, presents: legacyArr, items: fallbackItems, partial: true, snapshots: 1}
-            }
-            return res
         }
         LogDebug("GetPtcgpbPresentsInfo attempt " . A_Index . "/" . maxAttempts . " failed: " . output, "ADB.txt")
         if (A_Index < maxAttempts)
@@ -463,7 +385,6 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
 
     missionsPath := "/data/ptcgp/missions.rc"
     succeeded := false
-    useStatus := true
     byGroup := {}
     groupStatus := {}
     incompleteByGroup := {}
@@ -474,8 +395,7 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
     groupList := ""
     Loop, %maxAttempts% {
         cmdOk := false
-        flags := useStatus ? "--exact --groups --status" : "--exact --groups"
-        cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission " . flags . " --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath
+        cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission --exact --groups --status --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath
         rawOut := StrReplace(adbWriteRaw(cmd, true, 15000), "`r")
         preRc := rawOut
         content := ""
@@ -485,24 +405,7 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
             content := m3
         }
 
-        if (!cmdOk && useStatus && InStr(preRc, "unknown flag")) {
-            useStatus := false
-            cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission --exact --groups --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath
-            rawOut := StrReplace(adbWriteRaw(cmd, true, 15000), "`r")
-            preRc := rawOut
-            content := ""
-            if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)$", m)) {
-                preRc := Trim(m1, "`n`t ")
-                cmdOk := ((m2 + 0) = 0)
-                content := m3
-            }
-        }
-
         if (!cmdOk) {
-            if (InStr(preRc, "unknown mode") || InStr(preRc, "unknown flag") || InStr(preRc, "not found")) {
-                LogWarn("GetPtcgpbMissionClaims unsupported by on-device helper: " . preRc, "ADB.txt")
-                break
-            }
             LogDebug("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " failed: " . preRc, "ADB.txt")
             if (A_Index < maxAttempts)
                 Sleep, 400
@@ -582,7 +485,7 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
             totalCount++
         }
 
-        if (useStatus && !hasStatus && totalCount = 0) {
+        if (!hasStatus && totalCount = 0) {
             if (A_Index < maxAttempts) {
                 LogDebug("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " returned 0 groups with --status, retrying", "ADB.txt")
                 Sleep, 600
@@ -733,24 +636,12 @@ RemoveOldFiles() {
         return
     }
 
-    if (IsPtcgpbVersionLessThan(versionMatch1, versionMatch2, versionMatch3, 0, 14, 0)) {
+    if (IsPtcgpbVersionOutdated(versionMatch1, versionMatch2, versionMatch3)) {
         LogInfo("RemoveOldFiles deleting old ptcgpb helper version " . versionMatch1 . "." . versionMatch2 . "." . versionMatch3, "ADB.txt")
         adbWriteRaw("rm -f " . remotePath)
     } else {
         LogTrace("RemoveOldFiles kept ptcgpb helper version " . versionMatch1 . "." . versionMatch2 . "." . versionMatch3, "ADB.txt")
     }
-}
-
-IsPtcgpbVersionLessThan(major, minor, patch, minMajor, minMinor, minPatch) {
-    major += 0
-    minor += 0
-    patch += 0
-
-    if (major != minMajor)
-        return major < minMajor
-    if (minor != minMinor)
-        return minor < minMinor
-    return patch < minPatch
 }
 
 StartCleanup() {

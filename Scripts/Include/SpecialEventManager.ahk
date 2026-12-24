@@ -1713,7 +1713,7 @@ SpecialEventMgr_RunUpdateCatalog() {
     errMsg := ""
     try {
         MuMu_EnsureAdbRoot(adbPath, serial)
-        MuMu_EnsurePtcgpbHelper(adbPath, serial, false)
+        MuMu_EnsurePtcgpbHelper(adbPath, serial)
         remoteJson := "/data/local/tmp/missions_locale.json"
         localJson := A_ScriptDir . "\Helper\missions_locale.json"
         localTmp := localJson . ".tmp"
@@ -1722,63 +1722,48 @@ SpecialEventMgr_RunUpdateCatalog() {
 
         outTmp := A_Temp . "\mission_catalog_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
         cmd := """" . adbPath . """ -s " . serial . " shell ""/data/ptcgp/ptcgpb mission-catalog --out " . remoteJson . " --force"" > """ . outTmp . """ 2>&1"
-        Loop, 2 {
-            if (FileExist(outTmp))
-                FileDelete, %outTmp%
-            RunWait, %A_ComSpec% /c "%cmd%", , Hide UseErrorLevel
-            exitCode := ErrorLevel
-            outText := ""
-            if (FileExist(outTmp)) {
-                FileRead, outText, *P65001 %outTmp%
-                if (FileExist(outTmp))
-                    FileDelete, %outTmp%
-            }
-            if (A_Index = 1 && (InStr(outText, "unknown mode") || InStr(outText, "No such file") || InStr(outText, "not found"))) {
-                if (MuMu_EnsurePtcgpbHelper(adbPath, serial, true))
-                    continue
-            }
-            break
+        RunWait, %A_ComSpec% /c "%cmd%", , Hide UseErrorLevel
+        exitCode := ErrorLevel
+        if (FileExist(outTmp)) {
+            FileRead, outText, *P65001 %outTmp%
+            FileDelete, %outTmp%
         }
 
-        if (InStr(outText, "unknown mode") || InStr(outText, "No such file") || InStr(outText, "not found")) {
-            errMsg := "The on-device helper (/data/ptcgp/ptcgpb) on " . serial . " is missing or does not support 'mission-catalog'.`n`nDetails:`n" . Trim(outText)
-        } else {
-            isSuccess := (exitCode = 0 || RegExMatch(outText, """status""\s*:\s*""(updated|up_to_date)"""))
-            if (isSuccess) {
-                pullCmd := """" . adbPath . """ -s " . serial . " pull " . remoteJson . " """ . localTmp . """"
-                RunWait, %pullCmd%, , Hide UseErrorLevel
-                pullExit := ErrorLevel
-                rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
-                RunWait, %rmCmd%, , Hide UseErrorLevel
-                pulledSize := 0
+        isSuccess := (exitCode = 0 || RegExMatch(outText, """status""\s*:\s*""(updated|up_to_date)"""))
+        if (isSuccess) {
+            pullCmd := """" . adbPath . """ -s " . serial . " pull " . remoteJson . " """ . localTmp . """"
+            RunWait, %pullCmd%, , Hide UseErrorLevel
+            pullExit := ErrorLevel
+            rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
+            RunWait, %rmCmd%, , Hide UseErrorLevel
+            pulledSize := 0
+            if (FileExist(localTmp))
+                FileGetSize, pulledSize, %localTmp%
+            if (pullExit != 0 || !FileExist(localTmp) || pulledSize <= 1000) {
                 if (FileExist(localTmp))
-                    FileGetSize, pulledSize, %localTmp%
-                if (pullExit != 0 || !FileExist(localTmp) || pulledSize <= 1000) {
+                    FileDelete, %localTmp%
+                isSuccess := false
+                errMsg := "mission-catalog succeeded on " . serial . " but pulling " . remoteJson . " failed (exit=" . pullExit . ", size=" . pulledSize . ")."
+            } else {
+                SplitPath, localJson, , helperDir
+                if (helperDir != "" && !FileExist(helperDir))
+                    FileCreateDir, %helperDir%
+                moveOk := true
+                try {
+                    FileMove, %localTmp%, %localJson%, 1
+                } catch {
+                    moveOk := false
+                }
+                if (!moveOk || ErrorLevel) {
                     if (FileExist(localTmp))
                         FileDelete, %localTmp%
                     isSuccess := false
-                    errMsg := "mission-catalog succeeded on " . serial . " but pulling " . remoteJson . " failed (exit=" . pullExit . ", size=" . pulledSize . ")."
-                } else {
-                    SplitPath, localJson, , helperDir
-                    if (helperDir != "" && !FileExist(helperDir))
-                        FileCreateDir, %helperDir%
-                    moveOk := true
-                    try {
-                        FileMove, %localTmp%, %localJson%, 1
-                    } catch {
-                        moveOk := false
-                    }
-                    if (!moveOk || ErrorLevel) {
-                        if (FileExist(localTmp))
-                            FileDelete, %localTmp%
-                        isSuccess := false
-                        errMsg := "Failed to move pulled catalog file to " . localJson . "."
-                    }
+                    errMsg := "Failed to move pulled catalog file to " . localJson . "."
                 }
-            } else {
-                rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
-                RunWait, %rmCmd%, , Hide UseErrorLevel
             }
+        } else {
+            rmCmd := """" . adbPath . """ -s " . serial . " shell rm -f " . remoteJson
+            RunWait, %rmCmd%, , Hide UseErrorLevel
         }
     } catch e {
         isSuccess := false

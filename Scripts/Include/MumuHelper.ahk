@@ -417,10 +417,24 @@ MuMu_ParseStandaloneInt(text) {
     return 0
 }
 
-; Ensures /data/ptcgp/ptcgpb exists on the target device (used by manager GUIs
-; on clean installs before any bot worker has run). When forceUpgrade is true,
-; returns true only if a newer binary (different byte size) was pushed.
-MuMu_EnsurePtcgpbHelper(adbPath, serial, forceUpgrade := false) {
+; True when the given ptcgpb helper version is older than the minimum the bot
+; needs. Raise the minimum here when a new helper release is required.
+IsPtcgpbVersionOutdated(major, minor, patch) {
+    minMajor := 0, minMinor := 15, minPatch := 0
+    major += 0
+    minor += 0
+    patch += 0
+
+    if (major != minMajor)
+        return major < minMajor
+    if (minor != minMinor)
+        return minor < minMinor
+    return patch < minPatch
+}
+
+; Ensures a current /data/ptcgp/ptcgpb exists on the target device, replacing
+; outdated versions (used by manager GUIs before any bot worker has run).
+MuMu_EnsurePtcgpbHelper(adbPath, serial) {
     if (adbPath = "" || serial = "")
         return false
     remotePath := "/data/ptcgp/ptcgpb"
@@ -432,8 +446,11 @@ MuMu_EnsurePtcgpbHelper(adbPath, serial, forceUpgrade := false) {
     MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell mkdir -p /data/ptcgp")
     sizeOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell ""if [ -x " . remotePath . " ]; then wc -c < " . remotePath . "; else echo 0; fi""")
     remoteSize := MuMu_ParseStandaloneInt(sizeOut)
-    if (!forceUpgrade && remoteSize >= minHelperSize)
-        return true
+    if (remoteSize >= minHelperSize) {
+        versionOut := MuMu_ExecCapture("""" . adbPath . """ -s " . serial . " shell " . remotePath . " --version")
+        if (!RegExMatch(versionOut, "(\d+)\.(\d+)\.(\d+)", ver) || !IsPtcgpbVersionOutdated(ver1, ver2, ver3))
+            return true
+    }
 
     localTmp := A_Temp . "\ptcgpb-helper-android.mgr." . DllCall("GetCurrentProcessId") . "." . A_TickCount
     if (!MuMu_DownloadFileToPath(helperUrl, localTmp)) {
@@ -445,7 +462,7 @@ MuMu_EnsurePtcgpbHelper(adbPath, serial, forceUpgrade := false) {
     helperSize := 0
     if (FileExist(localTmp))
         FileGetSize, helperSize, %localTmp%
-    if (helperSize < minHelperSize || (forceUpgrade && remoteSize >= minHelperSize && helperSize = remoteSize)) {
+    if (helperSize < minHelperSize) {
         if (FileExist(localTmp))
             FileDelete, %localTmp%
         return false
