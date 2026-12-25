@@ -1686,9 +1686,16 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
     global session
 
     ; Run concede attempts at authentic 1x game speed so server-side anti-cheat
-    ; does not flag impossible 3x-accelerated concede timing.
-    SetGameSpeed(1)
-    Sleep, 250
+    ; does not flag impossible 3x-accelerated concede timing. Stay at 1x across
+    ; consecutive concedes (the caller restores configured speed when the loop
+    ; exits) instead of bouncing 3x -> 1x between attempts, and send 1x twice
+    ; when stepping down so a dropped Qt Ctrl+1 PostMessage cannot leave 3x on.
+    if (session.get("currentGameSpeed") != 1) {
+        SetGameSpeed(1)
+        Sleep, 250
+        SetGameSpeed(1)
+        Sleep, 250
+    }
     if (BTT_Match("AutoOn")) {
         BTT_Tap(254, 500)
         Sleep, 500
@@ -1783,7 +1790,6 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
         }
     }
     if (!concedeDone) {
-        SetGameSpeed(3)
         BTT_Log("Step-Up concede fail: confirm dialog did not complete")
         return false
     }
@@ -1827,7 +1833,6 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
             Sleep, 150
         }
     }
-    SetGameSpeed(3)
     tTotal := A_TickCount - t0
     BTT_Log("Step-Up battle #" . attempt . " (concede) | speed=1x ok=" . (returned ? 1 : 0) . " src=" . exitReason . " toast=" . toastDismissed . " menu=" . tMenu . "ms confirm=" . tConfirm . "ms total=" . tTotal . "ms")
     return returned
@@ -2496,11 +2501,14 @@ BTT_ReturnHomeFromBattle() {
         } else if (IsObject(cap) && BTT_AccessoriesSummaryOpen(cap)) {
             BTT_DevTap(270, 760)
             Sleep, 450
+        } else if (IsObject(cap) && BTT_UnsavedDeckModalOpen(cap)) {
+            BTT_DevTap(388, 638)
+            Sleep, 450
         } else if (IsObject(cap) && BTT_DeckEditorOpen(cap)) {
             BTT_DevTap(142, 905)
             Sleep, 550
-            if (!BTT_DeckEditorOpen() && !BTT_DeckModalOpen()) {
-                BTT_DevTap(398, 666)
+            if (BTT_UnsavedDeckModalOpen() || (!BTT_DeckEditorOpen() && !BTT_DeckModalOpen())) {
+                BTT_DevTap(388, 638)
                 Sleep, 450
             }
         } else if (BTT_DeckModalOpen(cap)) {
@@ -2558,7 +2566,8 @@ BTT_DeckEditorOpen(cap := "") {
     if (pillHits < 2)
         return false
     ; Cool-white Energy / Accessories / Highlight card frame & strip above card grid
-    for _, pt in [[45, 415], [495, 375], [270, 435], [100, 475], [450, 475]] {
+    ; Use x=515 (outer white margin) instead of x=495, which overlaps the 2nd Highlight card art.
+    for _, pt in [[45, 415], [515, 375], [270, 435], [100, 475], [450, 475]] {
         if (!BTT_DevRgb(cap, pt[1], pt[2], fr, fg, fb) || !(fr > 210 && fg > 220 && fb > 228))
             return false
     }
@@ -2574,7 +2583,7 @@ BTT_DeckEditorOpen(cap := "") {
     ; Bottom Cancel pill (light) and Save pill (grey disabled or sky-blue enabled)
     if (!BTT_DevRgb(cap, 100, 905, cr, cg, cb) || !(cr > 215 && cg > 225 && cb > 230))
         return false
-    return (BTT_DevRgb(cap, 330, 905, sr, sg, sb) && sg > 190 && sb > 215)
+    return (BTT_DevRgb(cap, 330, 905, sr, sg, sb) && sg >= 175 && sb >= 205)
 }
 
 BTT_DeckEditorSaveEnabled(cap := "") {
@@ -2582,7 +2591,46 @@ BTT_DeckEditorSaveEnabled(cap := "") {
         cap := BTT_GrabWindowBitmap()
     if (!BTT_DeckEditorOpen(cap))
         return false
-    return (BTT_DevRgb(cap, 330, 905, r, g, b) && r < 155 && g > 195 && b > 235)
+    return (BTT_DevRgb(cap, 450, 905, r, g, b) && r < 160 && g > 195 && b > 230 && (b - r) >= 70)
+}
+
+BTT_UnsavedDeckModalOpen(cap := "") {
+    if (!IsObject(cap))
+        cap := BTT_GrabWindowBitmap()
+    if (!IsObject(cap) || !cap.bmp)
+        return false
+    ; White left Cancel pill, cyan right OK pill, white modal body, dimmed backdrop above/below
+    if (!BTT_DevRgb(cap, 100, 638, lr, lg, lb) || !(lr > 220 && lg > 230 && lb > 235))
+        return false
+    for _, ox in [340, 440] {
+        if (!BTT_DevRgb(cap, ox, 638, rr, rg, rb)
+            || !(rr < 125 && rg > 210 && rb > 235 && (rb - rr) >= 120))
+            return false
+    }
+    if (!BTT_DevRgb(cap, 270, 380, t1r, t1g, t1b) || !(t1r > 225 && t1g > 232 && t1b > 238))
+        return false
+    if (!BTT_DevRgb(cap, 270, 560, t2r, t2g, t2b) || !(t2r > 225 && t2g > 232 && t2b > 238))
+        return false
+    if (!BTT_DevRgb(cap, 270, 220, tr, tg, tb) || !(tr < 232))
+        return false
+    if (!BTT_DevRgb(cap, 270, 740, br, bg, bb) || !(br < 232))
+        return false
+    ; Language-invariant title text check (distinguishes "Go Back Without Saving" from Resume Battle modal)
+    titleDark := 0
+    x := 140
+    while (x <= 400) {
+        y := 305
+        while (y <= 325) {
+            if (BTT_DevRgb(cap, x, y, dr, dg, db) && dr < 110 && dg < 120 && db < 135) {
+                titleDark++
+                if (titleDark >= 4)
+                    return true
+            }
+            y += 4
+        }
+        x += 6
+    }
+    return false
 }
 
 BTT_AccessoriesSummaryOpen(cap := "") {
@@ -2809,7 +2857,10 @@ BotBattleTutorial_ApplyDeckAccessories(needSleeves := true, needPlaymat := true)
     }
     if (!editorOpen) {
         BTT_Log("Step-Up: Deck Editor did not open via hold")
-        BTT_DevTap(142, 905)
+        if (BTT_UnsavedDeckModalOpen())
+            BTT_DevTap(388, 638)
+        else
+            BTT_DevTap(142, 905)
         SetConfiguredGameSpeed()
         BTT_ReturnHomeFromBattle()
         return false
@@ -2853,9 +2904,15 @@ BotBattleTutorial_ApplyDeckAccessories(needSleeves := true, needPlaymat := true)
             }
         }
         if (!saved && BTT_DeckEditorOpen()) {
+            BTT_DevTap(142, 905)
+            Sleep, 550
+            if (BTT_UnsavedDeckModalOpen()) {
+                BTT_DevTap(388, 638)
+                Sleep, 450
+            }
             BTT_AccTapUntil("BTT_DeckModalOpen", "", 142, 905, 4000, 1100)
-            if (!BTT_DeckModalOpen()) {
-                BTT_DevTap(398, 666)
+            if (BTT_UnsavedDeckModalOpen()) {
+                BTT_DevTap(388, 638)
                 BTT_AccTapUntil("BTT_DeckModalOpen", "", 142, 905, 3000, 1100)
             }
         }

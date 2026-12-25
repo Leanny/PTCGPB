@@ -562,7 +562,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                     onlyIgnoredClaimables := false
                     if (evObj.claimPolicy = "valuable" && IsObject(groupSt) && groupSt.claimable > 0 && IsObject(finalClaims) && finalClaims.ok && mGid != "") {
                         evClaimIds := (IsObject(finalClaims.byGroup) && finalClaims.byGroup.HasKey(mGid)) ? finalClaims.byGroup[mGid] : []
-                        if (!Missions_HasValuableOrNoValuables(evObj, evClaimIds))
+                        if (!Missions_HasValuableOrNoValuables(evObj, evClaimIds, finalClaims))
                             onlyIgnoredClaimables := true
                     }
                     if (IsObject(groupSt) && (groupSt.claimable = 0 || onlyIgnoredClaimables) && compRem = 0 && !pendingGiftCollect) {
@@ -1823,7 +1823,41 @@ Missions_MaybeDoAutoBattle(helperClaims, advance, accountMeta) {
     return false
 }
 
-Missions_HasValuableOrNoValuables(specialEventObj, claimableIds) {
+Missions_ExpandEffectiveClaimItems(specialEventObj, claimableIds, helperClaims) {
+    if (!IsObject(claimableIds))
+        return claimableIds
+    mGid := IsObject(specialEventObj) ? specialEventObj.getMasterGroupId() : ""
+    if (mGid = "" || !IsObject(helperClaims) || !helperClaims.ok
+        || !IsObject(helperClaims.stepsByGroup) || !helperClaims.stepsByGroup.HasKey(mGid))
+        return claimableIds
+    stepIdSet := {}
+    for _, st in helperClaims.stepsByGroup[mGid] {
+        if (st.id != "")
+            stepIdSet[st.id] := true
+    }
+    nonStepClaimables := 0
+    seenItems := {}
+    effList := []
+    for _, cid in claimableIds {
+        if (cid != "") {
+            effList.Push(cid)
+            seenItems[cid] := true
+            if (SubStr(cid, 1, 9) != "MI_GR_RS_" && !stepIdSet.HasKey(cid))
+                nonStepClaimables++
+        }
+    }
+    if (nonStepClaimables > 0) {
+        for _, st in helperClaims.stepsByGroup[mGid] {
+            if (st.id != "" && !seenItems.HasKey(st.id) && (st.cleared + 0) < (st.needed + 0) && ((st.cleared + 0) + nonStepClaimables) >= (st.needed + 0)) {
+                effList.Push(st.id)
+                seenItems[st.id] := true
+            }
+        }
+    }
+    return effList
+}
+
+Missions_HasValuableOrNoValuables(specialEventObj, claimableIds, helperClaims := "") {
     valMap := specialEventObj.getValuableMissionIds()
     valCount := 0
     for _, _ in valMap {
@@ -1832,7 +1866,8 @@ Missions_HasValuableOrNoValuables(specialEventObj, claimableIds) {
     }
     if (valCount = 0)
         return true
-    for _, cid in claimableIds {
+    effectiveIds := Missions_ExpandEffectiveClaimItems(specialEventObj, claimableIds, helperClaims)
+    for _, cid in effectiveIds {
         if (valMap.HasKey(cid))
             return true
     }
@@ -1852,7 +1887,7 @@ Missions_ShouldClaimByPolicy(specialEventObj, claimableIds, groupSt, helperClaim
     if (policy = "any")
         return true
 
-    valReady := Missions_HasValuableOrNoValuables(specialEventObj, claimableIds)
+    valReady := Missions_HasValuableOrNoValuables(specialEventObj, claimableIds, helperClaims)
     if (policy = "valuable") {
         if (valReady)
             return true
@@ -2465,34 +2500,7 @@ Missions_ClaimOpenedSpecialEvent(specialEventName, specialEventObj, eventResult,
 
     mGid := specialEventObj.getMasterGroupId()
     evClaimItems := (IsObject(helperClaims) && helperClaims.ok && mGid != "" && helperClaims.byGroup.HasKey(mGid)) ? helperClaims.byGroup[mGid] : ""
-    effectiveClaimItems := evClaimItems
-    if (IsObject(helperClaims) && helperClaims.ok && mGid != "" && IsObject(evClaimItems) && IsObject(helperClaims.stepsByGroup) && helperClaims.stepsByGroup.HasKey(mGid)) {
-        stepIdSet := {}
-        for _, st in helperClaims.stepsByGroup[mGid] {
-            if (st.id != "")
-                stepIdSet[st.id] := true
-        }
-        nonStepClaimables := 0
-        seenItems := {}
-        effList := []
-        for _, cid in evClaimItems {
-            if (cid != "") {
-                effList.Push(cid)
-                seenItems[cid] := true
-                if (SubStr(cid, 1, 9) != "MI_GR_RS_" && !stepIdSet.HasKey(cid))
-                    nonStepClaimables++
-            }
-        }
-        if (nonStepClaimables > 0) {
-            for _, st in helperClaims.stepsByGroup[mGid] {
-                if (st.id != "" && !seenItems.HasKey(st.id) && (st.cleared + 0) < (st.needed + 0) && ((st.cleared + 0) + nonStepClaimables) >= (st.needed + 0)) {
-                    effList.Push(st.id)
-                    seenItems[st.id] := true
-                }
-            }
-        }
-        effectiveClaimItems := effList
-    }
+    effectiveClaimItems := Missions_ExpandEffectiveClaimItems(specialEventObj, evClaimItems, helperClaims)
 
     resultOk := false
     if (eliteDeckClaim && specialEventObj.isEliteDeck) {
