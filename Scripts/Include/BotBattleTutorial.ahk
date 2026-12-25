@@ -1686,9 +1686,16 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
     global session
 
     ; Run concede attempts at authentic 1x game speed so server-side anti-cheat
-    ; does not flag impossible 3x-accelerated concede timing.
-    SetGameSpeed(1)
-    Sleep, 250
+    ; does not flag impossible 3x-accelerated concede timing. Stay at 1x across
+    ; consecutive concedes (the caller restores configured speed when the loop
+    ; exits) instead of bouncing 3x -> 1x between attempts, and send 1x twice
+    ; when stepping down so a dropped Qt Ctrl+1 PostMessage cannot leave 3x on.
+    if (session.get("currentGameSpeed") != 1) {
+        SetGameSpeed(1)
+        Sleep, 250
+        SetGameSpeed(1)
+        Sleep, 250
+    }
     if (BTT_Match("AutoOn")) {
         BTT_Tap(254, 500)
         Sleep, 500
@@ -1783,7 +1790,6 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
         }
     }
     if (!concedeDone) {
-        SetGameSpeed(3)
         BTT_Log("Step-Up concede fail: confirm dialog did not complete")
         return false
     }
@@ -1827,7 +1833,6 @@ BTT_RunConcedeBattleAttempt(attempt, playsDone, needPlays, winsDone, needWins, c
             Sleep, 150
         }
     }
-    SetGameSpeed(3)
     tTotal := A_TickCount - t0
     BTT_Log("Step-Up battle #" . attempt . " (concede) | speed=1x ok=" . (returned ? 1 : 0) . " src=" . exitReason . " toast=" . toastDismissed . " menu=" . tMenu . "ms confirm=" . tConfirm . "ms total=" . tTotal . "ms")
     return returned
