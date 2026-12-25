@@ -600,7 +600,7 @@ RunAllTests() {
     json13 .= """MISSION_DESC_GROUP_0301"": {""id"": ""MISSION_DESC_GROUP_0301"", ""num"": 301, "
     json13 .= """titles"": {""en_US"": ""Priority Event""}, ""indexTitles"": {""en_US"": ""Priority Event""}, "
     json13 .= """masterGroupId"": ""MI_GR_PRIO"", ""category"": 40, ""isPermanent"": 0, "
-    json13 .= """valuableMissionIds"": [""M_PR_VAL""], "
+    json13 .= """valuableMissionIds"": [""M_PR_VAL"", ""MI_GR_RS_PRIO_01""], "
     json13 .= """missionsByKind"": {""pack"": [""M_PR_PK""], ""thanks"": [""M_PR_THK""], ""passive"": [""M_PR_PASSIVE""]}}, "
     json13 .= """MISSION_DESC_GROUP_0302"": {""id"": ""MISSION_DESC_GROUP_0302"", ""num"": 302, "
     json13 .= """titles"": {""en_US"": ""Tickets Only""}, ""indexTitles"": {""en_US"": ""Tickets Only""}, "
@@ -634,6 +634,19 @@ RunAllTests() {
     Test_AssertTrue(InStr(polDef, "Shinedust") > 0, "Policy valuable deferReason mentions Shinedust")
     Test_AssertTrue(Missions_ShouldClaimByPolicy(evVal, ["M_PR_VAL"], hc13Rem.groupStatus.MI_GR_PRIO, hc13Rem, polDef, meta13), "Policy valuable: valuable id ready -> true")
 
+    ; Milestone unlock projection: non-valuable claimable that crosses a valuable milestone (e.g. New Year Day 1 -> 120 Pack HG)
+    hc13StepUnlock := {ok: true, hasStatus: true, groupStatus: {MI_GR_PRIO: {claimable: 1, incomplete: 1, completed: 0}}, incompleteByGroup: {MI_GR_PRIO: ["M_PR_PK"]}, progressById: {}, stepsByGroup: {MI_GR_PRIO: [{id: "MI_GR_RS_PRIO_01", cleared: 0, needed: 1}]}}
+    Test_AssertTrue(Missions_ShouldClaimByPolicy(evVal, ["M_PR_OTHER"], hc13StepUnlock.groupStatus.MI_GR_PRIO, hc13StepUnlock, polDef, meta13), "Policy valuable: non-valuable claim unlocks valuable milestone (0+1>=1) -> true")
+
+    hc13StepNotYet := {ok: true, hasStatus: true, groupStatus: {MI_GR_PRIO: {claimable: 1, incomplete: 1, completed: 0}}, incompleteByGroup: {MI_GR_PRIO: ["M_PR_PK"]}, progressById: {}, stepsByGroup: {MI_GR_PRIO: [{id: "MI_GR_RS_PRIO_01", cleared: 0, needed: 2}]}}
+    Test_AssertTrue(!Missions_ShouldClaimByPolicy(evVal, ["M_PR_OTHER"], hc13StepNotYet.groupStatus.MI_GR_PRIO, hc13StepNotYet, polDef, meta13), "Policy valuable: non-valuable claim does not reach valuable milestone (0+1<2) -> false")
+
+    hc13StepNonVal := {ok: true, hasStatus: true, groupStatus: {MI_GR_PRIO: {claimable: 1, incomplete: 1, completed: 0}}, incompleteByGroup: {MI_GR_PRIO: ["M_PR_PK"]}, progressById: {}, stepsByGroup: {MI_GR_PRIO: [{id: "MI_GR_RS_PRIO_NONVAL", cleared: 0, needed: 1}]}}
+    Test_AssertTrue(!Missions_ShouldClaimByPolicy(evVal, ["M_PR_OTHER"], hc13StepNonVal.groupStatus.MI_GR_PRIO, hc13StepNonVal, polDef, meta13), "Policy valuable: non-valuable claim unlocking non-valuable milestone -> false")
+
+    ; Claimable milestone ID itself must not be counted as a normal mission clear towards another milestone
+    Test_AssertTrue(!Missions_ShouldClaimByPolicy(evVal, ["MI_GR_RS_PRIO_NONVAL"], hc13StepUnlock.groupStatus.MI_GR_PRIO, hc13StepUnlock, polDef, meta13), "Policy valuable: claimable non-valuable milestone does not count as normal clear")
+
     evValNoList := new SpecialEvent("PolValEmpty", SubStr(expFar, 1, 8), SubStr(expFar, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0302", "", "", "MI_GR_TIX", "valuable", 1, 1, 0, 0, 0, 0, 0)
     Test_AssertTrue(Missions_ShouldClaimByPolicy(evValNoList, ["M_TIX_OTHER"], hc13TixRem.groupStatus.MI_GR_TIX, hc13TixRem, polDef, meta13), "Policy valuable with no valuableMissionIds -> true")
 
@@ -643,6 +656,7 @@ RunAllTests() {
 
     evAllSoon := new SpecialEvent("PolAllSoon", SubStr(expSoon, 1, 8), SubStr(expSoon, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "all_ready", 1, 0, 0, 1, 1, 1, 0)
     Test_AssertTrue(Missions_ShouldClaimByPolicy(evAllSoon, ["M_PR_VAL"], hc13Rem.groupStatus.MI_GR_PRIO, hc13Rem, polDef, meta13), "Policy all_ready last 24h non-permanent with valuable ready -> auto safety net true")
+    Test_AssertTrue(Missions_ShouldClaimByPolicy(evAllSoon, ["M_PR_OTHER"], hc13StepUnlock.groupStatus.MI_GR_PRIO, hc13StepUnlock, polDef, meta13), "Policy all_ready last 24h non-permanent unlocking valuable milestone -> auto safety net true")
     Test_AssertTrue(!Missions_ShouldClaimByPolicy(evAllSoon, ["M_PR_OTHER"], hc13Rem.groupStatus.MI_GR_PRIO, hc13Rem, polDef, meta13), "Policy all_ready last 24h non-permanent with non-valuable only -> false while rem>0")
 
     evAllSoonNoVal := new SpecialEvent("PolAllSoonNoVal", SubStr(expSoon, 1, 8), SubStr(expSoon, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0302", "", "", "MI_GR_TIX", "all_ready", 1, 0, 0, 0, 0, 0, 0)
