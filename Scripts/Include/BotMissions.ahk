@@ -193,6 +193,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
     claimedGiftEventsThisRun := {}
     missingFromListEvents := {}
     missionCardWatcherStarted := false
+    openedMissionsUi := false
 
     if (claimDaily || !specialDone) {
         helperClaims := GetPtcgpbMissionClaims(1)
@@ -214,6 +215,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
         ; --- Navigate to Missions page and activate the List tab ---
         if (!NavigateToMissions())
             return {daily: false, special: false, eliteDeckRestart: false}
+        openedMissionsUi := true
 
         if (!(IsObject(helperClaims) && helperClaims.ok)) {
             helperClaims := GetPtcgpbMissionClaims(2)
@@ -225,6 +227,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                     if (didAuto || postAutoSig != preAutoSig) {
                         if (!NavigateToMissions())
                             return {daily: false, special: false, eliteDeckRestart: false}
+                        openedMissionsUi := true
                         if (!(IsObject(helperClaims) && helperClaims.ok))
                             helperClaims := GetPtcgpbMissionClaims(2)
                     }
@@ -629,6 +632,9 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
             setMetaData()
         }
     }
+
+    if (openedMissionsUi)
+        GoToMain()
 
     return {daily: dailyClaimed, special: specialEligible, eliteDeckRestart: false}
 }
@@ -2117,9 +2123,10 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     changedWindow := 0
+    dexSwipeHits := 0
     Loop {
         if (A_Index >= 2 && matchMode != "needle" && FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)) {
-            SkipCardReveal(false)
+            SkipCardReveal()
             eventResult[specialEventName] := true
             return true
         }
@@ -2132,6 +2139,8 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
             Delay(0.6)
         }
 
+        if (DismissCardDexSwipeRegister(dexSwipeHits))
+            continue
         if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
             adbClick_wbb(247, 500)
             Delay(1)
@@ -2148,14 +2157,14 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
             return true
         }
         if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
-            SkipCardReveal(true)
+            SkipCardReveal()
             eventResult[specialEventName] := true
             return true
         }
         if (!FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true) && !FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)) {
-            SkipCardReveal(false)
+            SkipCardReveal()
             if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
-                SkipCardReveal(false)
+                SkipCardReveal()
                 eventResult[specialEventName] := true
                 return true
             }
@@ -2168,7 +2177,7 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
                 if (IsObject(recheck) && recheck.ok && !recheck.byGroup.HasKey(masterGroupId)) {
                     session.set("lastMissionClaimsRecheck", {tick: A_TickCount, data: recheck})
                     LogInfo("Missions: helper confirms 0 claimable left for '" . specialEventName . "', done")
-                    SkipCardReveal(true)
+                    SkipCardReveal()
                     eventResult[specialEventName] := true
                     return true
                 }
@@ -2198,7 +2207,7 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
         }
 
         if (changedWindow > 3) {
-            SkipCardReveal(false)
+            SkipCardReveal()
             eventResult[specialEventName] := true
             return true
         }
@@ -2552,7 +2561,7 @@ Missions_EnsureListTab() {
             Delay(1)
         }
         if (Missions_HasRevealOverlayBtn()) {
-            SkipCardReveal(false)
+            SkipCardReveal()
             continue
         }
         if (FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0)) {
@@ -2870,7 +2879,8 @@ HandleMissionDeckFailsafe() {
 }
 
 Missions_HasRevealOverlayBtn() {
-    return (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true)
+    return (FindOrLoseImage("Create_SwipeForRegisterDexIcon", 0, 0, 20, true)
+        || FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true)
         || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true)
         || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true)
         || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)
@@ -2884,20 +2894,14 @@ Missions_HasRevealOverlayBtn() {
 ; starting or running: it ignores ESC and only shows Skip after a tap. Never
 ; click (146, 489) unless an explicit Next button is visible, because on the
 ; normal Missions screen (146, 489) is the X button that closes Missions.
-SkipCardReveal(waitForRevealStart := false) {
-    if (waitForRevealStart) {
-        Loop, 3 {
-            if ((!FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true) && !FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true))
-                || Missions_HasRevealOverlayBtn())
-                break
-            Sleep, 200
-        }
-    }
-
+SkipCardReveal() {
     if (!Missions_HasRevealOverlayBtn() && (FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true) || FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)))
         return
 
+    dexSwipeHits := 0
     Loop, 25 {
+        if (DismissCardDexSwipeRegister(dexSwipeHits))
+            continue
         if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
             adbClick_wbb(247, 500)
             Delay(1)

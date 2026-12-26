@@ -1039,11 +1039,14 @@ ReceiveGiftExtended(ignoreRFlag := false) {
     claimConfirmed := false
     nonPackDone := false
     sawNonPackPopup := false
+    dexSwipeHits := 0
     Loop, %maxClaimAttempts% {
         adbClick(212, 427)
         Delay(1.0)
         dismissedPopup := false
         Loop, 5 {
+            if (DismissCardDexSwipeRegister(dexSwipeHits))
+                continue
             if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
                 adbClick_wbb(247, 500)
                 Delay(1)

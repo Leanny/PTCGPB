@@ -1913,11 +1913,29 @@ GetNeedle(Path) {
     }
 }
 
+DismissCardDexSwipeRegister(ByRef hits) {
+    if (!FindOrLoseImage("Create_SwipeForRegisterDexIcon", 0, 0, 20, true)) {
+        hits := 0
+        return false
+    }
+    hits++
+    if (hits <= 2) {
+        adbClick_wbb(247, 500) ; center of bottom-right >| Skip button
+    } else {
+        adbSwipe_wbb("266 770 266 355 250") ; fallback: swipe card up to register in Card Dex
+        hits := 0
+    }
+    Delay(1)
+    return true
+}
+
 GoToMain() {
     global session
 
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
+    dexSwipeHits := 0
+    unrecognizedCount := 0
     Loop, {
         ; Never run DownloadUpdate over an active Home screen (avoids OCR on
         ; GoToMain's normal quit-dialog exit), and pass declineResumeBattle=false
@@ -1942,6 +1960,8 @@ GoToMain() {
             Delay(2)
             session.set("failSafe", A_TickCount)
             failSafeTime := 0
+            dexSwipeHits := 0
+            unrecognizedCount := 0
             CreateStatusMessage("Moving to Main`n(tap Welcome after restart)")
             continue
         }
@@ -1955,17 +1975,26 @@ GoToMain() {
             Delay(2)
             session.set("failSafe", A_TickCount)
             failSafeTime := 0
+            dexSwipeHits := 0
+            unrecognizedCount := 0
             CreateStatusMessage("Moving to Main`n(cancel quit after restart)")
             continue
         }
 
+        if (DismissCardDexSwipeRegister(dexSwipeHits)) {
+            unrecognizedCount := 0
+            continue
+        }
+
         if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
+            unrecognizedCount := 0
             adbClick_wbb(247, 500)
             Delay(1)
             continue
         }
 
         if (FindOrLoseImage("Pack_NextButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Next2", 0, 0, , true) || FindOrLoseImage("NextPromo", 0, 0, , true)) {
+            unrecognizedCount := 0
             adbClick_wbb(146, 489)
             Delay(1)
             continue
@@ -1982,18 +2011,29 @@ GoToMain() {
             break
         }
         else if (FindOrLoseImage("Common_ActivatedSocialInMainMenu", 0, 0, , true)) {
+            unrecognizedCount := 0
             adbClick_wbb(35, 511) ; Home tab (ESC on Social triggers Quit dialog)
         }
+        else if (!FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true) && !FindOrLoseImage("Common_PopupXButtonInMain", 0, 0, , true)) {
+            unrecognizedCount++
+            if (unrecognizedCount >= 3 && Mod(unrecognizedCount, 2) = 1)
+                adbClick_wbb(138, 451) ; wake Skip on fullscreen immersive card reveals (ignore ESC)
+            else
+                adbInputEvent("111") ;send ESC
+        }
         else{
+            unrecognizedCount := 0
             adbInputEvent("111") ;send ESC
         }
 
         if(FindOrLoseImage("Common_PopupXButtonInMain", 0, , , true)){
+            unrecognizedCount := 0
             adbClick_wbb(137, 480)
             Delay(1)
         }
 
         if(FindOrLoseImage("TradeUnlocked", 0, , , true)){
+            unrecognizedCount := 0
             adbInputEvent("111") ;send ESC
             Delay(1)
         }

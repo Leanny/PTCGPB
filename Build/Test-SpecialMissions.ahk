@@ -1237,6 +1237,9 @@ MuMu_EnsurePtcgpbHelper(p*) {
 LogUserAction(p*) {
     return
 }
+DismissCardDexSwipeRegister(ByRef hits) {
+    return false
+}
 
 #Include %A_ScriptDir%\..\Scripts\Include\UiTheme.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\SpecialEventManager.ahk
