@@ -44,6 +44,8 @@ global pToken := Gdip_Startup()
 #Include %A_ScriptDir%\..\Scripts\Include\Utils.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\MumuHelper.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\AccountMetadata.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\SpecialEvent.ahk
+#Include %A_ScriptDir%\..\Scripts\Include\BattleCatalog.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\Database.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\AccountManager.ahk
 #Include %A_ScriptDir%\..\Scripts\Include\RapidOcr.ahk

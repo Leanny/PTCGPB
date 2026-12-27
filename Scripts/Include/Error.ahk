@@ -7,6 +7,8 @@
     , "Common_PopupXButtonInMain"] ; keep last: real errors win, the X only gates the News OCR
 global errorFuncList := {}
 global interceptProc := false
+global g_lastErrorPopupTick := 0
+global g_lastErrorPopupName := ""
 
 errorFuncList["Common_Error"] := Func("procError_Common")
 errorFuncList["Common_Error_Cache"] := Func("procError_Cache")
@@ -17,7 +19,7 @@ errorFuncList["Common_Error_3ButtonError_Nodata"] := Func("procError_NoSaveData"
 errorFuncList["Common_PopupXButtonInMain"] := Func("procError_NewsPopup")
 
 ErrorCheckInScreen(pBitmap, searchVariation := 20){
-    global needlesDict, errorImageList, errorFuncList, interceptProc
+    global needlesDict, errorImageList, errorFuncList, interceptProc, g_lastErrorPopupTick, g_lastErrorPopupName
     static lastCheckTick := 0
 
     if (interceptProc)
@@ -38,8 +40,11 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
         vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
             , needleObj.coords.endX, needleObj.coords.endY, searchVariation, vPosXY, yBias)
         if (vRet = 1) {
-            if (value != "Common_PopupXButtonInMain")
+            if (value != "Common_PopupXButtonInMain") {
+                g_lastErrorPopupTick := A_TickCount
+                g_lastErrorPopupName := value
                 LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
+            }
             errorFuncList[value].Call()
             break
         }

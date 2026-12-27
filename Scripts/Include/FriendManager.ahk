@@ -550,7 +550,7 @@ RemoveFriends(allowStopExit := true) {
     writeLastActivityEpoch(session.get("scriptName"), 4000)
 
     ; Only allow RemoveFriends in Inject Wonderpick 96P+ mode
-    if (botConfig.get("deleteMethod") != "Inject Wonderpick 96P+" && !botConfig.get("useSoloIdsFile")) {
+    if (botConfig.get("deleteMethod") != "Inject Wonderpick 96P+") {
         LogInfo("RemoveFriends skipped: unsupported delete method | account=" . cleanupAccount . " | deleteMethod=" . botConfig.get("deleteMethod") . " | useSoloIdsFile=" . botConfig.get("useSoloIdsFile"))
         DeadCheck := 0
         IniWrite, 0, % session.get("scriptIniFile"), UserSettings, DeadCheck
