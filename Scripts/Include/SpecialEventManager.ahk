@@ -6,7 +6,7 @@ SpecialEventMgr_Open(popupX := "", popupY := "") {
     global se_EventName, se_ExpiryDate, se_ExpiryTime, se_ClaimPolicy
     global se_ClaimGiftBox, se_AutoWonderPick, se_AutoSendThanks, se_AutoBattle, se_BattleCapLbl, se_BattleCap, hSeBattleCap, se_AutoWishlist, se_AutoAccessories, se_MsProgressText, se_EndDateLabel, se_SaveBtn
     global g_seBattleCapOpts
-    global g_seSavedLVHwnd, g_seCatalogLVHwnd, g_seMissionsLVHwnd, g_seMissionRowMeta
+    global g_seSavedLVHwnd, g_seCatalogLVHwnd, g_seMissionsLVHwnd, g_seMissionRowMeta, g_seCatalogRowMeta
     global g_seRewardsChipHwnd, g_seMilestonesChipHwnd, g_seMsHdr, g_seMissionsHdr, g_seMainHwnd
 
     Gui, SpecialEventMgr:Destroy
@@ -29,7 +29,7 @@ SpecialEventMgr_Open(popupX := "", popupY := "") {
     Gui, SpecialEventMgr:Font, s9 Norm cWhite, Segoe UI
     Gui, SpecialEventMgr:Add, Text, x16 y242 w38 cD0D0D0, Filter:
     Gui, SpecialEventMgr:Add, Edit, x56 y238 w364 h24 +Multi -VScroll -WantReturn -Wrap -E0x200 +HwndhSeFilter gSpecialEventMgr_OnFilterChanged vse_CatalogFilter cWhite
-    Gui, SpecialEventMgr:Add, ListView, x16 y270 w404 h304 -Multi +AltSubmit -LV0x10 +0x8 +NoSortHdr -E0x200 +Border Background15171B cE8E8E8 +Hwndg_seCatalogLVHwnd gSpecialEventMgr_OnCatalogLV vse_CatalogLV, Status|Event|Ends
+    Gui, SpecialEventMgr:Add, ListView, x16 y270 w404 h304 -Multi +AltSubmit -LV0x10 +0x8 +NoSortHdr -E0x200 +Border Background15171B cE8E8E8 +Hwndg_seCatalogLVHwnd gSpecialEventMgr_OnCatalogLV vse_CatalogLV, Status|Event|Ends|Saved
 
     ; === Vertical Divider ===
     Gui, SpecialEventMgr:Add, Progress, x432 y16 w1 h558 Background22262E c22262E, 100
@@ -129,6 +129,7 @@ SpecialEventMgr_Open(popupX := "", popupY := "") {
     SpecialEventMgr_FitSavedCols()
     SpecialEventMgr_FitCatalogCols()
     SpecialEventMgr_FitMissionsCols()
+    SpecialEventMgr_ApplyCatalogCellColors(g_seCatalogRowMeta)
     SpecialEventMgr_LockListViewHeader(g_seSavedLVHwnd)
     SpecialEventMgr_LockListViewHeader(g_seCatalogLVHwnd)
     SpecialEventMgr_LockListViewHeader(g_seMissionsLVHwnd)
@@ -218,7 +219,12 @@ SpecialEventMgr_FitSavedCols() {
 
 SpecialEventMgr_FitCatalogCols() {
     global g_seCatalogLVHwnd
-    SpecialEventMgr_FitListViewCols(g_seCatalogLVHwnd, [56, 0, 78], 2)
+    SpecialEventMgr_FitListViewCols(g_seCatalogLVHwnd, [52, 0, 78, 44], 2)
+    if (g_seCatalogLVHwnd) {
+        Gui, SpecialEventMgr:Default
+        Gui, SpecialEventMgr:ListView, se_CatalogLV
+        LV_ModifyCol(4, "Center")
+    }
 }
 
 SpecialEventMgr_FitMissionsCols() {
@@ -244,6 +250,98 @@ SpecialEventMgr_FormatDateEu(ymd) {
 
 SpecialEventMgr_FormatIsoDatesToEu(str) {
     return RegExReplace(str, "(\d{4})-(\d{2})-(\d{2})", "$3/$2/$1")
+}
+
+SpecialEventMgr_GetSavedGroupMaps() {
+    global g_seActiveItems
+    byGid := {}
+    byMasterGid := {}
+    if (IsObject(g_seActiveItems)) {
+        for _, item in g_seActiveItems {
+            if (IsObject(item)) {
+                if (item.gid != "")
+                    byGid[item.gid] := true
+                if (item.masterGid != "")
+                    byMasterGid[item.masterGid] := true
+            }
+        }
+        return {byGid: byGid, byMasterGid: byMasterGid}
+    }
+    eventsDir := A_ScriptDir . "\SpecialEvents\Events"
+    if (InStr(FileExist(eventsDir), "D")) {
+        Loop, Files, %eventsDir%\*.sevt, F
+        {
+            fp := A_LoopFileFullPath
+            IniRead, gid, %fp%, TargetInfo, MissionGroupId, % ""
+            if (gid != "" && gid != "ERROR")
+                byGid[gid] := true
+            IniRead, mgid, %fp%, TargetInfo, MasterGroupId, % ""
+            if (mgid != "" && mgid != "ERROR")
+                byMasterGid[mgid] := true
+        }
+    }
+    return {byGid: byGid, byMasterGid: byMasterGid}
+}
+
+SpecialEventMgr_IsCatalogGroupSaved(grp, savedMaps) {
+    if (!IsObject(grp) || !IsObject(savedMaps))
+        return false
+    if (grp.id != "" && IsObject(savedMaps.byGid) && savedMaps.byGid.HasKey(grp.id))
+        return true
+    if (grp.masterGroupId != "" && IsObject(savedMaps.byMasterGid) && savedMaps.byMasterGid.HasKey(grp.masterGroupId))
+        return true
+    return false
+}
+
+SpecialEventMgr_ApplyCatalogCellColors(rowMetas) {
+    global g_seCatalogLVHwnd
+    if (!g_seCatalogLVHwnd || !IsFunc("Ui_SetListViewCellColors"))
+        return
+    if (!IsObject(rowMetas) || rowMetas.Length() = 0) {
+        Ui_SetListViewCellColors(g_seCatalogLVHwnd, "")
+        return
+    }
+    cellColors := {}
+    for idx, meta in rowMetas {
+        if (!IsObject(meta))
+            continue
+        if (meta.stCol = "ACTIVE")
+            stRgb := 0x4ADE80
+        else if (meta.stCol = "SOON")
+            stRgb := 0xE5C07B
+        else if (meta.stCol = "PERM")
+            stRgb := 0x56B6C2
+        else
+            stRgb := 0x6B7280
+        rowCols := {}
+        rowCols[0] := Ui_RgbToBgr(stRgb)
+        rowCols[1] := Ui_RgbToBgr(meta.saved ? 0xF2F4F8 : 0xC8D0DC)
+        rowCols[2] := Ui_RgbToBgr(0x9AA0A6)
+        rowCols[3] := Ui_RgbToBgr(meta.saved ? 0x4ADE80 : 0x6B7280)
+        cellColors[idx] := rowCols
+    }
+    Ui_SetListViewCellColors(g_seCatalogLVHwnd, cellColors)
+}
+
+SpecialEventMgr_SyncCatalogSavedIndicators() {
+    global g_seCatalogFiltered, g_seCatalogRowMeta, g_seCatalogLVHwnd
+    if (!g_seCatalogLVHwnd || !IsObject(g_seCatalogFiltered))
+        return
+    savedMaps := SpecialEventMgr_GetSavedGroupMaps()
+    if (!IsObject(g_seCatalogRowMeta))
+        g_seCatalogRowMeta := []
+    GuiControl, SpecialEventMgr:-Redraw, se_CatalogLV
+    Gui, SpecialEventMgr:Default
+    Gui, SpecialEventMgr:ListView, se_CatalogLV
+    for idx, grp in g_seCatalogFiltered {
+        isSaved := SpecialEventMgr_IsCatalogGroupSaved(grp, savedMaps)
+        LV_Modify(idx, "Col4", isSaved ? Chr(0x2713) : "")
+        if (idx <= g_seCatalogRowMeta.Length() && IsObject(g_seCatalogRowMeta[idx]))
+            g_seCatalogRowMeta[idx].saved := isSaved
+    }
+    SpecialEventMgr_ApplyCatalogCellColors(g_seCatalogRowMeta)
+    GuiControl, SpecialEventMgr:+Redraw, se_CatalogLV
+    GuiControl, SpecialEventMgr:MoveDraw, se_CatalogLV
 }
 
 SpecialEventMgr_NormalizeExpiryDateInput(rawDate) {
@@ -333,10 +431,12 @@ SpecialEventMgr_RefreshCatalogStatus() {
 }
 
 SpecialEventMgr_PopulateCatalogLV(filterText := "", selectGroupId := "") {
-    global g_seCatalogFiltered, g_seSelectedCatalogIdx, g_seSuppressLvEvents
+    global g_seCatalogFiltered, g_seSelectedCatalogIdx, g_seSuppressLvEvents, g_seCatalogRowMeta
 
     cat := SpecialEvent_LoadMissionsLocaleCatalog()
+    savedMaps := SpecialEventMgr_GetSavedGroupMaps()
     g_seCatalogFiltered := []
+    g_seCatalogRowMeta := []
     g_seSelectedCatalogIdx := 0
     filterTrim := Trim(filterText)
     utcNow := A_NowUTC
@@ -357,38 +457,49 @@ SpecialEventMgr_PopulateCatalogLV(filterText := "", selectGroupId := "") {
             }
 
             dispTitle := (grp.enTitle != "") ? grp.enTitle : grp.itTitle
+            openKey := Format("{:014d}", (grp.openAt != "") ? (grp.openAt + 0) : 99999999999999)
+            closeKey := Format("{:014d}", (grp.closeAt != "") ? (grp.closeAt + 0) : 99999999999999)
             if (status = "ACTIVE") {
                 stCol := "ACTIVE"
                 endCol := SpecialEventMgr_FormatDateEu(SubStr(grp.closeAt, 1, 8))
                 bucket := 0
-                sk := Format("{:014d}", 99999999999999 - (grp.openAt != "" ? (grp.openAt + 0) : 0))
+                sk := openKey . "|" . closeKey
             } else if (status = "UPCOMING") {
                 stCol := "SOON"
                 endCol := SpecialEventMgr_FormatDateEu(SubStr(grp.closeAt, 1, 8))
                 bucket := 1
-                sk := Format("{:014d}", (grp.openAt != "" ? (grp.openAt + 0) : 0))
+                sk := openKey . "|" . closeKey
             } else if (status = "PERMANENT") {
                 stCol := "PERM"
                 endCol := "-"
                 bucket := 2
-                sk := Format("{:014d}", 99999999999999 - grp.num)
+                sk := openKey . "|" . Format("{:014d}", grp.num)
             } else if (status = "EXPIRED") {
                 stCol := "ENDED"
                 endCol := SpecialEventMgr_FormatDateEu(SubStr(grp.closeAt, 1, 8))
                 bucket := 3
-                sk := Format("{:014d}", 99999999999999 - (grp.closeAt != "" ? (grp.closeAt + 0) : 0))
+                sk := openKey . "|" . closeKey
             } else {
                 stCol := "TAB"
                 endCol := (grp.closeAt != "" && !grp.isPermanent) ? SpecialEventMgr_FormatDateEu(SubStr(grp.closeAt, 1, 8)) : "-"
                 bucket := 4
-                sk := Format("{:014d}", 99999999999999 - grp.num)
+                sk := openKey . "|" . Format("{:014d}", grp.num)
             }
 
+            isSaved := SpecialEventMgr_IsCatalogGroupSaved(grp, savedMaps)
             if (filterTrim != "") {
-                if (!InStr(dispTitle, filterTrim) && !InStr(grp.itTitle, filterTrim) && !InStr(grp.id, filterTrim) && !InStr(grp.masterGroupId, filterTrim) && !InStr(stCol, filterTrim))
+                StringLower, filterLow, filterTrim
+                if (filterLow = "saved") {
+                    if (!isSaved)
+                        continue
+                } else if (filterLow = "unsaved") {
+                    if (isSaved)
+                        continue
+                } else if (!InStr(dispTitle, filterTrim) && !InStr(grp.itTitle, filterTrim) && !InStr(grp.id, filterTrim) && !InStr(grp.masterGroupId, filterTrim) && !InStr(stCol, filterTrim)) {
                     continue
+                }
             }
-            entriesById[grp.id] := {grp: grp, stCol: stCol, title: dispTitle, endCol: endCol}
+            entriesById[grp.id] := {grp: grp, stCol: stCol, title: dispTitle, endCol: endCol, saved: isSaved}
             sortKeys .= bucket . "|" . sk . "|" . grp.id . "`n"
         }
     }
@@ -411,7 +522,8 @@ SpecialEventMgr_PopulateCatalogLV(filterText := "", selectGroupId := "") {
                 continue
             entry := entriesById[gid]
             g_seCatalogFiltered.Push(entry.grp)
-            rowNum := LV_Add("", entry.stCol, entry.title, entry.endCol)
+            g_seCatalogRowMeta.Push({stCol: entry.stCol, saved: entry.saved})
+            rowNum := LV_Add("", entry.stCol, entry.title, entry.endCol, entry.saved ? Chr(0x2713) : "")
             if (selectGroupId != "" && gid = selectGroupId)
                 selRow := rowNum
         }
@@ -420,6 +532,7 @@ SpecialEventMgr_PopulateCatalogLV(filterText := "", selectGroupId := "") {
         LV_Modify(selRow, "Select Focus Vis")
         g_seSelectedCatalogIdx := selRow
     }
+    SpecialEventMgr_ApplyCatalogCellColors(g_seCatalogRowMeta)
     GuiControl, SpecialEventMgr:+Redraw, se_CatalogLV
     SpecialEventMgr_FitCatalogCols()
 }
@@ -453,6 +566,9 @@ SpecialEventMgr_RefreshSavedLV(selectFileName := "") {
             IniRead, gid, %fp%, TargetInfo, MissionGroupId, % ""
             if (gid = "ERROR")
                 gid := ""
+            IniRead, mgid, %fp%, TargetInfo, MasterGroupId, % ""
+            if (mgid = "ERROR")
+                mgid := ""
             if (!isPerm && evDate = "" && gid != "" && IsObject(cat) && IsObject(cat.byId) && cat.byId.HasKey(gid) && cat.byId[gid].isPermanent)
                 isPerm := 1
             if (gid = "") {
@@ -485,7 +601,7 @@ SpecialEventMgr_RefreshSavedLV(selectFileName := "") {
             }
             dispDate := isPerm ? "Permanent" : (evDate != "" ? SpecialEventMgr_FormatDateEu(evDate) : "-")
             dispName := (evName != "") ? evName : A_LoopFileName
-            item := {path: fp, fileName: A_LoopFileName, name: evName, date: evDate, time: evTime, isPerm: isPerm, gid: gid}
+            item := {path: fp, fileName: A_LoopFileName, name: evName, date: evDate, time: evTime, isPerm: isPerm, gid: gid, masterGid: mgid}
             g_seActiveItems.Push(item)
             rowNum := LV_Add("", dispName, dispDate, polStr, autoStr)
             if (selectFileName != "" && A_LoopFileName = selectFileName)
@@ -498,6 +614,7 @@ SpecialEventMgr_RefreshSavedLV(selectFileName := "") {
     }
     GuiControl, SpecialEventMgr:+Redraw, se_SavedLV
     SpecialEventMgr_FitSavedCols()
+    SpecialEventMgr_SyncCatalogSavedIndicators()
 
     if (selRow > 0)
         SpecialEventMgr_LoadSavedByIndex(selRow, true)

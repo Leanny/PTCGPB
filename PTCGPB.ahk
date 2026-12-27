@@ -845,8 +845,8 @@ UpdateDiscordSettingsButtonText() {
         btnRgb := 0xE06C75
     } else {
         statusText := activeProfile . " Discord configured"
-        fontColor := "c6CC644"
-        btnRgb := 0x6CC644
+        fontColor := "cWhite"
+        btnRgb := ""
     }
 
     Gui, Font, s9 Norm %fontColor%, Segoe UI
@@ -1133,6 +1133,45 @@ PTCGPB_PopupRightOfCtl(anchorCtl, popupWidth, gapPx, ByRef outX, ByRef outY, pop
         outY := waBottom - physH - 8
     if (outY < waTop)
         outY := waTop + 8
+}
+
+; Computes centered x/y on the monitor containing the main window (physical pixels).
+PTCGPB_PopupCenterOnMainMonitor(popupWidth, popupHeight, ByRef outX, ByRef outY) {
+    global MainGuiName
+
+    WinGetPos, mwX, mwY, mwW, mwH, ahk_id %MainGuiName%
+    if (!mwW)
+        WinGetPos, mwX, mwY, mwW, mwH, A
+    refX := mwW ? (mwX + mwW // 2) : 0
+    refY := mwH ? (mwY + mwH // 2) : 0
+
+    SysGet, monCount, MonitorCount
+    foundMon := false
+    if (mwW) {
+        Loop, %monCount% {
+            SysGet, wa, MonitorWorkArea, %A_Index%
+            if (refX >= waLeft && refX < waRight && refY >= waTop && refY < waBottom) {
+                foundMon := true
+                break
+            }
+        }
+    }
+    if (!foundMon)
+        SysGet, wa, MonitorWorkArea
+
+    dpiScale := A_ScreenDPI / 96.0
+    SysGet, capH, 4
+    SysGet, frmX, 7
+    SysGet, frmY, 8
+    physW := Round(popupWidth * dpiScale) + (frmX * 2)
+    physH := Round(popupHeight * dpiScale) + capH + (frmY * 2)
+
+    outX := waLeft + ((waRight - waLeft - physW) // 2)
+    outY := waTop + ((waBottom - waTop - physH) // 2)
+    if (outX < waLeft)
+        outX := waLeft
+    if (outY < waTop)
+        outY := waTop
 }
 
 ; =================== UI - Pack Selection(New Window, Details) ===================
@@ -1583,10 +1622,10 @@ UpdateGroupRerollButtonText() {
         statusText .= " + Auto"
     statusText .= " | IDs " . idsStatus . " VIP " . vipStatus
 
-    Gui, Font, s9 Norm c6CC644, Segoe UI
+    Gui, Font, s9 Norm cWhite, Segoe UI
     GuiControl, Font, ui_GroupRerollButton
     GuiControl,, ui_GroupRerollButton, %statusText%
-    Ui_SetButtonTextColor("ui_GroupRerollButton", 0x6CC644)
+    Ui_SetButtonTextColor("ui_GroupRerollButton", "")
     Gui, Font, s9 Norm cWhite, Segoe UI
 }
 
@@ -1783,10 +1822,10 @@ UpdateS4TButtonText() {
             statusText .= " +" . (enabledOptions.Length() - 1)
     }
 
-    Gui, Font, s9 Norm c6CC644, Segoe UI
+    Gui, Font, s9 Norm cWhite, Segoe UI
     GuiControl, Font, ui_S4TButton
     GuiControl,, ui_S4TButton, %statusText%
-    Ui_SetButtonTextColor("ui_S4TButton", 0x6CC644)
+    Ui_SetButtonTextColor("ui_S4TButton", "")
     Gui, Font, s9 Norm cWhite, Segoe UI
 }
 
@@ -1927,7 +1966,6 @@ return
 ShowToolsAndSystemSettings:
     HelpTT_DismissForClick()
     Gui, Submit, NoHide
-    toolsAnchor := A_GuiControl
 
     Gui, ToolsAndSystemSelect:Destroy
     Gui, ToolsAndSystemSelect:New, +ToolWindow -MaximizeBox -MinimizeBox +LastFound, Tools & System Settings
@@ -2154,7 +2192,7 @@ ShowToolsAndSystemSettings:
     Gui, ToolsAndSystemSelect:Add, Button, x460 y%buttonY% w84 h28 gCancelToolsAndSystemSettings BackgroundTrans, Cancel
     finalY := buttonY + 40
 
-    PTCGPB_PopupRightOfCtl(toolsAnchor, 560, 12, popupX, popupY, finalY)
+    PTCGPB_PopupCenterOnMainMonitor(560, finalY, popupX, popupY)
     Ui_ApplyDarkTheme("ToolsAndSystemSelect")
     Gui, ToolsAndSystemSelect:Show, x%popupX% y%popupY% w560 h%finalY%
 return
@@ -2221,7 +2259,7 @@ return
 
 OpenSpecialEventManager:
     LogUserAction("Open special event manager")
-    PTCGPB_PopupRightOfCtl("ui_ToolsPicture", 980, 12, popupX, popupY, 634)
+    PTCGPB_PopupCenterOnMainMonitor(980, 634, popupX, popupY)
     SpecialEventMgr_Open(popupX, popupY)
 return
 
