@@ -418,13 +418,8 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
 
                     Delay(2)
 
-                    ; special case: welcome back screen
-                    if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-                        LogInfo("Missions: dismissing WelcomeBackPreClaim", "ADB.txt")
-                        CreateStatusMessage("Welcome Back missions`nDismissing PreClaim...",,,, false)
-                        adbClick_wbb(137, 389)
-                        Delay(1)
-                    }
+                    ; special case: welcome back / first-mission-completed modal
+                    Missions_DismissPreClaimPopup("Missions")
 
                     ; Check for Daily Missions on this page
                     if (claimDaily && !dailyClaimed && FindOrLoseImage("Mission_DailyMissionImage", 0, failSafeTime)) {
@@ -1973,6 +1968,26 @@ Missions_ApplyHelperClaimsFilter(helperClaims, ByRef claimDaily, doSpecial, ByRe
 ; tab the game opens on active (List tab is activated lazily when needed).
 ; Returns true if the missions page was reached, false on timeout.
 ;-------------------------------------------------------------------------------
+; Dismisses the one-time mission-completed / Welcome Back pre-claim modal
+; ("Congratulations! You've completed a mission...").
+; Tries 137,389 (Welcome Back OK), then 137,378 and 137,365 (shorter 2-line
+; modal OK / MuMu v4 bias) if still visible.
+; Returns 1 if detected and dismissed, -1 if still visible after retries, 0 if not present.
+Missions_DismissPreClaimPopup(logContext := "Missions") {
+    if (!FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true))
+        return 0
+    LogInfo(logContext . ": dismissing WelcomeBackPreClaim", "ADB.txt")
+    CreateStatusMessage("Mission popup`nDismissing PreClaim...",,,, false)
+    for _, clickY in [389, 378, 365] {
+        adbClick_wbb(137, clickY)
+        Delay(0.7)
+        if (!FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true))
+            return 1
+    }
+    LogWarn(logContext . ": WelcomeBackPreClaim still visible after OK retries (389/378/365)", "ADB.txt")
+    return -1
+}
+
 NavigateToMissions() {
     global session
 
@@ -1981,11 +1996,12 @@ NavigateToMissions() {
     Loop {
         adbClick(261, 478)
         Delay(1)
+        if (Missions_DismissPreClaimPopup("NavigateToMissions") = 1)
+            break
         if (FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, failSafeTime)
             || FindOrLoseImage("Mission_ActivatedListTabButton", 0, failSafeTime)
             || FindOrLoseImage("Mission_GoToDexButtonIcon", 0, failSafeTime)
-            || FindOrLoseImage("Mission_DailyMissionImage", 0, failSafeTime)
-            || FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, failSafeTime, , true))
+            || FindOrLoseImage("Mission_DailyMissionImage", 0, failSafeTime))
             break
         if (FindOrLoseImage("MissionDeck", 0, failSafeTime)) {
             HandleMissionDeckFailsafe()
@@ -2067,6 +2083,10 @@ ClaimDailyOnCurrentTab(claimItems := "", masterGroupId := "") {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop {
+        if (Missions_DismissPreClaimPopup("ClaimDaily") = 1) {
+            session.set("failSafe", A_TickCount)
+            continue
+        }
         Delay(A_Index = 1 ? 0.3 : 1.0)
         adbClick(174, 427)
         Delay(0.5)
@@ -2125,6 +2145,11 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
     changedWindow := 0
     dexSwipeHits := 0
     Loop {
+        if (Missions_DismissPreClaimPopup("ClaimSpecial:" . specialEventName) = 1) {
+            session.set("failSafe", A_TickCount)
+            changedWindow := 0
+            continue
+        }
         if (A_Index >= 2 && matchMode != "needle" && FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)) {
             SkipCardReveal()
             eventResult[specialEventName] := true
@@ -2556,10 +2581,8 @@ Missions_EnsureListTab() {
             LogWarn("Missions_EnsureListTab: timed out waiting for ListActivated")
             return false
         }
-        if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-            adbClick_wbb(137, 389)
-            Delay(1)
-        }
+        if (Missions_DismissPreClaimPopup("Missions_EnsureListTab") != 0)
+            continue
         if (Missions_HasRevealOverlayBtn()) {
             SkipCardReveal()
             continue
@@ -2594,13 +2617,16 @@ Missions_WaitForLandedTab(locale, ocrAvailable, checkDailyNeedle, hasOcrTargets)
     detailSeenSince := 0
 
     Loop {
+        elapsedMs := A_TickCount - startTick
+        if (elapsedMs >= maxWaitMs) {
+            LogWarn("Missions: timed out waiting for landed tab to settle (" . (elapsedMs // 1000) . "s), switching to List")
+            return {kind: "timeout", hdr: ""}
+        }
         if (FindOrLoseImage("MissionDeck", 0, 0)) {
             HandleMissionDeckFailsafe()
             return {kind: "aborted", hdr: ""}
         }
-        if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-            adbClick_wbb(137, 389)
-            Delay(1)
+        if (Missions_DismissPreClaimPopup("Missions_WaitForLandedTab") != 0) {
             listSeenSince := 0
             detailSeenSince := 0
             continue
@@ -2634,11 +2660,6 @@ Missions_WaitForLandedTab(locale, ocrAvailable, checkDailyNeedle, hasOcrTargets)
             }
         }
 
-        elapsedMs := A_TickCount - startTick
-        if (elapsedMs >= maxWaitMs) {
-            LogWarn("Missions: timed out waiting for landed tab to settle (" . (elapsedMs // 1000) . "s), switching to List")
-            return {kind: "timeout", hdr: ""}
-        }
         if (elapsedMs >= 2000)
             CreateStatusMessage("Waiting for Missions tab...(" . (elapsedMs // 1000) . "/" . (maxWaitMs // 1000) . " seconds)")
         Sleep, 200
@@ -2740,11 +2761,14 @@ Missions_MatchLandedHeaderTarget(hdr, targets) {
 Missions_VerifyTabHeader(expectedHeaderTitle, locale) {
     waitStart := A_TickCount
     While ((A_TickCount - waitStart) < 4000) {
+        if (Missions_DismissPreClaimPopup("VerifyTabHeader") != 0)
+            continue
         if (!FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0))
             break
         Sleep, 150
     }
     Sleep, 350
+    Missions_DismissPreClaimPopup("VerifyTabHeader")
     return Missions_CheckCurrentHeader(expectedHeaderTitle, locale)
 }
 
@@ -2770,10 +2794,7 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
     iterCount := 0
     while (iterCount < 8 && scrollCount < 4) {
         iterCount++
-        if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-            adbClick_wbb(137, 389)
-            Delay(1)
-        }
+        Missions_DismissPreClaimPopup("Missions_OpenTabFromList")
 
         shotFile := A_Temp . "\missionlist_" . session.get("scriptName") . ".png"
         if (FileExist(shotFile))
@@ -2895,11 +2916,15 @@ Missions_HasRevealOverlayBtn() {
 ; click (146, 489) unless an explicit Next button is visible, because on the
 ; normal Missions screen (146, 489) is the X button that closes Missions.
 SkipCardReveal() {
-    if (!Missions_HasRevealOverlayBtn() && (FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true) || FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)))
+    if (!Missions_HasRevealOverlayBtn()
+        && !FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)
+        && (FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true) || FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)))
         return
 
     dexSwipeHits := 0
     Loop, 25 {
+        if (Missions_DismissPreClaimPopup("SkipCardReveal") = 1)
+            continue
         if (DismissCardDexSwipeRegister(dexSwipeHits))
             continue
         if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
