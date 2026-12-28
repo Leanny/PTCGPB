@@ -1237,6 +1237,7 @@ SpecialEventMgr_LayoutDetailBlocks(msH := 0) {
         SpecialEventMgr_SetSectionHdrPos(g_seMissionsHdr, missHdrY, true)
         GuiControl, SpecialEventMgr:MoveDraw, se_MissionsLV, y%missLvY% h%missLvH%
     }
+    SpecialEventMgr_FitMissionsCols()
 }
 
 SpecialEventMgr_ExtractMilestonesRaw(grp) {
