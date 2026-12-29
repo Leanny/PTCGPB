@@ -1349,21 +1349,43 @@ SB_ExecuteFastBattle(cfg, battleObj) {
         Sleep, 250
     }
 
-    ; Wait up to 65s for Victory screen (checking error popups and app PID)
+    ; Wait up to 65s for Victory screen (checking error popups, BattleWon, pref truncation, and app PID)
+    SB_Status("Fast`n" . SB_DisplayName(battleObj) . "`nWaiting for Victory...")
     winDeadline := A_TickCount + 65000
     nextPidCheck := A_TickCount + 4000
+    nextPrefCheck := A_TickCount + 2000
     won := false
+    winReason := ""
     while (A_TickCount <= winDeadline) {
         writeLastActivityEpoch(session.get("scriptName"), 4000)
-        if (BTT_Match("BattleWon") && BTT_StableMatch("BattleWon", 1000)) {
-            won := true
-            break
-        }
         if (g_lastErrorPopupTick != resumeErrTick) {
             SB_Warn("Fast resume interrupted by error popup (" . g_lastErrorPopupName . ") on " . battleObj.battleId)
             adbWriteRaw("rm -f " . prefPath)
             SB_RecoverAfterErrorPopup(45)
             return false
+        }
+        if (BTT_Match("BattleWon") && BTT_StableMatch("BattleWon", 250)) {
+            won := true
+            winReason := "BattleWon"
+            break
+        }
+        if (A_TickCount >= nextPrefCheck) {
+            nextPrefCheck := A_TickCount + 500
+            szOut := Trim(StrReplace(adbWriteRaw("if [ -f " . prefPath . " ]; then stat -c '%s' " . prefPath . " 2>/dev/null; else echo GONE; fi", true, 3000), "`r"), "`n`t ")
+            if (szOut = "0" || szOut = "GONE") {
+                Sleep, 350
+                if (g_lastErrorPopupTick != resumeErrTick) {
+                    SB_Warn("Fast resume interrupted by error popup (" . g_lastErrorPopupName . ") on " . battleObj.battleId)
+                    adbWriteRaw("rm -f " . prefPath)
+                    SB_RecoverAfterErrorPopup(45)
+                    return false
+                }
+                if (getPTCGPAppPid() != "" && !SB_ResumePopupOpen()) {
+                    won := true
+                    winReason := "prefs cleared"
+                    break
+                }
+            }
         }
         if (A_TickCount >= nextPidCheck) {
             if (getPTCGPAppPid() = "") {
@@ -1376,7 +1398,7 @@ SB_ExecuteFastBattle(cfg, battleObj) {
             }
             nextPidCheck := A_TickCount + 2500
         }
-        Sleep, 350
+        Sleep, 250
     }
     if (!won) {
         SB_Warn("Timed out waiting for Victory after Fast resume on " . battleObj.battleId)
@@ -1384,7 +1406,8 @@ SB_ExecuteFastBattle(cfg, battleObj) {
         return false
     }
 
-    SB_Log("Fast mode won " . battleObj.battleId)
+    SB_Log("Fast mode won " . battleObj.battleId . " (" . winReason . ")")
+    SB_Status("Fast`n" . SB_DisplayName(battleObj) . "`nVictory!")
     return SB_AdvancePostVictoryToLobby(65, (battleObj.kind = "random"), resumeErrTick)
 }
 
