@@ -997,6 +997,46 @@ RunAllTests() {
     Test_AssertTrue(Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 1000, byGroup: {}}, claimedOpt, evListOpt), "Freshness: same fetchedAt + claimed event cleared -> true")
     Test_AssertTrue(Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 0, byGroup: {}}, claimedOpt, evListOpt), "Freshness: legacy helper fetchedAt=0 -> true")
 
+    ; === 22. Skip watch-cards when no pending special event can award direct cards ===
+    FileCreateDir, %g_TestBaseDir%\Helper
+    testCatJson := "{""extractedAt"":""2026-12-30T00:00:00Z"",""groups"":{"
+        . """MISSION_DESC_GROUP_9001"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""No Card Event""},""summaryLines"":[""Rewards: 120x Pack HG, 120x Wonder HG, 10000 Shinedust, 90 Shop Ticket(s), 15x Booster Pack (Gift), 3x Accessory, 24x Trade HG""]},"
+        . """MISSION_DESC_GROUP_9002"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""Promo Card Event""},""summaryLines"":[""Rewards: 3x Promo Card, 84x Pack HG""]},"
+        . """MISSION_DESC_GROUP_9003"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""Trainer Card Event""},""summaryLines"":[""Rewards: 6x Trainer Card""]},"
+        . """MISSION_DESC_GROUP_9004"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""Deck Event""},""summaryLines"":[""Rewards: 1x Elite/Theme Deck""]},"
+        . """MISSION_DESC_GROUP_9005"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""No Rewards Line""},""summaryLines"":[""Period: 2026-12-25""]},"
+        . """MISSION_DESC_GROUP_9006"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""Empty Summary""},""summaryLines"":[]}"
+        . "}}"
+    catFile := FileOpen(g_TestBaseDir . "\Helper\missions_locale.json", "w", "UTF-8-RAW")
+    catFile.Write(testCatJson)
+    catFile.Close()
+    SpecialEvent_LoadMissionsLocaleCatalog(true)
+
+    evNoCard := new SpecialEvent("NoCard", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9001")
+    evPromo := new SpecialEvent("Promo", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9002")
+    evTrainer := new SpecialEvent("Trainer", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9003")
+    evDeck := new SpecialEvent("Deck", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9004")
+    evNoLine := new SpecialEvent("NoLine", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9005")
+    evEmpty := new SpecialEvent("Empty", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9006")
+    evElite := new SpecialEvent("Elite", "20990101", "055959", "", "", "", "", 1, "", "", 1, "MISSION_DESC_GROUP_9001")
+    evLegacy := new SpecialEvent("Legacy", "20990101", "055959", "", "", "", "", 1, "", "", 0, "")
+    evMissing := new SpecialEvent("Missing", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9999")
+
+    Test_AssertTrue(!evNoCard.mayAwardDirectCards(), "mayAwardDirectCards: Gift Pack / HG / Shinedust / Accessory only -> false")
+    Test_AssertTrue(evPromo.mayAwardDirectCards(), "mayAwardDirectCards: Promo Card -> true")
+    Test_AssertTrue(evTrainer.mayAwardDirectCards(), "mayAwardDirectCards: Trainer Card -> true")
+    Test_AssertTrue(evDeck.mayAwardDirectCards(), "mayAwardDirectCards: Elite/Theme Deck -> true")
+    Test_AssertTrue(evNoLine.mayAwardDirectCards(), "mayAwardDirectCards: missing Rewards line fails safe -> true")
+    Test_AssertTrue(evEmpty.mayAwardDirectCards(), "mayAwardDirectCards: empty summaryLines fails safe -> true")
+    Test_AssertTrue(evElite.mayAwardDirectCards(), "mayAwardDirectCards: isEliteDeck=1 overrides catalog -> true")
+    Test_AssertTrue(evLegacy.mayAwardDirectCards(), "mayAwardDirectCards: legacy non-modern event fails safe -> true")
+    Test_AssertTrue(evMissing.mayAwardDirectCards(), "mayAwardDirectCards: missing catalog group fails safe -> true")
+
+    Test_AssertTrue(!Missions_AnyPendingEventMayAwardCards({}, {NoCard: evNoCard}), "AnyPendingEventMayAwardCards: only non-card event -> false")
+    Test_AssertTrue(Missions_AnyPendingEventMayAwardCards({}, {NoCard: evNoCard, Promo: evPromo}), "AnyPendingEventMayAwardCards: pending card event -> true")
+    Test_AssertTrue(!Missions_AnyPendingEventMayAwardCards({Promo: true}, {NoCard: evNoCard, Promo: evPromo}), "AnyPendingEventMayAwardCards: card event already done -> false")
+    Test_AssertTrue(Missions_AnyPendingEventMayAwardCards({}, ""), "AnyPendingEventMayAwardCards: invalid event map fails safe -> true")
+
     FileRemoveDir, %g_TestBaseDir%, 1
 
     if (g_TestFailures > 0) {

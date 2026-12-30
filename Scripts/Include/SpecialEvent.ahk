@@ -190,6 +190,25 @@
         return (IsObject(this.giftDays) && this.giftDays.Length() > 0) ? 1 : 0
     }
 
+    mayAwardDirectCards() {
+        if (this.isEliteDeck)
+            return true
+        if (!this.isModernHelperEvent())
+            return true
+        grp := this.getCatalogGroup()
+        if (!IsObject(grp) || !IsObject(grp.summaryLines) || grp.summaryLines.Length() = 0)
+            return true
+        foundRewardsLine := false
+        for _, line in grp.summaryLines {
+            if (RegExMatch(line, "^Rewards:\s*(.+)$", m)) {
+                foundRewardsLine := true
+                if (RegExMatch(m1, "i)\b(Card|Deck)\b"))
+                    return true
+            }
+        }
+        return !foundRewardsLine
+    }
+
     getWaveOpens() {
         grp := this.getCatalogGroup()
         if (IsObject(grp) && IsObject(grp.waveOpens))

@@ -248,7 +248,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
 
         if (claimDaily || !specialDone) {
             ; --- Mission card watcher (captures cards awarded during special mission claims) ---
-            if (doSpecial && !specialDone) {
+            if (doSpecial && !specialDone && Missions_AnyPendingEventMayAwardCards(eventResult, session.get("specialEventList"))) {
                 if (InitPackOpening(true))
                     missionCardWatcherStarted := true
             }
@@ -3009,6 +3009,22 @@ Missions_CanMarkMissingEventDone(evObj, utcNow := "", wasObservedActive := false
     if (evObj.getNextFutureWaveUtc(utcNow) != "")
         return false
     return true
+}
+
+Missions_AnyPendingEventMayAwardCards(eventResult, specialEventList) {
+    if (!IsObject(specialEventList))
+        return true
+    for evName, evObj in specialEventList {
+        if (IsObject(eventResult) && eventResult.HasKey(evName) && eventResult[evName])
+            continue
+        if (!IsObject(evObj))
+            return true
+        if (evObj.isExpiredSpecialEvent())
+            continue
+        if (evObj.mayAwardDirectCards())
+            return true
+    }
+    return false
 }
 
 Missions_ShouldReadRamBeforeMenu(claimDaily, doSpecial, specialDone, eventResult, botCfg, packsThisRun := 0, specialEventList := "") {
