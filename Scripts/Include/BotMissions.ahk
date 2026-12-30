@@ -795,13 +795,14 @@ Missions_CountCompletableIncomplete(specialEventObj, helperClaims, botCfg, accou
     battlePlayMap := specialEventObj.getMissionIdsByKind("battle_play")
     battleWinMap := specialEventObj.getMissionIdsByKind("battle_win")
     battleRentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    battleRentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     battlePointsMap := specialEventObj.getMissionIdsByKind("battle_points")
     actionable := Missions_GetActionableActiveIds(specialEventObj, helperClaims, botCfg, accountMeta, "", utcNow)
 
     remMissions := 0
     if (IsObject(helperClaims.incompleteByGroup) && helperClaims.incompleteByGroup.HasKey(mGid)) {
         for _, incId in helperClaims.incompleteByGroup[mGid] {
-            if (wishlistMap.HasKey(incId) || thanksMap.HasKey(incId) || sleevesMap.HasKey(incId) || playmatMap.HasKey(incId) || wpMap.HasKey(incId) || battlePlayMap.HasKey(incId) || battleWinMap.HasKey(incId) || battleRentalMap.HasKey(incId) || battlePointsMap.HasKey(incId)) {
+            if (wishlistMap.HasKey(incId) || thanksMap.HasKey(incId) || sleevesMap.HasKey(incId) || playmatMap.HasKey(incId) || wpMap.HasKey(incId) || battlePlayMap.HasKey(incId) || battleWinMap.HasKey(incId) || battleRentalMap.HasKey(incId) || battleRentalWinMap.HasKey(incId) || battlePointsMap.HasKey(incId)) {
                 if (comp.set.HasKey(incId) && actionable.HasKey(incId))
                     remMissions++
             } else if (comp.set.HasKey(incId)) {
@@ -869,9 +870,10 @@ Missions_ComputeBlockedCapabilities(specialEventObj, helperClaims, botCfg, accou
     playMap := specialEventObj.getMissionIdsByKind("battle_play")
     winMap := specialEventObj.getMissionIdsByKind("battle_win")
     rentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    rentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     ptsMap := specialEventObj.getMissionIdsByKind("battle_points")
     battleMap := {}
-    for _, bMap in [playMap, winMap, rentalMap, ptsMap] {
+    for _, bMap in [playMap, winMap, rentalMap, rentalWinMap, ptsMap] {
         for k, v in bMap
             battleMap[k] := v
     }
@@ -1166,6 +1168,7 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
     playMap := specialEventObj.getMissionIdsByKind("battle_play")
     winMap := specialEventObj.getMissionIdsByKind("battle_win")
     rentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    rentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     ptsMap := specialEventObj.getMissionIdsByKind("battle_points")
     collectMap := specialEventObj.getMissionIdsByKind("collect")
     progById := IsObject(helperClaims.progressById) ? helperClaims.progressById : {}
@@ -1173,6 +1176,7 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
     fbPlays := specialEventObj.getBattlePlayMaxCount()
     fbWins := specialEventObj.getBattleWinMaxCount()
     fbRental := specialEventObj.getBattleRentalMaxCount()
+    fbRentalWin := specialEventObj.getBattleRentalWinMaxCount()
     fbPoints := specialEventObj.getBattlePointsMaxCount()
 
     if (valTotal = 0) {
@@ -1185,7 +1189,7 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
                 out[incId] := true
             else if (wpMap.HasKey(incId) && wpOn && Missions_CanFinishWpBeforeExpiry(specialEventObj, helperClaims, incId, accountMeta, utcNow))
                 out[incId] := true
-            else if ((playMap.HasKey(incId) || winMap.HasKey(incId) || rentalMap.HasKey(incId) || ptsMap.HasKey(incId)) && battleOn)
+            else if ((playMap.HasKey(incId) || winMap.HasKey(incId) || rentalMap.HasKey(incId) || rentalWinMap.HasKey(incId) || ptsMap.HasKey(incId)) && battleOn)
                 out[incId] := true
         }
         return res
@@ -1218,7 +1222,7 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
             isActive := true
             enabled := (wpOn && Missions_CanFinishWpBeforeExpiry(specialEventObj, helperClaims, incId, accountMeta, utcNow))
             prio := 4, left := 1
-        } else if (playMap.HasKey(incId) || winMap.HasKey(incId) || rentalMap.HasKey(incId) || ptsMap.HasKey(incId)) {
+        } else if (playMap.HasKey(incId) || winMap.HasKey(incId) || rentalMap.HasKey(incId) || rentalWinMap.HasKey(incId) || ptsMap.HasKey(incId)) {
             isActive := true, enabled := battleOn, prio := 5
             if (playMap.HasKey(incId))
                 left := fbPlays
@@ -1226,6 +1230,8 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
                 left := fbWins
             else if (rentalMap.HasKey(incId))
                 left := fbRental
+            else if (rentalWinMap.HasKey(incId))
+                left := fbRentalWin
             else
                 left := (fbPoints > 0) ? Ceil(fbPoints / 3) : 1
         } else {
@@ -1723,9 +1729,10 @@ Missions_GetActionableBattleIds(specialEventObj, helperClaims, botCfg, accountMe
     playMap := specialEventObj.getMissionIdsByKind("battle_play")
     winMap := specialEventObj.getMissionIdsByKind("battle_win")
     rentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    rentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     ptsMap := specialEventObj.getMissionIdsByKind("battle_points")
     for id, _ in actionable {
-        if (playMap.HasKey(id) || winMap.HasKey(id) || rentalMap.HasKey(id) || ptsMap.HasKey(id))
+        if (playMap.HasKey(id) || winMap.HasKey(id) || rentalMap.HasKey(id) || rentalWinMap.HasKey(id) || ptsMap.HasKey(id))
             out[id] := true
     }
     return out
@@ -1751,11 +1758,13 @@ Missions_GetBattleRemaining(specialEventObj, helperClaims, ByRef outPlays, ByRef
     playMap := specialEventObj.getMissionIdsByKind("battle_play")
     winMap := specialEventObj.getMissionIdsByKind("battle_win")
     rentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    rentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     ptsMap := specialEventObj.getMissionIdsByKind("battle_points")
     progById := IsObject(helperClaims.progressById) ? helperClaims.progressById : {}
     fbPlays := specialEventObj.getBattlePlayMaxCount()
     fbWins := specialEventObj.getBattleWinMaxCount()
     fbRental := specialEventObj.getBattleRentalMaxCount()
+    fbRentalWin := specialEventObj.getBattleRentalWinMaxCount()
     fbPoints := specialEventObj.getBattlePointsMaxCount()
 
     for _, incId in helperClaims.incompleteByGroup[mGid] {
@@ -1774,8 +1783,8 @@ Missions_GetBattleRemaining(specialEventObj, helperClaims, ByRef outPlays, ByRef
                 outPlays := left
             if (rentalMap.HasKey(incId) && left > 0)
                 outForceRental := true
-        } else if (winMap.HasKey(incId)) {
-            left := fbWins
+        } else if (winMap.HasKey(incId) || rentalWinMap.HasKey(incId)) {
+            left := winMap.HasKey(incId) ? fbWins : fbRentalWin
             if (progById.HasKey(incId)) {
                 left := (progById[incId].target + 0) - (progById[incId].current + 0)
                 if (left < 0)
@@ -1785,6 +1794,8 @@ Missions_GetBattleRemaining(specialEventObj, helperClaims, ByRef outPlays, ByRef
             }
             if (left > outWins)
                 outWins := left
+            if (rentalWinMap.HasKey(incId) && left > 0)
+                outForceRental := true
         } else if (ptsMap.HasKey(incId)) {
             left := fbPoints
             if (progById.HasKey(incId)) {

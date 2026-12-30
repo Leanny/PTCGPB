@@ -1300,7 +1300,7 @@ SpecialEventMgr_ComputeReachability(grp, autoWp := 0, autoThanks := 0, autoBattl
                 reach += cnt
             else if (kind = "thanks" && !isCreateBots && autoThanks)
                 reach += cnt
-            else if ((kind = "battle_play" || kind = "battle_win" || kind = "battle_rental" || kind = "battle_points") && !isCreateBots && autoBattle)
+            else if ((kind = "battle_play" || kind = "battle_win" || kind = "battle_rental" || kind = "battle_rental_win" || kind = "battle_points") && !isCreateBots && autoBattle)
                 reach += cnt
             else if (kind = "wishlist" && !isCreateBots && autoWishlist)
                 reach += cnt

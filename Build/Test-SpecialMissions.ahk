@@ -765,7 +765,12 @@ RunAllTests() {
     b2Json .= """MISSION_DESC_GROUP_0403"": {""id"": ""MISSION_DESC_GROUP_0403"", ""num"": 403, "
     b2Json .= """titles"": {""en_US"": ""Perm Event""}, ""indexTitles"": {""en_US"": ""Perm Event""}, "
     b2Json .= """masterGroupId"": ""MI_GR_B2_PERM"", ""category"": 70, ""isPermanent"": 1, "
-    b2Json .= """valuableMissionIds"": [], ""missionsByKind"": {""battle_win"": [""M_PM_W3""]}, ""battleWinMaxCount"": 3}"
+    b2Json .= """valuableMissionIds"": [], ""missionsByKind"": {""battle_win"": [""M_PM_W3""]}, ""battleWinMaxCount"": 3}, "
+    b2Json .= """MISSION_DESC_GROUP_0404"": {""id"": ""MISSION_DESC_GROUP_0404"", ""num"": 404, "
+    b2Json .= """titles"": {""en_US"": ""Rental Win Event""}, ""indexTitles"": {""en_US"": ""Rental Win Event""}, "
+    b2Json .= """masterGroupId"": ""MI_GR_B2_RENTAL_WIN"", ""category"": 40, ""isPermanent"": 0, "
+    b2Json .= """valuableMissionIds"": [""M_RW_3X""], "
+    b2Json .= """missionsByKind"": {""battle_rental_win"": [""M_RW_3X""]}, ""battleRentalWinMaxCount"": 3}"
     b2Json .= "}}"
     f15 := FileOpen(catPath11, "w", "UTF-8")
     f15.Write(b2Json)
@@ -778,6 +783,17 @@ RunAllTests() {
     Test_AssertTrue(Missions_GetBattleRemaining(evRental15, hcRental15, rPlays15, rWins15, botCfg14, metaBt14, rForce15, rPts15, rPtIds15), "battle_rental triggers GetBattleRemaining")
     Test_AssertEq(rPlays15, 2, "battle_rental 1/3 -> plays=2")
     Test_AssertTrue(rForce15, "battle_rental sets outForceRental=true")
+
+    evRentalWin15 := new SpecialEvent("RentalWinTest15", SubStr(expFar, 1, 8), SubStr(expFar, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0404", "", "", "MI_GR_B2_RENTAL_WIN", "any", 1, 1, 0, 0, 0, 1, 1)
+    hcRentalWin15 := {ok: true, hasStatus: true, groupStatus: {MI_GR_B2_RENTAL_WIN: {claimable: 0, incomplete: 1, completed: 0}}, incompleteByGroup: {MI_GR_B2_RENTAL_WIN: ["M_RW_3X"]}, progressById: {M_RW_3X: {current: 1, target: 3}}, stepsByGroup: {}}
+    Test_AssertTrue(Missions_GetBattleRemaining(evRentalWin15, hcRentalWin15, rwPlays15, rwWins15, botCfg14, metaBt14, rwForce15, rwPts15, rwPtIds15), "battle_rental_win triggers GetBattleRemaining")
+    Test_AssertEq(rwPlays15, 0, "battle_rental_win does not inflate outPlays")
+    Test_AssertEq(rwWins15, 2, "battle_rental_win 1/3 -> wins=2")
+    Test_AssertTrue(rwForce15, "battle_rental_win sets outForceRental=true")
+    evRentalWinOff15 := new SpecialEvent("RentalWinOff15", SubStr(expFar, 1, 8), SubStr(expFar, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0404", "", "", "MI_GR_B2_RENTAL_WIN", "any", 1, 0, 0, 0, 0, 1, 0)
+    Test_AssertTrue(InStr(Missions_ComputeBlockedCapabilities(evRentalWinOff15, hcRentalWin15, botCfg14, metaBt14), "B") > 0, "battle_rental_win marks blockedBy B when autoBattle=0")
+    rwPlan15 := Missions_AnalyzeActiveMissions(evRentalWin15, hcRentalWin15, botCfg14, metaBt14, "", A_NowUTC)
+    Test_AssertTrue(rwPlan15.actionable.HasKey("M_RW_3X"), "battle_rental_win included in AnalyzeActiveMissions when autoBattle=1")
 
     evPts15 := new SpecialEvent("PtsTest15", SubStr(expFar, 1, 8), SubStr(expFar, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0402", "", "", "MI_GR_B2_PTS", "any", 1, 1, 0, 0, 0, 1, 1)
     hcPts15 := {ok: true, hasStatus: true, groupStatus: {MI_GR_B2_PTS: {claimable: 0, incomplete: 2, completed: 0}}, incompleteByGroup: {MI_GR_B2_PTS: ["M_PT_10", "M_PT_20"]}, progressById: {M_PT_10: {current: 6, target: 10}, M_PT_20: {current: 6, target: 20}}, stepsByGroup: {}}
@@ -914,6 +930,7 @@ RunAllTests() {
     Test_AssertEq(SpecialEvent_ComputeBattleCapCeiling({battlePlayMaxCount: 15}), 14, "Cap ceiling: play=15 -> 14")
     Test_AssertEq(SpecialEvent_ComputeBattleCapCeiling({battlePointsMaxCount: 20}), 7, "Cap ceiling: pts=20 -> ceil(20/3)=7")
     Test_AssertEq(SpecialEvent_ComputeBattleCapCeiling({battleWinMaxCount: 150}), 25, "Cap ceiling: win=150 -> clamped at 25")
+    Test_AssertEq(SpecialEvent_ComputeBattleCapCeiling({battleRentalWinMaxCount: 4}), 4, "Cap ceiling: rentalWin=4 -> 4")
 
     Test_AssertEq(SpecialEvent_BuildBattleCapOptions({battlePlayMaxCount: 1}).Length(), 0, "Cap options: play=1 -> []")
     Test_AssertEq(JoinOpts.Call(SpecialEvent_BuildBattleCapOptions({battleWinMaxCount: 3})), "All,1,2,3", "Cap options: win=3")
