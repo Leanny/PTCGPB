@@ -946,6 +946,59 @@ RunAllTests() {
 
     FileRemoveDir, %g_TestBaseDir%, 1
 
+    ; --- 12. RAM read scheduling (pre-menu skip, post-claim skip, fetchedAt freshness) ---
+    g_TestBaseDir := A_Temp . "\ptcgpb_test_ramopt_" . DllCall("GetCurrentProcessId")
+    helperDir12 := g_TestBaseDir . "\Helper"
+    FileRemoveDir, %g_TestBaseDir%, 1
+    FileCreateDir, %helperDir12%
+    catPath12 := helperDir12 . "\missions_locale.json"
+    json12 := "{""version"": 3, ""extractedAt"": ""2026-12-30 12:00:00"", ""groups"": {"
+    json12 .= """MISSION_DESC_GROUP_1201"": {""id"": ""MISSION_DESC_GROUP_1201"", ""num"": 1201, "
+    json12 .= """titles"": {""en_US"": ""Login Event""}, ""indexTitles"": {""en_US"": ""Login Event""}, "
+    json12 .= """masterGroupId"": ""MI_GR_OPT_LOGIN"", ""category"": 40, ""isPermanent"": 0, "
+    json12 .= """missionsByKind"": {""login"": [""M_L1"", ""M_L2""]}"
+    json12 .= "}}}"
+    f12 := FileOpen(catPath12, "w", "UTF-8")
+    f12.Write(json12)
+    f12.Close()
+    SpecialEvent_LoadMissionsLocaleCatalog(true)
+
+    evOptLogin := new SpecialEvent("OptLogin", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_1201", "", "", "MI_GR_OPT_LOGIN", "any", 1, 1, 0, 0, 0, 0, 0)
+    evOptBattle := new SpecialEvent("OptBattle", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_1201", "", "", "MI_GR_OPT_LOGIN", "any", 1, 1, 0, 0, 0, 0, 1)
+    evOptLast24h := new SpecialEvent("OptLast24", SubStr(A_NowUTC, 1, 8), "235959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_1201", "", "", "MI_GR_OPT_LOGIN", "any", 1, 1, 0, 0, 0, 0, 0)
+    botConfig.set("deleteMethod", "Inject Wonderpick 96P+")
+    botConfig.set("wonderpickForEventMissions", 0)
+
+    Test_AssertTrue(!Missions_ShouldReadRamBeforeMenu(true, true, false, {}, botConfig, 2, {OptLogin: evOptLogin}), "Pre-menu skip: Daily + 2 packs + login-only event -> false")
+    Test_AssertTrue(Missions_ShouldReadRamBeforeMenu(true, true, false, {}, botConfig, 2, {OptBattle: evOptBattle}), "Pre-menu read: event with autoBattle=1 -> true")
+    Test_AssertTrue(Missions_ShouldReadRamBeforeMenu(true, true, false, {}, botConfig, 0, {OptLogin: evOptLogin}), "Pre-menu read: 0 packs opened (Inject Rewards) -> true")
+    Test_AssertTrue(Missions_ShouldReadRamBeforeMenu(false, true, false, {}, botConfig, 2, {OptLogin: evOptLogin}), "Pre-menu read: claimDaily=false -> true")
+    botConfig.set("wonderpickForEventMissions", 1)
+    Test_AssertTrue(Missions_ShouldReadRamBeforeMenu(true, true, false, {}, botConfig, 2, {OptLogin: evOptLogin}), "Pre-menu read: wonderpickForEventMissions=1 -> true")
+    botConfig.set("wonderpickForEventMissions", 0)
+
+    optGroups := completeGroups.Clone()
+    optGroups["MI_GR_OPT_LOGIN"] := {claimable: 1, incomplete: 2, completed: 1}
+    hcOptFull := {ok: true, hasStatus: true, groupStatus: optGroups, incompleteByGroup: {MI_GR_OPT_LOGIN: ["M_L1", "M_L2"]}, byGroup: {MI_GR_OPT_LOGIN: ["M_L0"]}, fetchedAt: 1000, isCompleteSnapshot: true}
+    hcOptDone := {ok: true, hasStatus: true, groupStatus: optGroups, incompleteByGroup: {MI_GR_OPT_LOGIN: []}, byGroup: {MI_GR_OPT_LOGIN: ["M_L0"]}, fetchedAt: 1000, isCompleteSnapshot: true}
+    hcOptPart := {ok: true, hasStatus: true, groupStatus: {MI_GR_OPT_LOGIN: {claimable: 1, incomplete: 2, completed: 1}}, incompleteByGroup: {MI_GR_OPT_LOGIN: ["M_L1", "M_L2"]}, byGroup: {}, fetchedAt: 1000, isCompleteSnapshot: false}
+
+    Test_AssertTrue(Missions_CanSkipPostClaimRamRead(evOptLogin, hcOptFull, botConfig, {}, true, false), "Post-claim skip: visually cleared + complete + future incomplete -> true")
+    Test_AssertTrue(!Missions_CanSkipPostClaimRamRead(evOptLogin, hcOptFull, botConfig, {}, false, false), "Post-claim read: not visually cleared -> false")
+    Test_AssertTrue(!Missions_CanSkipPostClaimRamRead(evOptLogin, hcOptDone, botConfig, {}, true, false), "Post-claim read: compRem=0 -> false")
+    Test_AssertTrue(!Missions_CanSkipPostClaimRamRead(evOptLast24h, hcOptFull, botConfig, {}, true, false), "Post-claim read: last 24h -> false")
+    Test_AssertTrue(!Missions_CanSkipPostClaimRamRead(evOptLogin, hcOptPart, botConfig, {}, true, false), "Post-claim read: incomplete snapshot -> false")
+
+    evListOpt := {OptLogin: evOptLogin}
+    claimedOpt := {OptLogin: true}
+    Test_AssertTrue(Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 1005, byGroup: {MI_GR_OPT_LOGIN: ["M_L0"]}}, claimedOpt, evListOpt), "Freshness: post.fetchedAt > pre.fetchedAt -> true")
+    Test_AssertTrue(!Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 999, byGroup: {}}, claimedOpt, evListOpt), "Freshness: post.fetchedAt < pre.fetchedAt -> false")
+    Test_AssertTrue(!Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 1000, byGroup: {MI_GR_OPT_LOGIN: ["M_L0"]}}, claimedOpt, evListOpt), "Freshness: same fetchedAt + claimed event still present -> false")
+    Test_AssertTrue(Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 1000, byGroup: {}}, claimedOpt, evListOpt), "Freshness: same fetchedAt + claimed event cleared -> true")
+    Test_AssertTrue(Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 0, byGroup: {}}, claimedOpt, evListOpt), "Freshness: legacy helper fetchedAt=0 -> true")
+
+    FileRemoveDir, %g_TestBaseDir%, 1
+
     if (g_TestFailures > 0) {
         Test_WriteErr("Test-SpecialMissions FAILED: " . g_TestFailures . "/" . g_TestTotal . " assertions failed`n")
         ExitApp, 1

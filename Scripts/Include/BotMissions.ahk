@@ -192,10 +192,11 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
     claimedEventsThisRun := {}
     claimedGiftEventsThisRun := {}
     missingFromListEvents := {}
+    session.set("visuallyClearedEventsThisRun", {})
     missionCardWatcherStarted := false
     openedMissionsUi := false
 
-    if (claimDaily || !specialDone) {
+    if ((claimDaily || !specialDone) && Missions_ShouldReadRamBeforeMenu(claimDaily, doSpecial, specialDone, eventResult, botConfig, session.get("packsThisRun"))) {
         helperClaims := GetPtcgpbMissionClaims(2)
         if (IsObject(helperClaims) && helperClaims.ok) {
             if (doSpecial && !specialDone) {
@@ -528,22 +529,41 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
             accFile := session.get("accountFileName")
 
             if (IsObject(advance["claimUiEvents"])) {
+                visuallyClearedMap := session.get("visuallyClearedEventsThisRun")
                 anyModernClaimed := false
+                needPostClaimsRead := false
                 for evName, _ in advance["claimUiEvents"] {
                     if (claimedEventsThisRun.HasKey(evName) && session.get("specialEventList").HasKey(evName) && session.get("specialEventList")[evName].isModernHelperEvent()) {
                         anyModernClaimed := true
-                        break
+                        evObjChk := session.get("specialEventList")[evName]
+                        visClr := (IsObject(visuallyClearedMap) && visuallyClearedMap.HasKey(evName)) ? true : false
+                        if (!Missions_CanSkipPostClaimRamRead(evObjChk, helperClaims, botConfig, accountMeta, visClr, claimedGiftEventsThisRun.HasKey(evName)))
+                            needPostClaimsRead := true
                     }
                 }
                 postClaims := ""
                 if (anyModernClaimed) {
                     cachedPost := session.get("lastMissionClaimsRecheck")
-                    if (IsObject(cachedPost) && IsObject(cachedPost.data) && cachedPost.data.ok && Missions_IsCompleteRamSnapshot(cachedPost.data) && (A_TickCount - cachedPost.tick) <= 6000)
+                    if (IsObject(cachedPost) && IsObject(cachedPost.data) && cachedPost.data.ok && Missions_IsCompleteRamSnapshot(cachedPost.data) && Missions_IsPostClaimsFresh(helperClaims, cachedPost.data, claimedEventsThisRun, session.get("specialEventList")) && (A_TickCount - cachedPost.tick) <= 6000) {
                         postClaims := cachedPost.data
-                    else
+                    } else if (needPostClaimsRead) {
                         postClaims := GetPtcgpbMissionClaims(2)
+                        if (IsObject(postClaims) && postClaims.ok && !Missions_IsPostClaimsFresh(helperClaims, postClaims, claimedEventsThisRun, session.get("specialEventList"))) {
+                            Sleep, 500
+                            retryPost := GetPtcgpbMissionClaims(2)
+                            if (Missions_IsPostClaimsFresh(helperClaims, retryPost, claimedEventsThisRun, session.get("specialEventList"))) {
+                                postClaims := retryPost
+                            } else {
+                                LogWarn("Missions: post-claim RAM snapshot appears stale (fetchedAt=" . postClaims.fetchedAt . ", pre=" . (IsObject(helperClaims) ? helperClaims.fetchedAt : 0) . "), discarding")
+                                postClaims := ""
+                            }
+                        }
+                    } else {
+                        LogDebug("Missions: skipping redundant post-claim RAM read (visually cleared + incomplete future missions remain)")
+                    }
                 }
                 session.set("lastMissionClaimsRecheck", "")
+                session.set("visuallyClearedEventsThisRun", "")
                 finalClaims := (IsObject(postClaims) && postClaims.ok) ? postClaims : helperClaims
 
                 missingConfirmDone := false
@@ -728,8 +748,9 @@ Missions_HasIncompleteKind(specialEventObj, helperClaims, kind) {
 
 Missions_RefreshAfterAuto(ByRef helperClaims, ByRef didAny, ByRef staleClaims) {
     didAny := true
+    preTs := (IsObject(helperClaims) && helperClaims.ok && helperClaims.HasKey("fetchedAt")) ? (helperClaims.fetchedAt + 0) : 0
     ref := GetPtcgpbMissionClaims(2)
-    if (IsObject(ref) && ref.ok) {
+    if (IsObject(ref) && ref.ok && !(preTs > 0 && ref.HasKey("fetchedAt") && ref.fetchedAt > 0 && ref.fetchedAt < preTs)) {
         helperClaims := ref
         staleClaims := false
     } else {
@@ -2198,6 +2219,9 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
             return true
         }
         if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
+            visMap := session.get("visuallyClearedEventsThisRun")
+            if (IsObject(visMap))
+                visMap[specialEventName] := true
             SkipCardReveal()
             eventResult[specialEventName] := true
             return true
@@ -2205,6 +2229,9 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
         if (!FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true) && !FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)) {
             SkipCardReveal()
             if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
+                visMap := session.get("visuallyClearedEventsThisRun")
+                if (IsObject(visMap))
+                    visMap[specialEventName] := true
                 SkipCardReveal()
                 eventResult[specialEventName] := true
                 return true
@@ -2981,6 +3008,70 @@ Missions_CanMarkMissingEventDone(evObj, utcNow := "", wasObservedActive := false
         return false
     if (evObj.getNextFutureWaveUtc(utcNow) != "")
         return false
+    return true
+}
+
+Missions_ShouldReadRamBeforeMenu(claimDaily, doSpecial, specialDone, eventResult, botCfg, packsThisRun := 0, specialEventList := "") {
+    global session
+    if (!claimDaily)
+        return true
+    if ((packsThisRun + 0) < 2)
+        return true
+    if (doSpecial && !specialDone) {
+        method := IsObject(botCfg) ? botCfg.get("deleteMethod") : ""
+        if (method != "Create Bots (13P)" && IsObject(botCfg) && botCfg.get("wonderpickForEventMissions") = 1)
+            return true
+        evList := IsObject(specialEventList) ? specialEventList : (IsObject(session) ? session.get("specialEventList") : "")
+        if (IsObject(evList)) {
+            for evName, evObj in evList {
+                if (IsObject(eventResult) && eventResult.HasKey(evName) && eventResult[evName])
+                    continue
+                if (!IsObject(evObj) || evObj.isExpiredSpecialEvent())
+                    continue
+                if (evObj.autoWishlist || evObj.autoSendThanks || evObj.autoAccessories || evObj.autoWonderPick || evObj.autoBattle)
+                    return true
+            }
+        }
+    }
+    return false
+}
+
+Missions_CanSkipPostClaimRamRead(evObj, helperClaims, botCfg, accountMeta, visuallyCleared := false, claimedGift := false) {
+    if (!visuallyCleared || !IsObject(evObj) || !evObj.isModernHelperEvent())
+        return false
+    if (evObj.isInLast24Hours())
+        return false
+    if (!Missions_IsCompleteRamSnapshot(helperClaims))
+        return false
+    mGid := evObj.getMasterGroupId()
+    if (mGid = "" || !helperClaims.groupStatus.HasKey(mGid))
+        return false
+    if (claimedGift && Missions_HasIncompleteKind(evObj, helperClaims, "collect"))
+        return false
+    return (Missions_CountCompletableIncomplete(evObj, helperClaims, botCfg, accountMeta) > 0)
+}
+
+Missions_IsPostClaimsFresh(preClaims, postClaims, claimedEvents := "", specialEventList := "") {
+    if (!IsObject(postClaims) || !postClaims.ok)
+        return false
+    preTs := (IsObject(preClaims) && preClaims.ok && preClaims.HasKey("fetchedAt")) ? (preClaims.fetchedAt + 0) : 0
+    postTs := postClaims.HasKey("fetchedAt") ? (postClaims.fetchedAt + 0) : 0
+    if (preTs > 0 && postTs > 0) {
+        if (postTs < preTs)
+            return false
+        if (postTs = preTs && IsObject(claimedEvents) && IsObject(specialEventList) && IsObject(postClaims.byGroup)) {
+            for evName, _ in claimedEvents {
+                if (!specialEventList.HasKey(evName))
+                    continue
+                evObj := specialEventList[evName]
+                if (!IsObject(evObj) || !evObj.isModernHelperEvent())
+                    continue
+                mGid := evObj.getMasterGroupId()
+                if (mGid != "" && postClaims.byGroup.HasKey(mGid) && postClaims.byGroup[mGid].Length() > 0)
+                    return false
+            }
+        }
+    }
     return true
 }
 

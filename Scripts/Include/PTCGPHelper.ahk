@@ -288,13 +288,29 @@ GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
 
     presentsPath := "/data/ptcgp/presents.rc"
     succeeded := false
+    content := ""
     Loop, %maxAttempts% {
-        output := Trim(StrReplace(adbWriteRaw("rm -f " . presentsPath . " && /data/ptcgp/ptcgpb --present --json --out " . presentsPath . " 2>&1; echo exit=$?", true, 15000), "`r"), "`n`t ")
-        if (RegExMatch(output, "exit=0$")) {
+        cmd := "rm -f " . presentsPath . " && /data/ptcgp/ptcgpb --present --json --out " . presentsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . presentsPath . " 2>/dev/null; rm -f " . presentsPath . "; echo ""__PTCGPB_END__"""
+        rawOut := StrReplace(adbWriteRaw(cmd, true, 15000), "`r")
+        preRc := rawOut
+        cmdOk := false
+        eofOk := false
+        bodyOut := ""
+        if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)\n?__PTCGPB_END__\s*$", m)) {
+            preRc := Trim(m1, "`n`t ")
+            cmdOk := ((m2 + 0) = 0)
+            bodyOut := Trim(m3, "`n`t ")
+            eofOk := true
+        }
+        if (eofOk && cmdOk) {
+            content := bodyOut
             succeeded := true
             break
         }
-        LogDebug("GetPtcgpbPresentsInfo attempt " . A_Index . "/" . maxAttempts . " failed: " . output, "ADB.txt")
+        if (!eofOk)
+            LogWarn("GetPtcgpbPresentsInfo attempt " . A_Index . "/" . maxAttempts . " truncated or timed out (missing __PTCGPB_END__)", "ADB.txt")
+        else
+            LogDebug("GetPtcgpbPresentsInfo attempt " . A_Index . "/" . maxAttempts . " failed: " . preRc, "ADB.txt")
         if (A_Index < maxAttempts)
             Sleep, %retryDelayMs%
     }
@@ -304,8 +320,6 @@ GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
         return res
     }
 
-    content := Trim(StrReplace(adbWriteRaw("cat " . presentsPath . " 2>/dev/null", true), "`r"), "`n`t ")
-    adbWriteRaw("rm -f " . presentsPath)
     if (!InStr(content, """presents""")) {
         LogDebug("GetPtcgpbPresentsInfo: invalid or empty JSON output", "ADB.txt")
         return res
@@ -601,31 +615,54 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
 ; wonder hourglasses in a single fast RAM query via `/data/ptcgp/ptcgpb balances`.
 ; Returns {ok: bool, shinedust: N, shopTickets: N, packHourglasses: N, wonderHourglasses: N}.
 ;-------------------------------------------------------------------------------
-GetPtcgpbBalances() {
+GetPtcgpbBalances(maxAttempts := 2, maxCacheAgeMs := 0) {
     prof := Prof_Scope(A_ThisFunc)
+    global session
 
     res := {ok: false, shinedust: 0, shopTickets: 0, packHourglasses: 0, wonderHourglasses: 0}
+    if (maxCacheAgeMs > 0 && IsObject(session)) {
+        cached := session.get("lastBalancesSnapshot")
+        if (IsObject(cached) && IsObject(cached.data) && cached.data.ok && (A_TickCount - cached.tick) <= maxCacheAgeMs) {
+            LogDebug("GetPtcgpbBalances cache hit | ageMs=" . (A_TickCount - cached.tick) . " | sd=" . cached.data.shinedust . " tickets=" . cached.data.shopTickets . " packHG=" . cached.data.packHourglasses, "ADB.txt")
+            return cached.data
+        }
+    }
     if (!EnsurePTCGPBHelperInstalled()) {
         LogWarn("GetPtcgpbBalances skipped because the ptcgpb helper could not be installed")
         return res
     }
 
-    output := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb balances 2>/dev/null; echo exit=$?", true, 10000), "`r"), "`n`t ")
-    if (!RegExMatch(output, "exit=0$") || !InStr(output, """shinedust""")) {
-        LogDebug("GetPtcgpbBalances unavailable: " . output, "ADB.txt")
-        return res
+    if (maxAttempts < 1)
+        maxAttempts := 1
+    cmd := "/data/ptcgp/ptcgpb balances 2>/dev/null; rc=$?; echo ""__PTCGPB_RC=${rc}__""; echo ""__PTCGPB_END__"""
+    jsonBody := ""
+    succeeded := false
+    Loop, %maxAttempts% {
+        rawOut := StrReplace(adbWriteRaw(cmd, true, 12000), "`r")
+        if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?__PTCGPB_END__\s*$", m) && (m2 + 0) = 0 && InStr(m1, """shinedust""")) {
+            jsonBody := Trim(m1, "`n`t ")
+            succeeded := true
+            break
+        }
+        LogDebug("GetPtcgpbBalances attempt " . A_Index . "/" . maxAttempts . " unavailable", "ADB.txt")
+        if (A_Index < maxAttempts)
+            Sleep, 400
     }
+    if (!succeeded)
+        return res
 
-    if (RegExMatch(output, """shinedust""\s*:\s*(-?\d+)", mSd))
+    if (RegExMatch(jsonBody, """shinedust""\s*:\s*(-?\d+)", mSd))
         res.shinedust := mSd1 + 0
-    if (RegExMatch(output, """shop_tickets""\s*:\s*(-?\d+)", mTk))
+    if (RegExMatch(jsonBody, """shop_tickets""\s*:\s*(-?\d+)", mTk))
         res.shopTickets := mTk1 + 0
-    if (RegExMatch(output, """pack_hourglasses""\s*:\s*(-?\d+)", mPh))
+    if (RegExMatch(jsonBody, """pack_hourglasses""\s*:\s*(-?\d+)", mPh))
         res.packHourglasses := mPh1 + 0
-    if (RegExMatch(output, """wonder_hourglasses""\s*:\s*(-?\d+)", mWh))
+    if (RegExMatch(jsonBody, """wonder_hourglasses""\s*:\s*(-?\d+)", mWh))
         res.wonderHourglasses := mWh1 + 0
 
     res.ok := true
+    if (IsObject(session))
+        session.set("lastBalancesSnapshot", {tick: A_TickCount, data: res})
     LogDebug("GetPtcgpbBalances ok | sd=" . res.shinedust . " tickets=" . res.shopTickets . " packHG=" . res.packHourglasses . " wonderHG=" . res.wonderHourglasses, "ADB.txt")
     return res
 }
