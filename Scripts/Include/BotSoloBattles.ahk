@@ -963,8 +963,14 @@ SB_RecoverAfterErrorPopup(timeoutSec := 45) {
     while (A_TickCount <= deadline) {
         writeLastActivityEpoch(session.get("scriptName"), 4000)
         if (SB_IsInCategoryLobby() || BTT_Match("StepUp") || BTT_Match("BattleActivated")
+            || FindOrLoseImage("Friend_BottomDarkHomeIcon", 0, 0, , true)
             || FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true)
-            || FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true)) {
+            || FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true)
+            || FindOrLoseImage("WonderPick_WonderPickButtonInHome", 0, 0, , true)
+            || FindOrLoseImage("Common_InactiveSocialInMainMenu", 0, 0, , true)
+            || FindOrLoseImage("Pack_BackButtonInSelectPackScreen", 0, 0, , true)
+            || FindOrLoseImage("Pack_PackPointButton", 0, 0, , true)
+            || FindOrLoseImage("Pack_NewHG", 0, 0, , true)) {
             Sleep, 500
             return true
         }
