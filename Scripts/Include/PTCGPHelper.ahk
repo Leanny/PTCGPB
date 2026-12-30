@@ -372,12 +372,12 @@ GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
 ; GetPtcgpbMissionClaims - Queries currently claimable missions and group
 ; milestones (plus per-group completion counts, incomplete IDs and step progress
 ; with --status) from running game memory via `/data/ptcgp/ptcgpb mission --exact --groups --status`.
-; Returns {ok, byGroup, groupStatus, incompleteByGroup, progressById, stepsByGroup, totalCount, hasStatus}.
+; Returns {ok, byGroup, groupStatus, incompleteByGroup, progressById, stepsByGroup, totalCount, hasStatus, groupCount, fetchedAt, hasDailyGroup, isCompleteSnapshot}.
 ;-------------------------------------------------------------------------------
 GetPtcgpbMissionClaims(maxAttempts := 3) {
     prof := Prof_Scope(A_ThisFunc)
 
-    res := {ok: false, byGroup: {}, groupStatus: {}, incompleteByGroup: {}, progressById: {}, stepsByGroup: {}, totalCount: 0, hasStatus: false}
+    res := {ok: false, byGroup: {}, groupStatus: {}, incompleteByGroup: {}, progressById: {}, stepsByGroup: {}, totalCount: 0, hasStatus: false, groupCount: 0, fetchedAt: 0, hasDailyGroup: false, isCompleteSnapshot: false}
     if (!EnsurePTCGPBHelperInstalled()) {
         LogWarn("GetPtcgpbMissionClaims skipped because the ptcgpb helper could not be installed")
         return res
@@ -385,6 +385,9 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
 
     missionsPath := "/data/ptcgp/missions.rc"
     succeeded := false
+    useStatus := true
+    noCacheSupported := true
+    lastFailTransient := false
     byGroup := {}
     groupStatus := {}
     incompleteByGroup := {}
@@ -392,25 +395,85 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
     stepsByGroup := {}
     hasStatus := false
     totalCount := 0
+    groupCount := 0
+    fetchedAt := 0
+    hasDailyGroup := false
+    isCompleteSnapshot := false
     groupList := ""
     Loop, %maxAttempts% {
         cmdOk := false
-        cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission --exact --groups --status --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath
-        rawOut := StrReplace(adbWriteRaw(cmd, true, 15000), "`r")
+        eofOk := false
+        tryNoCache := (noCacheSupported && A_Index = maxAttempts && maxAttempts >= 2 && lastFailTransient)
+        flags := (useStatus ? "--exact --groups --status" : "--exact --groups") . (tryNoCache ? " --no-cache" : "")
+        cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission " . flags . " --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath . "; echo ""__PTCGPB_END__"""
+        rawOut := StrReplace(adbWriteRaw(cmd, true, 20000), "`r")
         preRc := rawOut
         content := ""
-        if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)$", m)) {
+        if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)\n?__PTCGPB_END__\s*$", m)) {
             preRc := Trim(m1, "`n`t ")
             cmdOk := ((m2 + 0) = 0)
             content := m3
+            eofOk := true
+        }
+
+        if (!cmdOk && tryNoCache && InStr(preRc, "unknown flag")) {
+            noCacheSupported := false
+            tryNoCache := false
+            flags := useStatus ? "--exact --groups --status" : "--exact --groups"
+            cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission " . flags . " --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath . "; echo ""__PTCGPB_END__"""
+            rawOut := StrReplace(adbWriteRaw(cmd, true, 20000), "`r")
+            preRc := rawOut
+            content := ""
+            eofOk := false
+            cmdOk := false
+            if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)\n?__PTCGPB_END__\s*$", m)) {
+                preRc := Trim(m1, "`n`t ")
+                cmdOk := ((m2 + 0) = 0)
+                content := m3
+                eofOk := true
+            }
+        }
+
+        if (!cmdOk && useStatus && InStr(preRc, "unknown flag")) {
+            useStatus := false
+            flags := "--exact --groups" . (tryNoCache ? " --no-cache" : "")
+            cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission " . flags . " --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath . "; echo ""__PTCGPB_END__"""
+            rawOut := StrReplace(adbWriteRaw(cmd, true, 20000), "`r")
+            preRc := rawOut
+            content := ""
+            eofOk := false
+            cmdOk := false
+            if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)\n?__PTCGPB_END__\s*$", m)) {
+                preRc := Trim(m1, "`n`t ")
+                cmdOk := ((m2 + 0) = 0)
+                content := m3
+                eofOk := true
+            }
+        }
+
+        if (!eofOk) {
+            lastFailTransient := true
+            LogWarn("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " truncated or timed out (missing __PTCGPB_END__)", "ADB.txt")
+            if (A_Index < maxAttempts)
+                Sleep, 700
+            continue
         }
 
         if (!cmdOk) {
+            if (InStr(preRc, "unknown mode") || InStr(preRc, "unknown flag") || InStr(preRc, "not found")) {
+                LogWarn("GetPtcgpbMissionClaims unsupported by on-device helper: " . preRc, "ADB.txt")
+                break
+            }
+            lastFailTransient := true
             LogDebug("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " failed: " . preRc, "ADB.txt")
             if (A_Index < maxAttempts)
-                Sleep, 400
+                Sleep, 700
             continue
         }
+
+        fetchedAt := 0
+        if (RegExMatch(preRc, "mission list built at (\d+)", mFetch))
+            fetchedAt := mFetch1 + 0
 
         byGroup := {}
         groupStatus := {}
@@ -419,6 +482,9 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
         stepsByGroup := {}
         hasStatus := false
         totalCount := 0
+        groupCount := 0
+        hasDailyGroup := false
+        anchorCount := 0
         groupList := ""
         for _, line in StrSplit(content, "`n") {
             line := Trim(line, " `t")
@@ -427,7 +493,15 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
             if (SubStr(line, 1, 6) = "GROUP|") {
                 parts := StrSplit(line, "|")
                 if (parts.Length() >= 5 && parts[2] != "") {
-                    groupStatus[parts[2]] := {claimable: parts[3] + 0, incomplete: parts[4] + 0, completed: parts[5] + 0}
+                    gid := parts[2]
+                    if (!groupStatus.HasKey(gid)) {
+                        groupCount++
+                        if (InStr(gid, "_DAILY_") > 0)
+                            hasDailyGroup := true
+                        else if (InStr(gid, "_THEME_") > 0 || InStr(gid, "_ZUKAN_") > 0)
+                            anchorCount++
+                    }
+                    groupStatus[gid] := {claimable: parts[3] + 0, incomplete: parts[4] + 0, completed: parts[5] + 0}
                     hasStatus := true
                 }
                 continue
@@ -485,12 +559,14 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
             totalCount++
         }
 
-        if (!hasStatus && totalCount = 0) {
+        isCompleteSnapshot := (hasStatus && groupCount >= 10 && hasDailyGroup && anchorCount >= 5)
+        if (useStatus && (!hasStatus || groupCount < 5)) {
+            lastFailTransient := true
             if (A_Index < maxAttempts) {
-                LogDebug("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " returned 0 groups with --status, retrying", "ADB.txt")
-                Sleep, 600
+                LogDebug("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " returned incomplete status (groups=" . groupCount . "), retrying", "ADB.txt")
+                Sleep, 700
             } else {
-                LogWarn("GetPtcgpbMissionClaims returned 0 groups with --status after " . maxAttempts . " attempt(s); treating as failed", "ADB.txt")
+                LogWarn("GetPtcgpbMissionClaims returned incomplete status (groups=" . groupCount . ") after " . maxAttempts . " attempt(s); treating as failed", "ADB.txt")
             }
             continue
         }
@@ -512,7 +588,11 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
     res.stepsByGroup := stepsByGroup
     res.hasStatus := hasStatus
     res.totalCount := totalCount
-    LogDebug("GetPtcgpbMissionClaims ok | total=" . totalCount . " | status=" . (hasStatus ? 1 : 0) . " | groups=" . (groupList != "" ? groupList : "(none)"), "ADB.txt")
+    res.groupCount := groupCount
+    res.fetchedAt := fetchedAt
+    res.hasDailyGroup := hasDailyGroup
+    res.isCompleteSnapshot := isCompleteSnapshot
+    LogDebug("GetPtcgpbMissionClaims ok | total=" . totalCount . " | status=" . (hasStatus ? 1 : 0) . " | groupCount=" . groupCount . " | complete=" . (isCompleteSnapshot ? 1 : 0) . " | fetchedAt=" . fetchedAt . " | groups=" . (groupList != "" ? groupList : "(none)"), "ADB.txt")
     return res
 }
 

@@ -203,19 +203,54 @@ RunAllTests() {
     SpecialEvent_LoadMissionsLocaleCatalog(true)
 
     now5 := "20261215120000"
-    claimsPopulated := {ok: true, hasStatus: true, groupStatus: {MI_GR_OTHER: {claimable: 0, incomplete: 0, completed: 1}}, byGroup: {}}
+    completeGroups := {}
+    completeGroups["MI_GR_2612000_DAILY_01"] := {claimable: 0, incomplete: 0, completed: 5}
+    Loop, 5
+        completeGroups["MI_GR_260" . A_Index . "000_THEME_01"] := {claimable: 0, incomplete: 1, completed: 1}
+    Loop, 4
+        completeGroups["MI_GR_260" . A_Index . "000_ZUKAN_01"] := {claimable: 0, incomplete: 0, completed: 3}
+    claimsComplete := {ok: true, hasStatus: true, groupStatus: completeGroups, byGroup: {}}
+
+    claimsPartial1 := {ok: true, hasStatus: true, groupStatus: {MI_GR_OTHER: {claimable: 0, incomplete: 0, completed: 1}}, byGroup: {}}
+
+    noDailyGroups := {}
+    Loop, 6
+        noDailyGroups["MI_GR_260" . A_Index . "000_THEME_01"] := {claimable: 0, incomplete: 1, completed: 1}
+    Loop, 4
+        noDailyGroups["MI_GR_260" . A_Index . "000_ZUKAN_01"] := {claimable: 0, incomplete: 0, completed: 3}
+    claimsNoDaily := {ok: true, hasStatus: true, groupStatus: noDailyGroups, byGroup: {}}
+
+    fewAnchorGroups := {}
+    fewAnchorGroups["MI_GR_2612000_DAILY_01"] := {claimable: 0, incomplete: 0, completed: 5}
+    Loop, 4
+        fewAnchorGroups["MI_GR_260" . A_Index . "000_THEME_01"] := {claimable: 0, incomplete: 1, completed: 1}
+    Loop, 5
+        fewAnchorGroups["MI_GR_MISC_" . A_Index] := {claimable: 0, incomplete: 0, completed: 1}
+    claimsTooFewAnchors := {ok: true, hasStatus: true, groupStatus: fewAnchorGroups, byGroup: {}}
+
+    claimsFlagFalse := {ok: true, hasStatus: true, groupStatus: completeGroups, byGroup: {}, isCompleteSnapshot: false}
     claimsEmpty := {ok: true, hasStatus: true, groupStatus: {}, byGroup: {}}
-    claimsPresent := {ok: true, hasStatus: true, groupStatus: {MI_GR_MISS_OK: {claimable: 0, incomplete: 1, completed: 0}}, byGroup: {}}
+    presentGroups := completeGroups.Clone()
+    presentGroups["MI_GR_MISS_OK"] := {claimable: 0, incomplete: 1, completed: 0}
+    claimsPresent := {ok: true, hasStatus: true, groupStatus: presentGroups, byGroup: {}}
 
     evMissOk := new SpecialEvent("MissOk", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0101", "", "", "MI_GR_MISS_OK", "any", 1, 1, 0, 0, 0, 1)
     evMissPerm := new SpecialEvent("MissPerm", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0102", "", "", "MI_GR_MISS_PERM", "any", 1, 1, 0, 0, 0, 1)
     evMissFuture := new SpecialEvent("MissFuture", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0103", "", "", "MI_GR_MISS_FUTURE", "any", 1, 1, 0, 0, 0, 1)
     evMissWave := new SpecialEvent("MissWave", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0104", "", "", "MI_GR_MISS_WAVE", "any", 1, 1, 0, 0, 0, 1)
 
-    Test_AssertTrue(Missions_IsEventMissingAndDone(evMissOk, claimsPopulated, now5), "Missing open event without future waves + non-empty groupStatus -> true")
-    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissPerm, claimsPopulated, now5), "Missing permanent event -> false")
-    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissFuture, claimsPopulated, now5), "Missing future openAt event -> false")
-    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissWave, claimsPopulated, now5), "Missing event with future waveOpens -> false")
+    Test_AssertTrue(Missions_IsCompleteRamSnapshot(claimsComplete), "Complete 10-group anchored snapshot -> true")
+    Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsNoDaily), "Snapshot without _DAILY_ anchor -> false")
+    Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsTooFewAnchors), "Snapshot with <5 THEME/ZUKAN anchors -> false")
+    Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsFlagFalse), "Snapshot with isCompleteSnapshot=false -> false")
+    Test_AssertTrue(Missions_IsEventMissingAndDone(evMissOk, claimsComplete, now5), "Missing open event without future waves + complete anchored snapshot -> true")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsPartial1, now5), "Missing event with only 1 unanchored group -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsNoDaily, now5), "Missing event without _DAILY_ group -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsTooFewAnchors, now5), "Missing event with <5 THEME/ZUKAN anchors -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsFlagFalse, now5), "Missing event with isCompleteSnapshot=false -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissPerm, claimsComplete, now5), "Missing permanent event -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissFuture, claimsComplete, now5), "Missing future openAt event -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissWave, claimsComplete, now5), "Missing event with future waveOpens -> false")
     Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsEmpty, now5), "Empty groupStatus -> false")
     Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsPresent, now5), "Event present in groupStatus -> false")
 
@@ -434,7 +469,7 @@ RunAllTests() {
     Test_AssertEq(holP14b, 2, "Holiday 14/15 P5 at 3/5 -> needPlays=2")
 
     ; --- 10. Permanent event DONE when missing after observed active + metadata splice write ---
-    hcAdvMissing := {ok: true, hasStatus: true, groupStatus: {MI_GR_DAILY: {claimable: 0, incomplete: 0, completed: 3}}, byGroup: {}}
+    hcAdvMissing := {ok: true, hasStatus: true, groupStatus: completeGroups, byGroup: {}}
     Test_AssertTrue(!Missions_IsEventMissingAndDone(evAdv, hcAdvMissing, "", false), "Permanent event missing without active observation stays not-DONE")
     Test_AssertTrue(Missions_IsEventMissingAndDone(evAdv, hcAdvMissing, "", true), "Permanent event missing after observed active marks DONE")
 
@@ -487,9 +522,9 @@ RunAllTests() {
     SpecialEvent_LoadMissionsLocaleCatalog(true)
     botConfig.set("deleteMethod", "Inject 13P+")
 
-    evPrioLong := new SpecialEvent("Prio", "20261225", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
-    evPrioLast12h := new SpecialEvent("Prio", "20261220", "180000", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
-    utcRef11 := "20261220060000"
+    evPrioLong := new SpecialEvent("Prio", "20991225", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
+    evPrioLast12h := new SpecialEvent("Prio", "20991220", "180000", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
+    utcRef11 := "20991220060000"
     prog11 := {M_PR_THK: {current: 0, target: 5}, M_PR_WP: {current: 0, target: 3}, M_PR_BAT: {current: 0, target: 5}}
 
     ; Case 1: Milestone 3 (cleared=2): only Thanks selected; skips WP & Battle
@@ -565,7 +600,7 @@ RunAllTests() {
     Test_AssertTrue(!Missions_HasActionableWp(evPrioLong, hcDone3, botConfig, metaBt1, utcRef11), "Prio Done 3/3: skips WP")
     Test_AssertTrue(!Missions_GetBattleRemaining(evPrioLong, hcDone3, p11e, w11e, botConfig, metaBt1), "Prio Done 3/3: skips Battle")
     Test_AssertEq(Missions_CountCompletableIncomplete(evPrioLong, hcDone3, botConfig, metaBt1, utcRef11), 0, "Prio Done 3/3: 0 completable left")
-    evPrioNone := new SpecialEvent("Prio", "20261225", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 0, 0, 1, 0)
+    evPrioNone := new SpecialEvent("Prio", "20991225", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 0, 0, 1, 0)
     Test_AssertEq(Missions_ComputeBlockedCapabilities(evPrioNone, hcDone3, botConfig, metaBt0, utcRef11), "", "Prio Done 3/3: emits empty blockedBy")
 
     ; --- 12. Missions_GetWpRemaining & multi-WP finishability math ---
@@ -582,7 +617,7 @@ RunAllTests() {
     Test_AssertEq(Missions_GetWpRemaining(evPrioLong, hcDone3, botConfig, metaBt1, utcRef11), 0, "GetWpRemaining non-actionable WP -> 0")
 
     ; CanFinishWpBeforeExpiry multi-WP boundary: 13h left (2026-12-20 19:00:00 from 06:00:00) + wp 0/6 -> 6 left needs 1*12h=12h < 13h (true)
-    ev13h := new SpecialEvent("Prio13h", "20261220", "190000", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
+    ev13h := new SpecialEvent("Prio13h", "20991220", "190000", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
     hcWp0of6 := {progressById: {M_PR_WP: {current: 0, target: 6}}}
     Test_AssertTrue(Missions_CanFinishWpBeforeExpiry(ev13h, hcWp0of6, "M_PR_WP", metaBt1, utcRef11), "CanFinishWpBeforeExpiry: 6 left with 13h remaining (5 now + 1 in 12h) -> true")
     Test_AssertTrue(!Missions_CanFinishWpBeforeExpiry(evPrioLast12h, hcWp0of6, "M_PR_WP", metaBt1, utcRef11), "CanFinishWpBeforeExpiry: 6 left with exactly 12h remaining -> false")

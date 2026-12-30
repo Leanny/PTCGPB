@@ -196,7 +196,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
     openedMissionsUi := false
 
     if (claimDaily || !specialDone) {
-        helperClaims := GetPtcgpbMissionClaims(1)
+        helperClaims := GetPtcgpbMissionClaims(2)
         if (IsObject(helperClaims) && helperClaims.ok) {
             if (doSpecial && !specialDone) {
                 Missions_RunAutoActions(helperClaims, advance, accountMeta)
@@ -538,14 +538,16 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                 postClaims := ""
                 if (anyModernClaimed) {
                     cachedPost := session.get("lastMissionClaimsRecheck")
-                    if (IsObject(cachedPost) && IsObject(cachedPost.data) && cachedPost.data.ok && (A_TickCount - cachedPost.tick) <= 6000)
+                    if (IsObject(cachedPost) && IsObject(cachedPost.data) && cachedPost.data.ok && Missions_IsCompleteRamSnapshot(cachedPost.data) && (A_TickCount - cachedPost.tick) <= 6000)
                         postClaims := cachedPost.data
                     else
-                        postClaims := GetPtcgpbMissionClaims(1)
+                        postClaims := GetPtcgpbMissionClaims(2)
                 }
                 session.set("lastMissionClaimsRecheck", "")
                 finalClaims := (IsObject(postClaims) && postClaims.ok) ? postClaims : helperClaims
 
+                missingConfirmDone := false
+                missingConfirmClaims := ""
                 for evName, _ in advance["claimUiEvents"] {
                     evObj := session.get("specialEventList").HasKey(evName) ? session.get("specialEventList")[evName] : ""
                     if (!IsObject(evObj) || !evObj.isModernHelperEvent())
@@ -580,7 +582,21 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                             || (IsObject(helperClaims.byGroup) && helperClaims.byGroup.HasKey(mGid))))
                         wasObservedActive := (didClaim || wasInPreClaims || prevEvProg["claimCount"] > 0)
                         stillInFinalRam := (IsObject(finalClaims) && finalClaims.ok && mGid != "" && ((IsObject(finalClaims.groupStatus) && finalClaims.groupStatus.HasKey(mGid)) || (IsObject(finalClaims.byGroup) && finalClaims.byGroup.HasKey(mGid))))
-                        if (!pendingGiftCollect && (Missions_IsEventMissingAndDone(evObj, finalClaims, "", wasObservedActive) || (!stillInFinalRam && missingFromListEvents.HasKey(evName) && Missions_CanMarkMissingEventDone(evObj, "", wasObservedActive)))) {
+                        finalRamComplete := Missions_IsCompleteRamSnapshot(finalClaims)
+                        missingViaList := (finalRamComplete && !stillInFinalRam && missingFromListEvents.HasKey(evName) && Missions_CanMarkMissingEventDone(evObj, "", wasObservedActive))
+                        missingViaRamOnly := (!missingViaList && Missions_IsEventMissingAndDone(evObj, finalClaims, "", wasObservedActive))
+                        missingViaRamConfirmed := false
+                        if (!pendingGiftCollect && missingViaRamOnly) {
+                            if (!missingConfirmDone) {
+                                missingConfirmDone := true
+                                Sleep, 500
+                                missingConfirmClaims := GetPtcgpbMissionClaims(2)
+                            }
+                            missingViaRamConfirmed := Missions_IsEventMissingAndDone(evObj, missingConfirmClaims, "", wasObservedActive)
+                            if (!missingViaRamConfirmed)
+                                LogWarn("Special event '" . evName . "': absent in initial RAM read but unconfirmed on re-read, deferring instead of marking DONE")
+                        }
+                        if (!pendingGiftCollect && (missingViaList || missingViaRamConfirmed)) {
                             AccountMetadata_MarkSpecialEventState(scriptName, accFile, evName, 1, "", didClaim, accountMetaPath)
                             LogInfo("Special event '" . evName . "': absent from active missions (already completed/disappeared), marked DONE")
                         } else {
@@ -712,7 +728,7 @@ Missions_HasIncompleteKind(specialEventObj, helperClaims, kind) {
 
 Missions_RefreshAfterAuto(ByRef helperClaims, ByRef didAny, ByRef staleClaims) {
     didAny := true
-    ref := GetPtcgpbMissionClaims(1)
+    ref := GetPtcgpbMissionClaims(2)
     if (IsObject(ref) && ref.ok) {
         helperClaims := ref
         staleClaims := false
@@ -2968,17 +2984,28 @@ Missions_CanMarkMissingEventDone(evObj, utcNow := "", wasObservedActive := false
     return true
 }
 
+Missions_IsCompleteRamSnapshot(claims) {
+    if (!IsObject(claims) || !claims.ok || !claims.hasStatus || !IsObject(claims.groupStatus))
+        return false
+    if (claims.HasKey("isCompleteSnapshot"))
+        return claims.isCompleteSnapshot ? true : false
+    groupCount := 0
+    hasDaily := false
+    anchorCount := 0
+    for gid, _ in claims.groupStatus {
+        groupCount++
+        if (InStr(gid, "_DAILY_") > 0)
+            hasDaily := true
+        else if (InStr(gid, "_THEME_") > 0 || InStr(gid, "_ZUKAN_") > 0)
+            anchorCount++
+    }
+    return (groupCount >= 10 && hasDaily && anchorCount >= 5)
+}
+
 Missions_IsEventMissingAndDone(evObj, finalClaims, utcNow := "", wasObservedActive := false) {
     if (!Missions_CanMarkMissingEventDone(evObj, utcNow, wasObservedActive))
         return false
-    if (!IsObject(finalClaims) || !finalClaims.ok || !finalClaims.hasStatus || !IsObject(finalClaims.groupStatus))
-        return false
-    groupCount := 0
-    for k, v in finalClaims.groupStatus {
-        groupCount++
-        break
-    }
-    if (groupCount < 1)
+    if (!Missions_IsCompleteRamSnapshot(finalClaims))
         return false
     mGid := evObj.getMasterGroupId()
     if (mGid = "")
