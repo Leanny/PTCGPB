@@ -3029,6 +3029,13 @@ BalanceXMLs:
                     FileRead, errorText, %errorPath%
                 MsgBox, 0x40000, XML Balance, % "carddb balance-xmls failed.`n`n" . errorText
             } else {
+                if (botConfig.get("deleteMethod") = "Solo Battles") {
+                    counter := BattleBalance_RebalanceSoloBattles(botConfig.get("Instances"), A_ScriptDir . "\Accounts\Saved", true)
+                    BattleBalance_WriteTextAtomic(resultPath, counter . "`n")
+                    FormatTime, sbBalTime,, yyyy-MM-dd HH:mm:ss
+                    logPath := A_ScriptDir . "\Accounts\Saved\carddb_balance.log"
+                    FileAppend, [%sbBalTime%] AHK Solo Battles rebalance complete; eligible_now=%counter%`n, %logPath%
+                }
                 MsgBox, 0x40000, XML Balance, % XMLBalanceResultMessage(botConfig.get("Instances"), counter)
             }
             return
@@ -3154,20 +3161,24 @@ BalanceXMLs:
         ToolTip, Restoring preserved files
         RestorePreservedSavedReadmes(tmpDir, saveDir)
 
-        counter := 0
-        ToolTip, Counting XMLs older than 24 hours...
-        Loop, % botConfig.get("Instances")
-        {
-            instanceDir := saveDir . A_Index
-            Loop, Files, %instanceDir%\*.xml
+        if (botConfig.get("deleteMethod") = "Solo Battles") {
+            counter := BattleBalance_RebalanceSoloBattles(botConfig.get("Instances"), RTrim(saveDir, "\"), true)
+        } else {
+            counter := 0
+            ToolTip, Counting XMLs older than 24 hours...
+            Loop, % botConfig.get("Instances")
             {
-                FileGetTime, fileModifiedTime, %A_LoopFileFullPath%, M
-                if (fileModifiedTime = "")
-                    continue
-                fileModifiedTimeDiff := A_Now
-                EnvSub, fileModifiedTimeDiff, %fileModifiedTime%, Hours
-                if (fileModifiedTimeDiff >= 24)
-                    counter++
+                instanceDir := saveDir . A_Index
+                Loop, Files, %instanceDir%\*.xml
+                {
+                    FileGetTime, fileModifiedTime, %A_LoopFileFullPath%, M
+                    if (fileModifiedTime = "")
+                        continue
+                    fileModifiedTimeDiff := A_Now
+                    EnvSub, fileModifiedTimeDiff, %fileModifiedTime%, Hours
+                    if (fileModifiedTimeDiff >= 24)
+                        counter++
+                }
             }
         }
 

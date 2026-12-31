@@ -949,63 +949,7 @@ AccountEligibility_InjectPackEligible(accountMeta, method) {
 }
 
 AccountEligibility_SoloBattlesEligibleWithContext(accountMeta, cfg, cat, targets) {
-    if (IsObject(cfg) && cfg.requireBT && !AccountMetadata_HasBT(accountMeta))
-        return false
-
-    if (!IsObject(cat) || !cat.ok || BattleCatalog_IsAllExpired(cat))
-        return true
-    if (IsObject(cfg) && cfg.farmRandomTasks && cfg.enableRandom && BattleCatalog_NeedsUpgrade(cat))
-        return true
-
-    if (!IsObject(targets) || targets.Length() = 0)
-        return false
-
-    clearedSet := {}
-    if (IsObject(accountMeta) && IsObject(accountMeta["clearedSoloBattles"])) {
-        for _, bid in accountMeta["clearedSoloBattles"] {
-            bid := Trim(bid)
-            if (bid != "")
-                clearedSet[bid] := true
-        }
-    }
-
-    expiredIds := BattleConfig_GetExpiredBattleMap(cat)
-    reachable := clearedSet.Clone()
-    changed := true
-    while (changed) {
-        changed := false
-        for _, t in targets {
-            b := IsObject(t) ? t.battle : ""
-            if (!IsObject(b) || b.kind = "event")
-                continue
-            bid := b.battleId
-            if (bid = "")
-                continue
-            if (clearedSet.HasKey(bid)) {
-                if (BattleConfig_RandomTasksEnabled(cfg, b) && !clearedSet.HasKey(bid . "#tasks"))
-                    return true
-                continue
-            }
-            if (reachable.HasKey(bid))
-                continue
-            prereqsOk := true
-            if (IsObject(b.openConditions)) {
-                for _, reqId in b.openConditions {
-                    if (cat.byId.HasKey(reqId) && !expiredIds.HasKey(reqId) && !reachable.HasKey(reqId)) {
-                        prereqsOk := false
-                        break
-                    }
-                }
-            }
-            if (prereqsOk) {
-                if (!clearedSet.HasKey(bid))
-                    return true
-                reachable[bid] := true
-                changed := true
-            }
-        }
-    }
-    return false
+    return BattleConfig_IsAccountEligibleWithContext(accountMeta, cfg, cat, targets)
 }
 
 AccountEligibility_SoloBattlesEligible(accountMeta) {

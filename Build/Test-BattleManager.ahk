@@ -452,6 +452,150 @@ RunAllTests() {
 
     FileRemoveDir, %g_TestBaseDir%, 1
     FileRemoveDir, %altBaseDir%, 1
+
+    Test_SoloBattlesBalance()
+}
+
+Test_SoloBattlesBalance() {
+    global g_TestBaseDir
+
+    ; 1. ComputeTargets on real 3000-account Solo Battles distribution (2544 eligible, 456 completed, 9 instances)
+    t9 := BattleBalance_ComputeTargets(2544, 456, 9)
+    Test_AssertEq(t9.elig.Length(), 9, "ComputeTargets(2544,456,9) returns 9 eligible slots")
+    Test_AssertEq(t9.comp.Length(), 9, "ComputeTargets(2544,456,9) returns 9 completed slots")
+    sumE := 0, sumC := 0
+    Loop, 9 {
+        i := A_Index
+        wantE := (i <= 6) ? 283 : 282
+        wantC := (i <= 3 || i >= 7) ? 51 : 50
+        wantT := (i <= 3) ? 334 : 333
+        Test_AssertEq(t9.elig[i], wantE, "ComputeTargets(2544,456,9) elig[" . i . "]")
+        Test_AssertEq(t9.comp[i], wantC, "ComputeTargets(2544,456,9) comp[" . i . "]")
+        Test_AssertEq(t9.elig[i] + t9.comp[i], wantT, "ComputeTargets(2544,456,9) total[" . i . "]")
+        sumE += t9.elig[i]
+        sumC += t9.comp[i]
+    }
+    Test_AssertEq(sumE, 2544, "ComputeTargets(2544,456,9) eligible sum")
+    Test_AssertEq(sumC, 456, "ComputeTargets(2544,456,9) completed sum")
+
+    ; 2. Edge cases
+    te1 := BattleBalance_ComputeTargets(0, 10, 3)
+    Test_AssertEq(te1.elig[1] . "," . te1.elig[2] . "," . te1.elig[3], "0,0,0", "ComputeTargets(0,10,3) elig")
+    Test_AssertEq(te1.comp[1] . "," . te1.comp[2] . "," . te1.comp[3], "4,3,3", "ComputeTargets(0,10,3) comp")
+
+    te2 := BattleBalance_ComputeTargets(5, 0, 9)
+    Test_AssertEq(te2.elig[1] . "," . te2.elig[5] . "," . te2.elig[6] . "," . te2.elig[9], "1,1,0,0", "ComputeTargets(5,0,9) elig spread")
+    Test_AssertEq(te2.comp[1] . "," . te2.comp[9], "0,0", "ComputeTargets(5,0,9) comp all zero")
+
+    te3 := BattleBalance_ComputeTargets(1, 1, 3)
+    Test_AssertEq(te3.elig[1] . "," . te3.elig[2] . "," . te3.elig[3], "1,0,0", "ComputeTargets(1,1,3) elig")
+    Test_AssertEq(te3.comp[1] . "," . te3.comp[2] . "," . te3.comp[3], "0,1,0", "ComputeTargets(1,1,3) comp staggered")
+
+    ; 3. PlanMoves minimal-delta check on skewed 3-instance input
+    ; inst 1: 5 elig, 0 comp | inst 2: 1 elig, 4 comp | inst 3: 0 elig, 2 comp
+    ; total: 6 elig, 6 comp -> targets [2,2,2] elig, [2,2,2] comp -> 3 elig moves + 2 comp moves = 5 minimal moves
+    eBy := [[], [], []]
+    cBy := [[], [], []]
+    Loop, 5
+        eBy[1].Push({fileName: "e" . A_Index . ".xml", path: "p1\e" . A_Index . ".xml", deviceAccount: "de" . A_Index})
+    eBy[2].Push({fileName: "e6.xml", path: "p2\e6.xml", deviceAccount: "de6"})
+    Loop, 4
+        cBy[2].Push({fileName: "c" . A_Index . ".xml", path: "p2\c" . A_Index . ".xml", deviceAccount: "dc" . A_Index})
+    Loop, 2
+        cBy[3].Push({fileName: "c" . (A_Index + 4) . ".xml", path: "p3\c" . (A_Index + 4) . ".xml", deviceAccount: "dc" . (A_Index + 4)})
+
+    plan := BattleBalance_PlanMoves(eBy, cBy, 3)
+    Test_AssertEq(plan.totalEligible, 6, "PlanMoves totalEligible=6")
+    Test_AssertEq(plan.totalCompleted, 6, "PlanMoves totalCompleted=6")
+    Test_AssertEq(plan.moves.Length(), 5, "PlanMoves produces exact minimal 5 moves (3 elig + 2 comp)")
+    Test_AssertEq(eBy[1].Length(), 5, "PlanMoves does not mutate input eligByInst[1]")
+    Test_AssertEq(cBy[2].Length(), 4, "PlanMoves does not mutate input compByInst[2]")
+
+    simE := [5, 1, 0]
+    simC := [0, 4, 2]
+    for _, m in plan.moves {
+        if (SubStr(m.fileName, 1, 1) = "e") {
+            simE[m.srcInst]--
+            simE[m.dstInst]++
+        } else {
+            simC[m.srcInst]--
+            simC[m.dstInst]++
+        }
+    }
+    Test_AssertEq(simE[1] . "," . simE[2] . "," . simE[3], "2,2,2", "PlanMoves balances eligible counts to 2,2,2")
+    Test_AssertEq(simC[1] . "," . simC[2] . "," . simC[3], "2,2,2", "PlanMoves balances completed counts to 2,2,2")
+
+    ; 4. End-to-end temp-dir test of BattleBalance_RebalanceSoloBattles + BattleBalance_WriteTextAtomic
+    pid := DllCall("GetCurrentProcessId")
+    tmpBase := A_Temp . "\ptcgpb_bm_bal_" . pid
+    tmpSaved := tmpBase . "\Accounts\Saved"
+    FileRemoveDir, %tmpBase%, 1
+    FileCreateDir, % tmpBase . "\Helper"
+    Loop, 3
+        FileCreateDir, % tmpSaved . "\" . A_Index
+
+    oldBase := g_TestBaseDir
+    g_TestBaseDir := tmpBase
+    WriteUtf8NoBom(tmpBase . "\Helper\battles_locale.json", BuildSampleCatalogJson("20991231", "20261201060000", "20991231055959", "Deck Balance"))
+    balCat := BattleCatalog_Load(true)
+    balCfg := BattleConfig_Default()
+    balCfg.enableStepUp := 1
+    balCfg.enableRandom := 1
+    balCfg.enableEvent := 0
+    balCfg.farmRandomTasks := 0
+    balCfg.requireBT := 1
+    balTargets := BattleConfig_GetTargetBattles(balCfg, balCat, "20261215120000")
+
+    metaLookup := {}
+    ; 6 eligible: e1..e5 in inst 1, e6 in inst 2
+    eCleared := [[], ["SU_01"], ["RND_01"], ["SU_01", "RND_01"], ["SU_01", "SU_02"], ["SU_01", "SU_02", "RND_01"]]
+    Loop, 6 {
+        fn := "e" . A_Index . ".xml"
+        inst := (A_Index <= 5) ? 1 : 2
+        WriteUtf8NoBom(tmpSaved . "\" . inst . "\" . fn, "<map><string name=""deviceAccount"">dev_" . fn . "</string></map>")
+        metaLookup[fn] := {"deviceAccount": "dev_" . fn, "flags": {"bt": {"value": true}}, "clearedSoloBattles": eCleared[A_Index]}
+    }
+    ; 6 completed: c1..c4 in inst 2 (c1 lacks BT, c2..c4 cleared all), c5..c6 in inst 3 (cleared all)
+    Loop, 6 {
+        fn := "c" . A_Index . ".xml"
+        inst := (A_Index <= 4) ? 2 : 3
+        WriteUtf8NoBom(tmpSaved . "\" . inst . "\" . fn, "<map><string name=""deviceAccount"">dev_" . fn . "</string></map>")
+        if (A_Index = 1)
+            metaLookup[fn] := {"deviceAccount": "dev_" . fn, "flags": {"bt": {"value": false}}, "clearedSoloBattles": []}
+        else
+            metaLookup[fn] := {"deviceAccount": "dev_" . fn, "flags": {"bt": {"value": true}}, "clearedSoloBattles": ["RND_01", "SU_01", "SU_02", "SU_03"]}
+    }
+    Loop, 3 {
+        WriteUtf8NoBom(tmpSaved . "\" . A_Index . "\list.txt", "stale`n")
+        WriteUtf8NoBom(tmpSaved . "\" . A_Index . "\list_current.txt", "stale`n")
+    }
+
+    eligRes := BattleBalance_RebalanceSoloBattles(3, tmpSaved, false, balCfg, balCat, balTargets, metaLookup, false)
+    Test_AssertEq(eligRes, 6, "RebalanceSoloBattles returns exact eligible count 6")
+
+    Loop, 3 {
+        i := A_Index
+        eCnt := 0, cCnt := 0
+        Loop, Files, % tmpSaved . "\" . i . "\*.xml", F
+        {
+            if (BattleConfig_IsAccountEligibleWithContext(metaLookup[A_LoopFileName], balCfg, balCat, balTargets))
+                eCnt++
+            else
+                cCnt++
+        }
+        Test_AssertEq(eCnt, 2, "RebalanceSoloBattles inst " . i . " has 2 eligible XMLs on disk")
+        Test_AssertEq(cCnt, 2, "RebalanceSoloBattles inst " . i . " has 2 completed XMLs on disk")
+        Test_AssertTrue(!FileExist(tmpSaved . "\" . i . "\list.txt"), "RebalanceSoloBattles removes stale list.txt on touched inst " . i)
+        Test_AssertTrue(!FileExist(tmpSaved . "\" . i . "\list_current.txt"), "RebalanceSoloBattles removes stale list_current.txt on touched inst " . i)
+    }
+
+    atomicPath := tmpBase . "\balance_result.txt"
+    Test_AssertTrue(BattleBalance_WriteTextAtomic(atomicPath, eligRes . "`n"), "BattleBalance_WriteTextAtomic returns true")
+    FileRead, atomicVal, %atomicPath%
+    Test_AssertEq(Trim(atomicVal, "`r`n "), "6", "BattleBalance_WriteTextAtomic writes exact value")
+
+    g_TestBaseDir := oldBase
+    FileRemoveDir, %tmpBase%, 1
 }
 
 ; --- Minimal Test Environment & Dependency Stubs ---

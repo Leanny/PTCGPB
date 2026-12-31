@@ -942,3 +942,262 @@ BattleConfig_GetSummaryLabel(cfg := "", cat := "") {
         lbl .= " +HG tasks"
     return lbl
 }
+
+BattleBalance_WriteTextAtomic(path, text) {
+    static seq := 0
+    seq += 1
+    pid := DllCall("GetCurrentProcessId", "UInt")
+    tempPath := path . "." . pid . "." . A_TickCount . "." . seq . ".tmp"
+    f := FileOpen(tempPath, "w", "UTF-8-RAW")
+    if (!IsObject(f))
+        return false
+    f.Write(text)
+    f.Close()
+    Loop, 5 {
+        FileMove, %tempPath%, %path%, 1
+        if (!ErrorLevel)
+            return true
+        Sleep, % (20 * A_Index)
+    }
+    FileDelete, %tempPath%
+    return false
+}
+
+BattleConfig_IsAccountEligibleWithContext(accountMeta, cfg, cat, targets) {
+    if (IsObject(cfg) && cfg.requireBT && !AccountMetadata_HasBT(accountMeta))
+        return false
+
+    if (!IsObject(cat) || !cat.ok || BattleCatalog_IsAllExpired(cat))
+        return true
+    if (IsObject(cfg) && cfg.farmRandomTasks && cfg.enableRandom && BattleCatalog_NeedsUpgrade(cat))
+        return true
+
+    if (!IsObject(targets) || targets.Length() = 0)
+        return false
+
+    clearedSet := {}
+    if (IsObject(accountMeta) && IsObject(accountMeta["clearedSoloBattles"])) {
+        for _, bid in accountMeta["clearedSoloBattles"] {
+            bid := Trim(bid)
+            if (bid != "")
+                clearedSet[bid] := true
+        }
+    }
+
+    expiredIds := BattleConfig_GetExpiredBattleMap(cat)
+    reachable := clearedSet.Clone()
+    changed := true
+    while (changed) {
+        changed := false
+        for _, t in targets {
+            b := IsObject(t) ? t.battle : ""
+            if (!IsObject(b) || b.kind = "event")
+                continue
+            bid := b.battleId
+            if (bid = "")
+                continue
+            if (clearedSet.HasKey(bid)) {
+                if (BattleConfig_RandomTasksEnabled(cfg, b) && !clearedSet.HasKey(bid . "#tasks"))
+                    return true
+                continue
+            }
+            if (reachable.HasKey(bid))
+                continue
+            prereqsOk := true
+            if (IsObject(b.openConditions)) {
+                for _, reqId in b.openConditions {
+                    if (cat.byId.HasKey(reqId) && !expiredIds.HasKey(reqId) && !reachable.HasKey(reqId)) {
+                        prereqsOk := false
+                        break
+                    }
+                }
+            }
+            if (prereqsOk) {
+                if (!clearedSet.HasKey(bid))
+                    return true
+                reachable[bid] := true
+                changed := true
+            }
+        }
+    }
+    return false
+}
+
+BattleBalance_ComputeTargets(totalElig, totalComp, instances) {
+    instances := instances + 0
+    if (instances <= 0)
+        return {elig: [], comp: []}
+
+    totalElig := totalElig + 0
+    totalComp := totalComp + 0
+    baseElig := Floor(totalElig / instances)
+    remElig := Mod(totalElig, instances)
+    baseComp := Floor(totalComp / instances)
+    remComp := Mod(totalComp, instances)
+
+    targetElig := []
+    targetComp := []
+    Loop, % instances {
+        i := A_Index
+        targetElig[i] := baseElig + (i <= remElig ? 1 : 0)
+        targetComp[i] := baseComp
+    }
+
+    Loop, % remComp {
+        idx := Mod(remElig + A_Index - 1, instances) + 1
+        targetComp[idx] := targetComp[idx] + 1
+    }
+
+    return {elig: targetElig, comp: targetComp}
+}
+
+BattleBalance_PlanMoves(eligByInst, compByInst, instances) {
+    instances := instances + 0
+    moves := []
+    if (instances <= 0)
+        return {moves: moves, totalEligible: 0, totalCompleted: 0, targetElig: [], targetComp: []}
+
+    totalElig := 0
+    totalComp := 0
+    Loop, % instances {
+        i := A_Index
+        if (IsObject(eligByInst[i]))
+            totalElig += eligByInst[i].Length()
+        if (IsObject(compByInst[i]))
+            totalComp += compByInst[i].Length()
+    }
+
+    targets := BattleBalance_ComputeTargets(totalElig, totalComp, instances)
+    buckets := [{byInst: eligByInst, target: targets.elig}, {byInst: compByInst, target: targets.comp}]
+    for _, bucket in buckets {
+        surplus := []
+        Loop, % instances {
+            i := A_Index
+            arr := bucket.byInst[i]
+            len := IsObject(arr) ? arr.Length() : 0
+            want := bucket.target[i]
+            if (len > want) {
+                idx := len
+                while (idx > want) {
+                    surplus.Push({item: arr[idx], srcInst: i})
+                    idx--
+                }
+            }
+        }
+        sIdx := 1
+        Loop, % instances {
+            i := A_Index
+            arr := bucket.byInst[i]
+            len := IsObject(arr) ? arr.Length() : 0
+            need := bucket.target[i] - len
+            while (need > 0 && sIdx <= surplus.Length()) {
+                s := surplus[sIdx]
+                moves.Push({srcInst: s.srcInst, dstInst: i, fileName: s.item.fileName, srcPath: s.item.path, deviceAccount: s.item.deviceAccount})
+                sIdx++
+                need--
+            }
+        }
+    }
+
+    return {moves: moves, totalEligible: totalElig, totalCompleted: totalComp, targetElig: targets.elig, targetComp: targets.comp}
+}
+
+BattleBalance_RebalanceSoloBattles(instances, saveDir := "", showProgress := false, cfg := "", cat := "", targets := "", metaLookup := "", updateMetadata := true) {
+    instances := instances + 0
+    if (instances <= 0)
+        return 0
+
+    if (saveDir = "")
+        saveDir := getScriptBaseFolder() . "\Accounts\Saved"
+    saveDir := RTrim(saveDir, "\/")
+
+    if (!IsObject(cfg))
+        cfg := BattleConfig_Load()
+    if (!IsObject(cat))
+        cat := BattleCatalog_Load()
+    if (!IsObject(targets))
+        targets := (IsObject(cat) && cat.ok) ? BattleConfig_GetTargetBattles(cfg, cat) : ""
+
+    totalFiles := 0
+    Loop, % instances {
+        instDir := saveDir . "\" . A_Index
+        Loop, Files, %instDir%\*.xml, F
+            totalFiles++
+    }
+
+    if (showProgress)
+        Progress, M B1 FS10 ZH0 FM10 WM700 W480, Balancing Solo Battles eligibility..., XML Balance, XML Balance
+
+    eligByInst := []
+    compByInst := []
+    Loop, % instances {
+        eligByInst[A_Index] := []
+        compByInst[A_Index] := []
+    }
+
+    scanned := 0
+    Loop, % instances {
+        i := A_Index
+        instDir := saveDir . "\" . i
+        Loop, Files, %instDir%\*.xml, F
+        {
+            scanned++
+            if (IsObject(metaLookup) && metaLookup.HasKey(A_LoopFileName))
+                meta := metaLookup[A_LoopFileName]
+            else
+                meta := AccountMetadata_Get(i, A_LoopFileName, A_LoopFileFullPath)
+
+            dev := (IsObject(meta) && meta["deviceAccount"] != "") ? meta["deviceAccount"] : AccountMetadata_GetDeviceAccountFromFile(A_LoopFileFullPath)
+            isElig := BattleConfig_IsAccountEligibleWithContext(meta, cfg, cat, targets) ? true : false
+            item := {fileName: A_LoopFileName, path: A_LoopFileFullPath, deviceAccount: dev}
+            if (isElig)
+                eligByInst[i].Push(item)
+            else
+                compByInst[i].Push(item)
+
+            if (showProgress && totalFiles > 0 && (Mod(scanned, 100) = 0 || scanned = totalFiles)) {
+                pct := Round((scanned * 80) / totalFiles)
+                Progress, %pct%, % "Checking Solo Battles eligibility (" . scanned . "/" . totalFiles . ")...", XML Balance, XML Balance
+            }
+        }
+    }
+
+    plan := BattleBalance_PlanMoves(eligByInst, compByInst, instances)
+    metadataMoves := []
+    touchedInst := {}
+
+    if (showProgress && plan.moves.Length() > 0)
+        Progress, 85, % "Rebalancing " . plan.moves.Length() . " Solo Battles XMLs...", XML Balance, XML Balance
+
+    for _, m in plan.moves {
+        destDir := saveDir . "\" . m.dstInst
+        if (!FileExist(destDir))
+            FileCreateDir, %destDir%
+        destPath := destDir . "\" . m.fileName
+        FileMove, % m.srcPath, %destPath%, 1
+        if (!ErrorLevel) {
+            moveData := {"fileName": m.fileName, "instance": "" . m.dstInst}
+            if (m.deviceAccount != "")
+                moveData["deviceAccount"] := m.deviceAccount
+            metadataMoves.Push(moveData)
+            touchedInst[m.srcInst] := true
+            touchedInst[m.dstInst] := true
+        }
+    }
+
+    if (updateMetadata && metadataMoves.Length() > 0) {
+        if (showProgress)
+            Progress, 95, Updating account metadata..., XML Balance, XML Balance
+        AccountMetadata_BulkMoveToInstances(metadataMoves)
+    }
+
+    for instNum in touchedInst {
+        FileDelete, % saveDir . "\" . instNum . "\list.txt"
+        FileDelete, % saveDir . "\" . instNum . "\list_current.txt"
+    }
+
+    if (showProgress)
+        Progress, Off
+
+    return plan.totalEligible
+}
