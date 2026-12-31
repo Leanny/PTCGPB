@@ -515,6 +515,105 @@ SB_TakeCleanShot() {
     return fallbackShot
 }
 
+SB_Levenshtein(a, b) {
+    la := StrLen(a)
+    lb := StrLen(b)
+    if (la = 0)
+        return lb
+    if (lb = 0)
+        return la
+    prev := []
+    Loop, % lb + 1
+        prev[A_Index] := A_Index - 1
+    Loop, % la {
+        i := A_Index
+        ca := SubStr(a, i, 1)
+        cur := [i]
+        Loop, % lb {
+            j := A_Index
+            cb := SubStr(b, j, 1)
+            cost := (ca = cb) ? 0 : 1
+            ins := cur[j] + 1
+            del := prev[j + 1] + 1
+            sub := prev[j] + cost
+            m := ins
+            if (del < m)
+                m := del
+            if (sub < m)
+                m := sub
+            cur[j + 1] := m
+        }
+        prev := cur
+    }
+    return prev[lb + 1]
+}
+
+SB_StripTitleCoreForFuzzy(s) {
+    return RegExReplace(s, "(ex)?deck$", "")
+}
+
+SB_FuzzyMatchBattleTitle(normBand, battleObj, cat, clientLocale, wantDiff, wantLoc, wantEn) {
+    cand := normBand
+    if (wantDiff != "")
+        cand := StrReplace(cand, wantDiff, "")
+    if (StrLen(cand) < 6)
+        return false
+
+    targetTitles := []
+    if (StrLen(wantLoc) >= 8)
+        targetTitles.Push(wantLoc)
+    if (StrLen(wantEn) >= 8 && wantEn != wantLoc)
+        targetTitles.Push(wantEn)
+    if (targetTitles.Length() = 0)
+        return false
+
+    targetDist := 9999
+    bestLen := 0
+    subMatch := false
+    candCore := SB_StripTitleCoreForFuzzy(cand)
+    for _, w in targetTitles {
+        d := SB_Levenshtein(cand, w)
+        if (d < targetDist) {
+            targetDist := d
+            bestLen := StrLen(w)
+        }
+        if (StrLen(cand) >= 8 && StrLen(candCore) >= 3 && InStr(w, cand)) {
+            subMatch := true
+            if (bestLen = 0)
+                bestLen := StrLen(w)
+        }
+    }
+
+    maxDist := Min(3, Floor(bestLen * 0.25))
+    distMatch := (targetDist <= maxDist)
+    if (!distMatch && !subMatch)
+        return false
+
+    ; Uniqueness guard against same-kind / same-difficulty siblings in cat.allBattles
+    if (IsObject(cat) && IsObject(cat.allBattles)) {
+        for _, sib in cat.allBattles {
+            if (!IsObject(sib) || sib.battleId = battleObj.battleId)
+                continue
+            if (sib.kind != battleObj.kind || sib.difficulty != battleObj.difficulty)
+                continue
+            sibLoc := SB_NormOcrText(BattleCatalog_GetLocalizedTitle(sib.titles, "", clientLocale))
+            sibEn := IsObject(sib.titles) && sib.titles.HasKey("en_US") ? SB_NormOcrText(sib.titles["en_US"]) : ""
+            for _, sw in [sibLoc, sibEn] {
+                if (sw = "")
+                    continue
+                if (subMatch && InStr(sw, cand))
+                    return false
+                if (distMatch) {
+                    sibDist := SB_Levenshtein(cand, sw)
+                    if (sibDist < (targetDist + 2))
+                        return false
+                }
+            }
+        }
+    }
+    return true
+}
+
 SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "") {
     lastBandsDbg := ""
     shot := SB_TakeCleanShot()
@@ -590,6 +689,10 @@ SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "") {
         }
 
         titleMatched := ((wantLoc != "" && InStr(normBand, wantLoc)) || (wantEn != "" && InStr(normBand, wantEn)))
+        if (!titleMatched && diffMatched && SB_FuzzyMatchBattleTitle(normBand, battleObj, cat, clientLocale, wantDiff, wantLoc, wantEn)) {
+            titleMatched := true
+            SB_Log("OCR fuzzy matched " . battleObj.battleId . " from band [" . Trim(band.text) . "]")
+        }
         if (!titleMatched)
             continue
         ; Require difficulty match too whenever the card band includes a difficulty keyword,
