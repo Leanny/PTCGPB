@@ -192,10 +192,12 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
     claimedEventsThisRun := {}
     claimedGiftEventsThisRun := {}
     missingFromListEvents := {}
+    session.set("visuallyClearedEventsThisRun", {})
     missionCardWatcherStarted := false
+    openedMissionsUi := false
 
-    if (claimDaily || !specialDone) {
-        helperClaims := GetPtcgpbMissionClaims(1)
+    if ((claimDaily || !specialDone) && Missions_ShouldReadRamBeforeMenu(claimDaily, doSpecial, specialDone, eventResult, botConfig, session.get("packsThisRun"))) {
+        helperClaims := GetPtcgpbMissionClaims(2)
         if (IsObject(helperClaims) && helperClaims.ok) {
             if (doSpecial && !specialDone) {
                 Missions_RunAutoActions(helperClaims, advance, accountMeta)
@@ -214,6 +216,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
         ; --- Navigate to Missions page and activate the List tab ---
         if (!NavigateToMissions())
             return {daily: false, special: false, eliteDeckRestart: false}
+        openedMissionsUi := true
 
         if (!(IsObject(helperClaims) && helperClaims.ok)) {
             helperClaims := GetPtcgpbMissionClaims(2)
@@ -225,6 +228,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                     if (didAuto || postAutoSig != preAutoSig) {
                         if (!NavigateToMissions())
                             return {daily: false, special: false, eliteDeckRestart: false}
+                        openedMissionsUi := true
                         if (!(IsObject(helperClaims) && helperClaims.ok))
                             helperClaims := GetPtcgpbMissionClaims(2)
                     }
@@ -244,7 +248,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
 
         if (claimDaily || !specialDone) {
             ; --- Mission card watcher (captures cards awarded during special mission claims) ---
-            if (doSpecial && !specialDone) {
+            if (doSpecial && !specialDone && Missions_AnyPendingEventMayAwardCards(eventResult, session.get("specialEventList"))) {
                 if (InitPackOpening(true))
                     missionCardWatcherStarted := true
             }
@@ -415,13 +419,8 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
 
                     Delay(2)
 
-                    ; special case: welcome back screen
-                    if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-                        LogInfo("Missions: dismissing WelcomeBackPreClaim", "ADB.txt")
-                        CreateStatusMessage("Welcome Back missions`nDismissing PreClaim...",,,, false)
-                        adbClick_wbb(137, 389)
-                        Delay(1)
-                    }
+                    ; special case: welcome back / first-mission-completed modal
+                    Missions_DismissPreClaimPopup("Missions")
 
                     ; Check for Daily Missions on this page
                     if (claimDaily && !dailyClaimed && FindOrLoseImage("Mission_DailyMissionImage", 0, failSafeTime)) {
@@ -530,24 +529,45 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
             accFile := session.get("accountFileName")
 
             if (IsObject(advance["claimUiEvents"])) {
+                visuallyClearedMap := session.get("visuallyClearedEventsThisRun")
                 anyModernClaimed := false
+                needPostClaimsRead := false
                 for evName, _ in advance["claimUiEvents"] {
                     if (claimedEventsThisRun.HasKey(evName) && session.get("specialEventList").HasKey(evName) && session.get("specialEventList")[evName].isModernHelperEvent()) {
                         anyModernClaimed := true
-                        break
+                        evObjChk := session.get("specialEventList")[evName]
+                        visClr := (IsObject(visuallyClearedMap) && visuallyClearedMap.HasKey(evName)) ? true : false
+                        if (!Missions_CanSkipPostClaimRamRead(evObjChk, helperClaims, botConfig, accountMeta, visClr, claimedGiftEventsThisRun.HasKey(evName)))
+                            needPostClaimsRead := true
                     }
                 }
                 postClaims := ""
                 if (anyModernClaimed) {
                     cachedPost := session.get("lastMissionClaimsRecheck")
-                    if (IsObject(cachedPost) && IsObject(cachedPost.data) && cachedPost.data.ok && (A_TickCount - cachedPost.tick) <= 6000)
+                    if (IsObject(cachedPost) && IsObject(cachedPost.data) && cachedPost.data.ok && Missions_IsCompleteRamSnapshot(cachedPost.data) && Missions_IsPostClaimsFresh(helperClaims, cachedPost.data, claimedEventsThisRun, session.get("specialEventList")) && (A_TickCount - cachedPost.tick) <= 6000) {
                         postClaims := cachedPost.data
-                    else
-                        postClaims := GetPtcgpbMissionClaims(1)
+                    } else if (needPostClaimsRead) {
+                        postClaims := GetPtcgpbMissionClaims(2)
+                        if (IsObject(postClaims) && postClaims.ok && !Missions_IsPostClaimsFresh(helperClaims, postClaims, claimedEventsThisRun, session.get("specialEventList"))) {
+                            Sleep, 500
+                            retryPost := GetPtcgpbMissionClaims(2)
+                            if (Missions_IsPostClaimsFresh(helperClaims, retryPost, claimedEventsThisRun, session.get("specialEventList"))) {
+                                postClaims := retryPost
+                            } else {
+                                LogWarn("Missions: post-claim RAM snapshot appears stale (fetchedAt=" . postClaims.fetchedAt . ", pre=" . (IsObject(helperClaims) ? helperClaims.fetchedAt : 0) . "), discarding")
+                                postClaims := ""
+                            }
+                        }
+                    } else {
+                        LogDebug("Missions: skipping redundant post-claim RAM read (visually cleared + incomplete future missions remain)")
+                    }
                 }
                 session.set("lastMissionClaimsRecheck", "")
+                session.set("visuallyClearedEventsThisRun", "")
                 finalClaims := (IsObject(postClaims) && postClaims.ok) ? postClaims : helperClaims
 
+                missingConfirmDone := false
+                missingConfirmClaims := ""
                 for evName, _ in advance["claimUiEvents"] {
                     evObj := session.get("specialEventList").HasKey(evName) ? session.get("specialEventList")[evName] : ""
                     if (!IsObject(evObj) || !evObj.isModernHelperEvent())
@@ -562,7 +582,7 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                     onlyIgnoredClaimables := false
                     if (evObj.claimPolicy = "valuable" && IsObject(groupSt) && groupSt.claimable > 0 && IsObject(finalClaims) && finalClaims.ok && mGid != "") {
                         evClaimIds := (IsObject(finalClaims.byGroup) && finalClaims.byGroup.HasKey(mGid)) ? finalClaims.byGroup[mGid] : []
-                        if (!Missions_HasValuableOrNoValuables(evObj, evClaimIds))
+                        if (!Missions_HasValuableOrNoValuables(evObj, evClaimIds, finalClaims))
                             onlyIgnoredClaimables := true
                     }
                     if (IsObject(groupSt) && (groupSt.claimable = 0 || onlyIgnoredClaimables) && compRem = 0 && !pendingGiftCollect) {
@@ -582,7 +602,21 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
                             || (IsObject(helperClaims.byGroup) && helperClaims.byGroup.HasKey(mGid))))
                         wasObservedActive := (didClaim || wasInPreClaims || prevEvProg["claimCount"] > 0)
                         stillInFinalRam := (IsObject(finalClaims) && finalClaims.ok && mGid != "" && ((IsObject(finalClaims.groupStatus) && finalClaims.groupStatus.HasKey(mGid)) || (IsObject(finalClaims.byGroup) && finalClaims.byGroup.HasKey(mGid))))
-                        if (!pendingGiftCollect && (Missions_IsEventMissingAndDone(evObj, finalClaims, "", wasObservedActive) || (!stillInFinalRam && missingFromListEvents.HasKey(evName) && Missions_CanMarkMissingEventDone(evObj, "", wasObservedActive)))) {
+                        finalRamComplete := Missions_IsCompleteRamSnapshot(finalClaims)
+                        missingViaList := (finalRamComplete && !stillInFinalRam && missingFromListEvents.HasKey(evName) && Missions_CanMarkMissingEventDone(evObj, "", wasObservedActive))
+                        missingViaRamOnly := (!missingViaList && Missions_IsEventMissingAndDone(evObj, finalClaims, "", wasObservedActive))
+                        missingViaRamConfirmed := false
+                        if (!pendingGiftCollect && missingViaRamOnly) {
+                            if (!missingConfirmDone) {
+                                missingConfirmDone := true
+                                Sleep, 500
+                                missingConfirmClaims := GetPtcgpbMissionClaims(2)
+                            }
+                            missingViaRamConfirmed := Missions_IsEventMissingAndDone(evObj, missingConfirmClaims, "", wasObservedActive)
+                            if (!missingViaRamConfirmed)
+                                LogWarn("Special event '" . evName . "': absent in initial RAM read but unconfirmed on re-read, deferring instead of marking DONE")
+                        }
+                        if (!pendingGiftCollect && (missingViaList || missingViaRamConfirmed)) {
                             AccountMetadata_MarkSpecialEventState(scriptName, accFile, evName, 1, "", didClaim, accountMetaPath)
                             LogInfo("Special event '" . evName . "': absent from active missions (already completed/disappeared), marked DONE")
                         } else {
@@ -629,6 +663,9 @@ ClaimAllMissionRewards(claimDaily := false, claimSpecial := false, accountMeta :
             setMetaData()
         }
     }
+
+    if (openedMissionsUi)
+        GoToMain()
 
     return {daily: dailyClaimed, special: specialEligible, eliteDeckRestart: false}
 }
@@ -711,8 +748,9 @@ Missions_HasIncompleteKind(specialEventObj, helperClaims, kind) {
 
 Missions_RefreshAfterAuto(ByRef helperClaims, ByRef didAny, ByRef staleClaims) {
     didAny := true
-    ref := GetPtcgpbMissionClaims(1)
-    if (IsObject(ref) && ref.ok) {
+    preTs := (IsObject(helperClaims) && helperClaims.ok && helperClaims.HasKey("fetchedAt")) ? (helperClaims.fetchedAt + 0) : 0
+    ref := GetPtcgpbMissionClaims(2)
+    if (IsObject(ref) && ref.ok && !(preTs > 0 && ref.HasKey("fetchedAt") && ref.fetchedAt > 0 && ref.fetchedAt < preTs)) {
         helperClaims := ref
         staleClaims := false
     } else {
@@ -757,13 +795,14 @@ Missions_CountCompletableIncomplete(specialEventObj, helperClaims, botCfg, accou
     battlePlayMap := specialEventObj.getMissionIdsByKind("battle_play")
     battleWinMap := specialEventObj.getMissionIdsByKind("battle_win")
     battleRentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    battleRentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     battlePointsMap := specialEventObj.getMissionIdsByKind("battle_points")
     actionable := Missions_GetActionableActiveIds(specialEventObj, helperClaims, botCfg, accountMeta, "", utcNow)
 
     remMissions := 0
     if (IsObject(helperClaims.incompleteByGroup) && helperClaims.incompleteByGroup.HasKey(mGid)) {
         for _, incId in helperClaims.incompleteByGroup[mGid] {
-            if (wishlistMap.HasKey(incId) || thanksMap.HasKey(incId) || sleevesMap.HasKey(incId) || playmatMap.HasKey(incId) || wpMap.HasKey(incId) || battlePlayMap.HasKey(incId) || battleWinMap.HasKey(incId) || battleRentalMap.HasKey(incId) || battlePointsMap.HasKey(incId)) {
+            if (wishlistMap.HasKey(incId) || thanksMap.HasKey(incId) || sleevesMap.HasKey(incId) || playmatMap.HasKey(incId) || wpMap.HasKey(incId) || battlePlayMap.HasKey(incId) || battleWinMap.HasKey(incId) || battleRentalMap.HasKey(incId) || battleRentalWinMap.HasKey(incId) || battlePointsMap.HasKey(incId)) {
                 if (comp.set.HasKey(incId) && actionable.HasKey(incId))
                     remMissions++
             } else if (comp.set.HasKey(incId)) {
@@ -831,9 +870,10 @@ Missions_ComputeBlockedCapabilities(specialEventObj, helperClaims, botCfg, accou
     playMap := specialEventObj.getMissionIdsByKind("battle_play")
     winMap := specialEventObj.getMissionIdsByKind("battle_win")
     rentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    rentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     ptsMap := specialEventObj.getMissionIdsByKind("battle_points")
     battleMap := {}
-    for _, bMap in [playMap, winMap, rentalMap, ptsMap] {
+    for _, bMap in [playMap, winMap, rentalMap, rentalWinMap, ptsMap] {
         for k, v in bMap
             battleMap[k] := v
     }
@@ -1128,6 +1168,7 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
     playMap := specialEventObj.getMissionIdsByKind("battle_play")
     winMap := specialEventObj.getMissionIdsByKind("battle_win")
     rentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    rentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     ptsMap := specialEventObj.getMissionIdsByKind("battle_points")
     collectMap := specialEventObj.getMissionIdsByKind("collect")
     progById := IsObject(helperClaims.progressById) ? helperClaims.progressById : {}
@@ -1135,6 +1176,7 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
     fbPlays := specialEventObj.getBattlePlayMaxCount()
     fbWins := specialEventObj.getBattleWinMaxCount()
     fbRental := specialEventObj.getBattleRentalMaxCount()
+    fbRentalWin := specialEventObj.getBattleRentalWinMaxCount()
     fbPoints := specialEventObj.getBattlePointsMaxCount()
 
     if (valTotal = 0) {
@@ -1147,7 +1189,7 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
                 out[incId] := true
             else if (wpMap.HasKey(incId) && wpOn && Missions_CanFinishWpBeforeExpiry(specialEventObj, helperClaims, incId, accountMeta, utcNow))
                 out[incId] := true
-            else if ((playMap.HasKey(incId) || winMap.HasKey(incId) || rentalMap.HasKey(incId) || ptsMap.HasKey(incId)) && battleOn)
+            else if ((playMap.HasKey(incId) || winMap.HasKey(incId) || rentalMap.HasKey(incId) || rentalWinMap.HasKey(incId) || ptsMap.HasKey(incId)) && battleOn)
                 out[incId] := true
         }
         return res
@@ -1180,7 +1222,7 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
             isActive := true
             enabled := (wpOn && Missions_CanFinishWpBeforeExpiry(specialEventObj, helperClaims, incId, accountMeta, utcNow))
             prio := 4, left := 1
-        } else if (playMap.HasKey(incId) || winMap.HasKey(incId) || rentalMap.HasKey(incId) || ptsMap.HasKey(incId)) {
+        } else if (playMap.HasKey(incId) || winMap.HasKey(incId) || rentalMap.HasKey(incId) || rentalWinMap.HasKey(incId) || ptsMap.HasKey(incId)) {
             isActive := true, enabled := battleOn, prio := 5
             if (playMap.HasKey(incId))
                 left := fbPlays
@@ -1188,6 +1230,8 @@ Missions_AnalyzeActiveMissions(specialEventObj, helperClaims, botCfg := "", acco
                 left := fbWins
             else if (rentalMap.HasKey(incId))
                 left := fbRental
+            else if (rentalWinMap.HasKey(incId))
+                left := fbRentalWin
             else
                 left := (fbPoints > 0) ? Ceil(fbPoints / 3) : 1
         } else {
@@ -1685,9 +1729,10 @@ Missions_GetActionableBattleIds(specialEventObj, helperClaims, botCfg, accountMe
     playMap := specialEventObj.getMissionIdsByKind("battle_play")
     winMap := specialEventObj.getMissionIdsByKind("battle_win")
     rentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    rentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     ptsMap := specialEventObj.getMissionIdsByKind("battle_points")
     for id, _ in actionable {
-        if (playMap.HasKey(id) || winMap.HasKey(id) || rentalMap.HasKey(id) || ptsMap.HasKey(id))
+        if (playMap.HasKey(id) || winMap.HasKey(id) || rentalMap.HasKey(id) || rentalWinMap.HasKey(id) || ptsMap.HasKey(id))
             out[id] := true
     }
     return out
@@ -1713,11 +1758,13 @@ Missions_GetBattleRemaining(specialEventObj, helperClaims, ByRef outPlays, ByRef
     playMap := specialEventObj.getMissionIdsByKind("battle_play")
     winMap := specialEventObj.getMissionIdsByKind("battle_win")
     rentalMap := specialEventObj.getMissionIdsByKind("battle_rental")
+    rentalWinMap := specialEventObj.getMissionIdsByKind("battle_rental_win")
     ptsMap := specialEventObj.getMissionIdsByKind("battle_points")
     progById := IsObject(helperClaims.progressById) ? helperClaims.progressById : {}
     fbPlays := specialEventObj.getBattlePlayMaxCount()
     fbWins := specialEventObj.getBattleWinMaxCount()
     fbRental := specialEventObj.getBattleRentalMaxCount()
+    fbRentalWin := specialEventObj.getBattleRentalWinMaxCount()
     fbPoints := specialEventObj.getBattlePointsMaxCount()
 
     for _, incId in helperClaims.incompleteByGroup[mGid] {
@@ -1736,8 +1783,8 @@ Missions_GetBattleRemaining(specialEventObj, helperClaims, ByRef outPlays, ByRef
                 outPlays := left
             if (rentalMap.HasKey(incId) && left > 0)
                 outForceRental := true
-        } else if (winMap.HasKey(incId)) {
-            left := fbWins
+        } else if (winMap.HasKey(incId) || rentalWinMap.HasKey(incId)) {
+            left := winMap.HasKey(incId) ? fbWins : fbRentalWin
             if (progById.HasKey(incId)) {
                 left := (progById[incId].target + 0) - (progById[incId].current + 0)
                 if (left < 0)
@@ -1747,6 +1794,8 @@ Missions_GetBattleRemaining(specialEventObj, helperClaims, ByRef outPlays, ByRef
             }
             if (left > outWins)
                 outWins := left
+            if (rentalWinMap.HasKey(incId) && left > 0)
+                outForceRental := true
         } else if (ptsMap.HasKey(incId)) {
             left := fbPoints
             if (progById.HasKey(incId)) {
@@ -1823,7 +1872,41 @@ Missions_MaybeDoAutoBattle(helperClaims, advance, accountMeta) {
     return false
 }
 
-Missions_HasValuableOrNoValuables(specialEventObj, claimableIds) {
+Missions_ExpandEffectiveClaimItems(specialEventObj, claimableIds, helperClaims) {
+    if (!IsObject(claimableIds))
+        return claimableIds
+    mGid := IsObject(specialEventObj) ? specialEventObj.getMasterGroupId() : ""
+    if (mGid = "" || !IsObject(helperClaims) || !helperClaims.ok
+        || !IsObject(helperClaims.stepsByGroup) || !helperClaims.stepsByGroup.HasKey(mGid))
+        return claimableIds
+    stepIdSet := {}
+    for _, st in helperClaims.stepsByGroup[mGid] {
+        if (st.id != "")
+            stepIdSet[st.id] := true
+    }
+    nonStepClaimables := 0
+    seenItems := {}
+    effList := []
+    for _, cid in claimableIds {
+        if (cid != "") {
+            effList.Push(cid)
+            seenItems[cid] := true
+            if (SubStr(cid, 1, 9) != "MI_GR_RS_" && !stepIdSet.HasKey(cid))
+                nonStepClaimables++
+        }
+    }
+    if (nonStepClaimables > 0) {
+        for _, st in helperClaims.stepsByGroup[mGid] {
+            if (st.id != "" && !seenItems.HasKey(st.id) && (st.cleared + 0) < (st.needed + 0) && ((st.cleared + 0) + nonStepClaimables) >= (st.needed + 0)) {
+                effList.Push(st.id)
+                seenItems[st.id] := true
+            }
+        }
+    }
+    return effList
+}
+
+Missions_HasValuableOrNoValuables(specialEventObj, claimableIds, helperClaims := "") {
     valMap := specialEventObj.getValuableMissionIds()
     valCount := 0
     for _, _ in valMap {
@@ -1832,7 +1915,8 @@ Missions_HasValuableOrNoValuables(specialEventObj, claimableIds) {
     }
     if (valCount = 0)
         return true
-    for _, cid in claimableIds {
+    effectiveIds := Missions_ExpandEffectiveClaimItems(specialEventObj, claimableIds, helperClaims)
+    for _, cid in effectiveIds {
         if (valMap.HasKey(cid))
             return true
     }
@@ -1852,7 +1936,7 @@ Missions_ShouldClaimByPolicy(specialEventObj, claimableIds, groupSt, helperClaim
     if (policy = "any")
         return true
 
-    valReady := Missions_HasValuableOrNoValuables(specialEventObj, claimableIds)
+    valReady := Missions_HasValuableOrNoValuables(specialEventObj, claimableIds, helperClaims)
     if (policy = "valuable") {
         if (valReady)
             return true
@@ -1932,6 +2016,26 @@ Missions_ApplyHelperClaimsFilter(helperClaims, ByRef claimDaily, doSpecial, ByRe
 ; tab the game opens on active (List tab is activated lazily when needed).
 ; Returns true if the missions page was reached, false on timeout.
 ;-------------------------------------------------------------------------------
+; Dismisses the one-time mission-completed / Welcome Back pre-claim modal
+; ("Congratulations! You've completed a mission...").
+; Tries 137,389 (Welcome Back OK), then 137,378 and 137,365 (shorter 2-line
+; modal OK / MuMu v4 bias) if still visible.
+; Returns 1 if detected and dismissed, -1 if still visible after retries, 0 if not present.
+Missions_DismissPreClaimPopup(logContext := "Missions") {
+    if (!FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true))
+        return 0
+    LogInfo(logContext . ": dismissing WelcomeBackPreClaim", "ADB.txt")
+    CreateStatusMessage("Mission popup`nDismissing PreClaim...",,,, false)
+    for _, clickY in [389, 378, 365] {
+        adbClick_wbb(137, clickY)
+        Delay(0.7)
+        if (!FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true))
+            return 1
+    }
+    LogWarn(logContext . ": WelcomeBackPreClaim still visible after OK retries (389/378/365)", "ADB.txt")
+    return -1
+}
+
 NavigateToMissions() {
     global session
 
@@ -1940,11 +2044,12 @@ NavigateToMissions() {
     Loop {
         adbClick(261, 478)
         Delay(1)
+        if (Missions_DismissPreClaimPopup("NavigateToMissions") = 1)
+            break
         if (FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, failSafeTime)
             || FindOrLoseImage("Mission_ActivatedListTabButton", 0, failSafeTime)
             || FindOrLoseImage("Mission_GoToDexButtonIcon", 0, failSafeTime)
-            || FindOrLoseImage("Mission_DailyMissionImage", 0, failSafeTime)
-            || FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, failSafeTime, , true))
+            || FindOrLoseImage("Mission_DailyMissionImage", 0, failSafeTime))
             break
         if (FindOrLoseImage("MissionDeck", 0, failSafeTime)) {
             HandleMissionDeckFailsafe()
@@ -2026,6 +2131,10 @@ ClaimDailyOnCurrentTab(claimItems := "", masterGroupId := "") {
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     Loop {
+        if (Missions_DismissPreClaimPopup("ClaimDaily") = 1) {
+            session.set("failSafe", A_TickCount)
+            continue
+        }
         Delay(A_Index = 1 ? 0.3 : 1.0)
         adbClick(174, 427)
         Delay(0.5)
@@ -2082,9 +2191,15 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
     session.set("failSafe", A_TickCount)
     failSafeTime := 0
     changedWindow := 0
+    dexSwipeHits := 0
     Loop {
+        if (Missions_DismissPreClaimPopup("ClaimSpecial:" . specialEventName) = 1) {
+            session.set("failSafe", A_TickCount)
+            changedWindow := 0
+            continue
+        }
         if (A_Index >= 2 && matchMode != "needle" && FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)) {
-            SkipCardReveal(false)
+            SkipCardReveal()
             eventResult[specialEventName] := true
             return true
         }
@@ -2097,6 +2212,8 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
             Delay(0.6)
         }
 
+        if (DismissCardDexSwipeRegister(dexSwipeHits))
+            continue
         if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
             adbClick_wbb(247, 500)
             Delay(1)
@@ -2113,14 +2230,20 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
             return true
         }
         if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
-            SkipCardReveal(true)
+            visMap := session.get("visuallyClearedEventsThisRun")
+            if (IsObject(visMap))
+                visMap[specialEventName] := true
+            SkipCardReveal()
             eventResult[specialEventName] := true
             return true
         }
         if (!FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true) && !FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true)) {
-            SkipCardReveal(false)
+            SkipCardReveal()
             if (FindOrLoseImage("Mission_CompleteGotAllClaims", 0, failSafeTime, , true)) {
-                SkipCardReveal(false)
+                visMap := session.get("visuallyClearedEventsThisRun")
+                if (IsObject(visMap))
+                    visMap[specialEventName] := true
+                SkipCardReveal()
                 eventResult[specialEventName] := true
                 return true
             }
@@ -2133,7 +2256,7 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
                 if (IsObject(recheck) && recheck.ok && !recheck.byGroup.HasKey(masterGroupId)) {
                     session.set("lastMissionClaimsRecheck", {tick: A_TickCount, data: recheck})
                     LogInfo("Missions: helper confirms 0 claimable left for '" . specialEventName . "', done")
-                    SkipCardReveal(true)
+                    SkipCardReveal()
                     eventResult[specialEventName] := true
                     return true
                 }
@@ -2163,7 +2286,7 @@ ClaimSpecialEventOnCurrentTab(specialEventName, specialEventObj, eventResult, ma
         }
 
         if (changedWindow > 3) {
-            SkipCardReveal(false)
+            SkipCardReveal()
             eventResult[specialEventName] := true
             return true
         }
@@ -2465,34 +2588,7 @@ Missions_ClaimOpenedSpecialEvent(specialEventName, specialEventObj, eventResult,
 
     mGid := specialEventObj.getMasterGroupId()
     evClaimItems := (IsObject(helperClaims) && helperClaims.ok && mGid != "" && helperClaims.byGroup.HasKey(mGid)) ? helperClaims.byGroup[mGid] : ""
-    effectiveClaimItems := evClaimItems
-    if (IsObject(helperClaims) && helperClaims.ok && mGid != "" && IsObject(evClaimItems) && IsObject(helperClaims.stepsByGroup) && helperClaims.stepsByGroup.HasKey(mGid)) {
-        stepIdSet := {}
-        for _, st in helperClaims.stepsByGroup[mGid] {
-            if (st.id != "")
-                stepIdSet[st.id] := true
-        }
-        nonStepClaimables := 0
-        seenItems := {}
-        effList := []
-        for _, cid in evClaimItems {
-            if (cid != "") {
-                effList.Push(cid)
-                seenItems[cid] := true
-                if (SubStr(cid, 1, 9) != "MI_GR_RS_" && !stepIdSet.HasKey(cid))
-                    nonStepClaimables++
-            }
-        }
-        if (nonStepClaimables > 0) {
-            for _, st in helperClaims.stepsByGroup[mGid] {
-                if (st.id != "" && !seenItems.HasKey(st.id) && (st.cleared + 0) < (st.needed + 0) && ((st.cleared + 0) + nonStepClaimables) >= (st.needed + 0)) {
-                    effList.Push(st.id)
-                    seenItems[st.id] := true
-                }
-            }
-        }
-        effectiveClaimItems := effList
-    }
+    effectiveClaimItems := Missions_ExpandEffectiveClaimItems(specialEventObj, evClaimItems, helperClaims)
 
     resultOk := false
     if (eliteDeckClaim && specialEventObj.isEliteDeck) {
@@ -2539,12 +2635,10 @@ Missions_EnsureListTab() {
             LogWarn("Missions_EnsureListTab: timed out waiting for ListActivated")
             return false
         }
-        if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-            adbClick_wbb(137, 389)
-            Delay(1)
-        }
+        if (Missions_DismissPreClaimPopup("Missions_EnsureListTab") != 0)
+            continue
         if (Missions_HasRevealOverlayBtn()) {
-            SkipCardReveal(false)
+            SkipCardReveal()
             continue
         }
         if (FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0)) {
@@ -2577,13 +2671,16 @@ Missions_WaitForLandedTab(locale, ocrAvailable, checkDailyNeedle, hasOcrTargets)
     detailSeenSince := 0
 
     Loop {
+        elapsedMs := A_TickCount - startTick
+        if (elapsedMs >= maxWaitMs) {
+            LogWarn("Missions: timed out waiting for landed tab to settle (" . (elapsedMs // 1000) . "s), switching to List")
+            return {kind: "timeout", hdr: ""}
+        }
         if (FindOrLoseImage("MissionDeck", 0, 0)) {
             HandleMissionDeckFailsafe()
             return {kind: "aborted", hdr: ""}
         }
-        if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-            adbClick_wbb(137, 389)
-            Delay(1)
+        if (Missions_DismissPreClaimPopup("Missions_WaitForLandedTab") != 0) {
             listSeenSince := 0
             detailSeenSince := 0
             continue
@@ -2617,11 +2714,6 @@ Missions_WaitForLandedTab(locale, ocrAvailable, checkDailyNeedle, hasOcrTargets)
             }
         }
 
-        elapsedMs := A_TickCount - startTick
-        if (elapsedMs >= maxWaitMs) {
-            LogWarn("Missions: timed out waiting for landed tab to settle (" . (elapsedMs // 1000) . "s), switching to List")
-            return {kind: "timeout", hdr: ""}
-        }
         if (elapsedMs >= 2000)
             CreateStatusMessage("Waiting for Missions tab...(" . (elapsedMs // 1000) . "/" . (maxWaitMs // 1000) . " seconds)")
         Sleep, 200
@@ -2723,11 +2815,14 @@ Missions_MatchLandedHeaderTarget(hdr, targets) {
 Missions_VerifyTabHeader(expectedHeaderTitle, locale) {
     waitStart := A_TickCount
     While ((A_TickCount - waitStart) < 4000) {
+        if (Missions_DismissPreClaimPopup("VerifyTabHeader") != 0)
+            continue
         if (!FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0))
             break
         Sleep, 150
     }
     Sleep, 350
+    Missions_DismissPreClaimPopup("VerifyTabHeader")
     return Missions_CheckCurrentHeader(expectedHeaderTitle, locale)
 }
 
@@ -2753,10 +2848,7 @@ Missions_OpenTabFromList(expectedIndexTitle, expectedHeaderTitle, locale, target
     iterCount := 0
     while (iterCount < 8 && scrollCount < 4) {
         iterCount++
-        if (FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)) {
-            adbClick_wbb(137, 389)
-            Delay(1)
-        }
+        Missions_DismissPreClaimPopup("Missions_OpenTabFromList")
 
         shotFile := A_Temp . "\missionlist_" . session.get("scriptName") . ".png"
         if (FileExist(shotFile))
@@ -2862,7 +2954,8 @@ HandleMissionDeckFailsafe() {
 }
 
 Missions_HasRevealOverlayBtn() {
-    return (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true)
+    return (FindOrLoseImage("Create_SwipeForRegisterDexIcon", 0, 0, 20, true)
+        || FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true)
         || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true)
         || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true)
         || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)
@@ -2876,20 +2969,18 @@ Missions_HasRevealOverlayBtn() {
 ; starting or running: it ignores ESC and only shows Skip after a tap. Never
 ; click (146, 489) unless an explicit Next button is visible, because on the
 ; normal Missions screen (146, 489) is the X button that closes Missions.
-SkipCardReveal(waitForRevealStart := false) {
-    if (waitForRevealStart) {
-        Loop, 3 {
-            if ((!FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true) && !FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true))
-                || Missions_HasRevealOverlayBtn())
-                break
-            Sleep, 200
-        }
-    }
-
-    if (!Missions_HasRevealOverlayBtn() && (FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true) || FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)))
+SkipCardReveal() {
+    if (!Missions_HasRevealOverlayBtn()
+        && !FindOrLoseImage("Mission_WelcomeBackPreClaim", 0, 0, , true)
+        && (FindOrLoseImage("Mission_ActivatedBeginnerMissionTabButton", 0, 0, , true) || FindOrLoseImage("Mission_ActivatedListTabButton", 0, 0, , true)))
         return
 
+    dexSwipeHits := 0
     Loop, 25 {
+        if (Missions_DismissPreClaimPopup("SkipCardReveal") = 1)
+            continue
+        if (DismissCardDexSwipeRegister(dexSwipeHits))
+            continue
         if (FindOrLoseImage("Mission_SkipEventReveal", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack", 0, 0, , true) || FindOrLoseImage("Pack_SkipButtonAfterOpenPack2", 0, 0, , true) || FindOrLoseImage("Pack_AnimationToReadyOpenPack", 0, 0, , true)) {
             adbClick_wbb(247, 500)
             Delay(1)
@@ -2931,17 +3022,108 @@ Missions_CanMarkMissingEventDone(evObj, utcNow := "", wasObservedActive := false
     return true
 }
 
+Missions_AnyPendingEventMayAwardCards(eventResult, specialEventList) {
+    if (!IsObject(specialEventList))
+        return true
+    for evName, evObj in specialEventList {
+        if (IsObject(eventResult) && eventResult.HasKey(evName) && eventResult[evName])
+            continue
+        if (!IsObject(evObj))
+            return true
+        if (evObj.isExpiredSpecialEvent())
+            continue
+        if (evObj.mayAwardDirectCards())
+            return true
+    }
+    return false
+}
+
+Missions_ShouldReadRamBeforeMenu(claimDaily, doSpecial, specialDone, eventResult, botCfg, packsThisRun := 0, specialEventList := "") {
+    global session
+    if (!claimDaily)
+        return true
+    if ((packsThisRun + 0) < 2)
+        return true
+    if (doSpecial && !specialDone) {
+        method := IsObject(botCfg) ? botCfg.get("deleteMethod") : ""
+        if (method != "Create Bots (13P)" && IsObject(botCfg) && botCfg.get("wonderpickForEventMissions") = 1)
+            return true
+        evList := IsObject(specialEventList) ? specialEventList : (IsObject(session) ? session.get("specialEventList") : "")
+        if (IsObject(evList)) {
+            for evName, evObj in evList {
+                if (IsObject(eventResult) && eventResult.HasKey(evName) && eventResult[evName])
+                    continue
+                if (!IsObject(evObj) || evObj.isExpiredSpecialEvent())
+                    continue
+                if (evObj.autoWishlist || evObj.autoSendThanks || evObj.autoAccessories || evObj.autoWonderPick || evObj.autoBattle)
+                    return true
+            }
+        }
+    }
+    return false
+}
+
+Missions_CanSkipPostClaimRamRead(evObj, helperClaims, botCfg, accountMeta, visuallyCleared := false, claimedGift := false) {
+    if (!visuallyCleared || !IsObject(evObj) || !evObj.isModernHelperEvent())
+        return false
+    if (evObj.isInLast24Hours())
+        return false
+    if (!Missions_IsCompleteRamSnapshot(helperClaims))
+        return false
+    mGid := evObj.getMasterGroupId()
+    if (mGid = "" || !helperClaims.groupStatus.HasKey(mGid))
+        return false
+    if (claimedGift && Missions_HasIncompleteKind(evObj, helperClaims, "collect"))
+        return false
+    return (Missions_CountCompletableIncomplete(evObj, helperClaims, botCfg, accountMeta) > 0)
+}
+
+Missions_IsPostClaimsFresh(preClaims, postClaims, claimedEvents := "", specialEventList := "") {
+    if (!IsObject(postClaims) || !postClaims.ok)
+        return false
+    preTs := (IsObject(preClaims) && preClaims.ok && preClaims.HasKey("fetchedAt")) ? (preClaims.fetchedAt + 0) : 0
+    postTs := postClaims.HasKey("fetchedAt") ? (postClaims.fetchedAt + 0) : 0
+    if (preTs > 0 && postTs > 0) {
+        if (postTs < preTs)
+            return false
+        if (postTs = preTs && IsObject(claimedEvents) && IsObject(specialEventList) && IsObject(postClaims.byGroup)) {
+            for evName, _ in claimedEvents {
+                if (!specialEventList.HasKey(evName))
+                    continue
+                evObj := specialEventList[evName]
+                if (!IsObject(evObj) || !evObj.isModernHelperEvent())
+                    continue
+                mGid := evObj.getMasterGroupId()
+                if (mGid != "" && postClaims.byGroup.HasKey(mGid) && postClaims.byGroup[mGid].Length() > 0)
+                    return false
+            }
+        }
+    }
+    return true
+}
+
+Missions_IsCompleteRamSnapshot(claims) {
+    if (!IsObject(claims) || !claims.ok || !claims.hasStatus || !IsObject(claims.groupStatus))
+        return false
+    if (claims.HasKey("isCompleteSnapshot"))
+        return claims.isCompleteSnapshot ? true : false
+    groupCount := 0
+    hasDaily := false
+    anchorCount := 0
+    for gid, _ in claims.groupStatus {
+        groupCount++
+        if (InStr(gid, "_DAILY_") > 0)
+            hasDaily := true
+        else if (InStr(gid, "_THEME_") > 0 || InStr(gid, "_ZUKAN_") > 0)
+            anchorCount++
+    }
+    return (groupCount >= 10 && hasDaily && anchorCount >= 5)
+}
+
 Missions_IsEventMissingAndDone(evObj, finalClaims, utcNow := "", wasObservedActive := false) {
     if (!Missions_CanMarkMissingEventDone(evObj, utcNow, wasObservedActive))
         return false
-    if (!IsObject(finalClaims) || !finalClaims.ok || !finalClaims.hasStatus || !IsObject(finalClaims.groupStatus))
-        return false
-    groupCount := 0
-    for k, v in finalClaims.groupStatus {
-        groupCount++
-        break
-    }
-    if (groupCount < 1)
+    if (!Missions_IsCompleteRamSnapshot(finalClaims))
         return false
     mGid := evObj.getMasterGroupId()
     if (mGid = "")

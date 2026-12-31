@@ -288,13 +288,29 @@ GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
 
     presentsPath := "/data/ptcgp/presents.rc"
     succeeded := false
+    content := ""
     Loop, %maxAttempts% {
-        output := Trim(StrReplace(adbWriteRaw("rm -f " . presentsPath . " && /data/ptcgp/ptcgpb --present --json --out " . presentsPath . " 2>&1; echo exit=$?", true, 15000), "`r"), "`n`t ")
-        if (RegExMatch(output, "exit=0$")) {
+        cmd := "rm -f " . presentsPath . " && /data/ptcgp/ptcgpb --present --json --out " . presentsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . presentsPath . " 2>/dev/null; rm -f " . presentsPath . "; echo ""__PTCGPB_END__"""
+        rawOut := StrReplace(adbWriteRaw(cmd, true, 15000), "`r")
+        preRc := rawOut
+        cmdOk := false
+        eofOk := false
+        bodyOut := ""
+        if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)\n?__PTCGPB_END__\s*$", m)) {
+            preRc := Trim(m1, "`n`t ")
+            cmdOk := ((m2 + 0) = 0)
+            bodyOut := Trim(m3, "`n`t ")
+            eofOk := true
+        }
+        if (eofOk && cmdOk) {
+            content := bodyOut
             succeeded := true
             break
         }
-        LogDebug("GetPtcgpbPresentsInfo attempt " . A_Index . "/" . maxAttempts . " failed: " . output, "ADB.txt")
+        if (!eofOk)
+            LogWarn("GetPtcgpbPresentsInfo attempt " . A_Index . "/" . maxAttempts . " truncated or timed out (missing __PTCGPB_END__)", "ADB.txt")
+        else
+            LogDebug("GetPtcgpbPresentsInfo attempt " . A_Index . "/" . maxAttempts . " failed: " . preRc, "ADB.txt")
         if (A_Index < maxAttempts)
             Sleep, %retryDelayMs%
     }
@@ -304,8 +320,6 @@ GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
         return res
     }
 
-    content := Trim(StrReplace(adbWriteRaw("cat " . presentsPath . " 2>/dev/null", true), "`r"), "`n`t ")
-    adbWriteRaw("rm -f " . presentsPath)
     if (!InStr(content, """presents""")) {
         LogDebug("GetPtcgpbPresentsInfo: invalid or empty JSON output", "ADB.txt")
         return res
@@ -372,12 +386,12 @@ GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
 ; GetPtcgpbMissionClaims - Queries currently claimable missions and group
 ; milestones (plus per-group completion counts, incomplete IDs and step progress
 ; with --status) from running game memory via `/data/ptcgp/ptcgpb mission --exact --groups --status`.
-; Returns {ok, byGroup, groupStatus, incompleteByGroup, progressById, stepsByGroup, totalCount, hasStatus}.
+; Returns {ok, byGroup, groupStatus, incompleteByGroup, progressById, stepsByGroup, totalCount, hasStatus, groupCount, fetchedAt, hasDailyGroup, isCompleteSnapshot}.
 ;-------------------------------------------------------------------------------
 GetPtcgpbMissionClaims(maxAttempts := 3) {
     prof := Prof_Scope(A_ThisFunc)
 
-    res := {ok: false, byGroup: {}, groupStatus: {}, incompleteByGroup: {}, progressById: {}, stepsByGroup: {}, totalCount: 0, hasStatus: false}
+    res := {ok: false, byGroup: {}, groupStatus: {}, incompleteByGroup: {}, progressById: {}, stepsByGroup: {}, totalCount: 0, hasStatus: false, groupCount: 0, fetchedAt: 0, hasDailyGroup: false, isCompleteSnapshot: false}
     if (!EnsurePTCGPBHelperInstalled()) {
         LogWarn("GetPtcgpbMissionClaims skipped because the ptcgpb helper could not be installed")
         return res
@@ -385,6 +399,9 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
 
     missionsPath := "/data/ptcgp/missions.rc"
     succeeded := false
+    useStatus := true
+    noCacheSupported := true
+    lastFailTransient := false
     byGroup := {}
     groupStatus := {}
     incompleteByGroup := {}
@@ -392,25 +409,85 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
     stepsByGroup := {}
     hasStatus := false
     totalCount := 0
+    groupCount := 0
+    fetchedAt := 0
+    hasDailyGroup := false
+    isCompleteSnapshot := false
     groupList := ""
     Loop, %maxAttempts% {
         cmdOk := false
-        cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission --exact --groups --status --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath
-        rawOut := StrReplace(adbWriteRaw(cmd, true, 15000), "`r")
+        eofOk := false
+        tryNoCache := (noCacheSupported && A_Index = maxAttempts && maxAttempts >= 2 && lastFailTransient)
+        flags := (useStatus ? "--exact --groups --status" : "--exact --groups") . (tryNoCache ? " --no-cache" : "")
+        cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission " . flags . " --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath . "; echo ""__PTCGPB_END__"""
+        rawOut := StrReplace(adbWriteRaw(cmd, true, 20000), "`r")
         preRc := rawOut
         content := ""
-        if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)$", m)) {
+        if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)\n?__PTCGPB_END__\s*$", m)) {
             preRc := Trim(m1, "`n`t ")
             cmdOk := ((m2 + 0) = 0)
             content := m3
+            eofOk := true
+        }
+
+        if (!cmdOk && tryNoCache && InStr(preRc, "unknown flag")) {
+            noCacheSupported := false
+            tryNoCache := false
+            flags := useStatus ? "--exact --groups --status" : "--exact --groups"
+            cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission " . flags . " --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath . "; echo ""__PTCGPB_END__"""
+            rawOut := StrReplace(adbWriteRaw(cmd, true, 20000), "`r")
+            preRc := rawOut
+            content := ""
+            eofOk := false
+            cmdOk := false
+            if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)\n?__PTCGPB_END__\s*$", m)) {
+                preRc := Trim(m1, "`n`t ")
+                cmdOk := ((m2 + 0) = 0)
+                content := m3
+                eofOk := true
+            }
+        }
+
+        if (!cmdOk && useStatus && InStr(preRc, "unknown flag")) {
+            useStatus := false
+            flags := "--exact --groups" . (tryNoCache ? " --no-cache" : "")
+            cmd := "rm -f " . missionsPath . " && /data/ptcgp/ptcgpb mission " . flags . " --out " . missionsPath . " 2>&1; rc=$?; echo ""__PTCGPB_RC=${rc}__""; [ $rc -eq 0 ] && cat " . missionsPath . " 2>/dev/null; rm -f " . missionsPath . "; echo ""__PTCGPB_END__"""
+            rawOut := StrReplace(adbWriteRaw(cmd, true, 20000), "`r")
+            preRc := rawOut
+            content := ""
+            eofOk := false
+            cmdOk := false
+            if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?(.*)\n?__PTCGPB_END__\s*$", m)) {
+                preRc := Trim(m1, "`n`t ")
+                cmdOk := ((m2 + 0) = 0)
+                content := m3
+                eofOk := true
+            }
+        }
+
+        if (!eofOk) {
+            lastFailTransient := true
+            LogWarn("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " truncated or timed out (missing __PTCGPB_END__)", "ADB.txt")
+            if (A_Index < maxAttempts)
+                Sleep, 700
+            continue
         }
 
         if (!cmdOk) {
+            if (InStr(preRc, "unknown mode") || InStr(preRc, "unknown flag") || InStr(preRc, "not found")) {
+                LogWarn("GetPtcgpbMissionClaims unsupported by on-device helper: " . preRc, "ADB.txt")
+                break
+            }
+            lastFailTransient := true
             LogDebug("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " failed: " . preRc, "ADB.txt")
             if (A_Index < maxAttempts)
-                Sleep, 400
+                Sleep, 700
             continue
         }
+
+        fetchedAt := 0
+        if (RegExMatch(preRc, "mission list built at (\d+)", mFetch))
+            fetchedAt := mFetch1 + 0
 
         byGroup := {}
         groupStatus := {}
@@ -419,6 +496,9 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
         stepsByGroup := {}
         hasStatus := false
         totalCount := 0
+        groupCount := 0
+        hasDailyGroup := false
+        anchorCount := 0
         groupList := ""
         for _, line in StrSplit(content, "`n") {
             line := Trim(line, " `t")
@@ -427,7 +507,15 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
             if (SubStr(line, 1, 6) = "GROUP|") {
                 parts := StrSplit(line, "|")
                 if (parts.Length() >= 5 && parts[2] != "") {
-                    groupStatus[parts[2]] := {claimable: parts[3] + 0, incomplete: parts[4] + 0, completed: parts[5] + 0}
+                    gid := parts[2]
+                    if (!groupStatus.HasKey(gid)) {
+                        groupCount++
+                        if (InStr(gid, "_DAILY_") > 0)
+                            hasDailyGroup := true
+                        else if (InStr(gid, "_THEME_") > 0 || InStr(gid, "_ZUKAN_") > 0)
+                            anchorCount++
+                    }
+                    groupStatus[gid] := {claimable: parts[3] + 0, incomplete: parts[4] + 0, completed: parts[5] + 0}
                     hasStatus := true
                 }
                 continue
@@ -485,12 +573,14 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
             totalCount++
         }
 
-        if (!hasStatus && totalCount = 0) {
+        isCompleteSnapshot := (hasStatus && groupCount >= 10 && hasDailyGroup && anchorCount >= 5)
+        if (useStatus && (!hasStatus || groupCount < 5)) {
+            lastFailTransient := true
             if (A_Index < maxAttempts) {
-                LogDebug("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " returned 0 groups with --status, retrying", "ADB.txt")
-                Sleep, 600
+                LogDebug("GetPtcgpbMissionClaims attempt " . A_Index . "/" . maxAttempts . " returned incomplete status (groups=" . groupCount . "), retrying", "ADB.txt")
+                Sleep, 700
             } else {
-                LogWarn("GetPtcgpbMissionClaims returned 0 groups with --status after " . maxAttempts . " attempt(s); treating as failed", "ADB.txt")
+                LogWarn("GetPtcgpbMissionClaims returned incomplete status (groups=" . groupCount . ") after " . maxAttempts . " attempt(s); treating as failed", "ADB.txt")
             }
             continue
         }
@@ -512,7 +602,11 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
     res.stepsByGroup := stepsByGroup
     res.hasStatus := hasStatus
     res.totalCount := totalCount
-    LogDebug("GetPtcgpbMissionClaims ok | total=" . totalCount . " | status=" . (hasStatus ? 1 : 0) . " | groups=" . (groupList != "" ? groupList : "(none)"), "ADB.txt")
+    res.groupCount := groupCount
+    res.fetchedAt := fetchedAt
+    res.hasDailyGroup := hasDailyGroup
+    res.isCompleteSnapshot := isCompleteSnapshot
+    LogDebug("GetPtcgpbMissionClaims ok | total=" . totalCount . " | status=" . (hasStatus ? 1 : 0) . " | groupCount=" . groupCount . " | complete=" . (isCompleteSnapshot ? 1 : 0) . " | fetchedAt=" . fetchedAt . " | groups=" . (groupList != "" ? groupList : "(none)"), "ADB.txt")
     return res
 }
 
@@ -521,31 +615,54 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
 ; wonder hourglasses in a single fast RAM query via `/data/ptcgp/ptcgpb balances`.
 ; Returns {ok: bool, shinedust: N, shopTickets: N, packHourglasses: N, wonderHourglasses: N}.
 ;-------------------------------------------------------------------------------
-GetPtcgpbBalances() {
+GetPtcgpbBalances(maxAttempts := 2, maxCacheAgeMs := 0) {
     prof := Prof_Scope(A_ThisFunc)
+    global session
 
     res := {ok: false, shinedust: 0, shopTickets: 0, packHourglasses: 0, wonderHourglasses: 0}
+    if (maxCacheAgeMs > 0 && IsObject(session)) {
+        cached := session.get("lastBalancesSnapshot")
+        if (IsObject(cached) && IsObject(cached.data) && cached.data.ok && (A_TickCount - cached.tick) <= maxCacheAgeMs) {
+            LogDebug("GetPtcgpbBalances cache hit | ageMs=" . (A_TickCount - cached.tick) . " | sd=" . cached.data.shinedust . " tickets=" . cached.data.shopTickets . " packHG=" . cached.data.packHourglasses, "ADB.txt")
+            return cached.data
+        }
+    }
     if (!EnsurePTCGPBHelperInstalled()) {
         LogWarn("GetPtcgpbBalances skipped because the ptcgpb helper could not be installed")
         return res
     }
 
-    output := Trim(StrReplace(adbWriteRaw("/data/ptcgp/ptcgpb balances 2>/dev/null; echo exit=$?", true, 10000), "`r"), "`n`t ")
-    if (!RegExMatch(output, "exit=0$") || !InStr(output, """shinedust""")) {
-        LogDebug("GetPtcgpbBalances unavailable: " . output, "ADB.txt")
-        return res
+    if (maxAttempts < 1)
+        maxAttempts := 1
+    cmd := "/data/ptcgp/ptcgpb balances 2>/dev/null; rc=$?; echo ""__PTCGPB_RC=${rc}__""; echo ""__PTCGPB_END__"""
+    jsonBody := ""
+    succeeded := false
+    Loop, %maxAttempts% {
+        rawOut := StrReplace(adbWriteRaw(cmd, true, 12000), "`r")
+        if (RegExMatch(rawOut, "s)^(.*)__PTCGPB_RC=(\d+)__\n?__PTCGPB_END__\s*$", m) && (m2 + 0) = 0 && InStr(m1, """shinedust""")) {
+            jsonBody := Trim(m1, "`n`t ")
+            succeeded := true
+            break
+        }
+        LogDebug("GetPtcgpbBalances attempt " . A_Index . "/" . maxAttempts . " unavailable", "ADB.txt")
+        if (A_Index < maxAttempts)
+            Sleep, 400
     }
+    if (!succeeded)
+        return res
 
-    if (RegExMatch(output, """shinedust""\s*:\s*(-?\d+)", mSd))
+    if (RegExMatch(jsonBody, """shinedust""\s*:\s*(-?\d+)", mSd))
         res.shinedust := mSd1 + 0
-    if (RegExMatch(output, """shop_tickets""\s*:\s*(-?\d+)", mTk))
+    if (RegExMatch(jsonBody, """shop_tickets""\s*:\s*(-?\d+)", mTk))
         res.shopTickets := mTk1 + 0
-    if (RegExMatch(output, """pack_hourglasses""\s*:\s*(-?\d+)", mPh))
+    if (RegExMatch(jsonBody, """pack_hourglasses""\s*:\s*(-?\d+)", mPh))
         res.packHourglasses := mPh1 + 0
-    if (RegExMatch(output, """wonder_hourglasses""\s*:\s*(-?\d+)", mWh))
+    if (RegExMatch(jsonBody, """wonder_hourglasses""\s*:\s*(-?\d+)", mWh))
         res.wonderHourglasses := mWh1 + 0
 
     res.ok := true
+    if (IsObject(session))
+        session.set("lastBalancesSnapshot", {tick: A_TickCount, data: res})
     LogDebug("GetPtcgpbBalances ok | sd=" . res.shinedust . " tickets=" . res.shopTickets . " packHG=" . res.packHourglasses . " wonderHG=" . res.wonderHourglasses, "ADB.txt")
     return res
 }

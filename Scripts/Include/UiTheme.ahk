@@ -665,10 +665,16 @@ Ui_ListViewSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                 oldPen := DllCall("SelectObject", "Ptr", hdc, "Ptr", Ui_GetCachedPen(0x382D28, 1), "Ptr")
                 DllCall("MoveToEx", "Ptr", hdc, "Int", left, "Int", bottom - 1, "Ptr", 0)
                 DllCall("LineTo", "Ptr", hdc, "Int", right, "Int", bottom - 1)
-                if (left > 0 && right - left > 4 && bottom - top > 8) {
+                lvStyle := DllCall("GetWindowLong", "Ptr", hWnd, "Int", -16, "UInt")
+                VarSetCapacity(rcLvCl, 16, 0)
+                lvCw := DllCall("GetClientRect", "Ptr", hWnd, "Ptr", &rcLvCl) ? NumGet(rcLvCl, 8, "Int") : 0
+                drawSep := (right - left > 4 && bottom - top > 8)
+                if (drawSep && !(lvStyle & 0x100000) && lvCw > 0 && right >= lvCw - 2)
+                    drawSep := false
+                if (drawSep) {
                     DllCall("SelectObject", "Ptr", hdc, "Ptr", Ui_GetCachedPen(0x332823, 1), "Ptr")
-                    DllCall("MoveToEx", "Ptr", hdc, "Int", left, "Int", top + 4, "Ptr", 0)
-                    DllCall("LineTo", "Ptr", hdc, "Int", left, "Int", bottom - 4)
+                    DllCall("MoveToEx", "Ptr", hdc, "Int", right - 2, "Int", top + 4, "Ptr", 0)
+                    DllCall("LineTo", "Ptr", hdc, "Int", right - 2, "Int", bottom - 4)
                 }
 
                 hdiSize := (A_PtrSize = 8) ? 72 : 48
@@ -704,6 +710,34 @@ Ui_ListViewSubclassProc(hWnd, uMsg, wParam, lParam, uIdSubclass, dwRefData) {
                 return 4 ; CDRF_SKIPDEFAULT
             }
         }
+    } else if (uMsg = 0x0F) { ; WM_PAINT
+        res := DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", uMsg, "UPtr", wParam, "Ptr", lParam, "Ptr")
+        style := DllCall("GetWindowLong", "Ptr", hWnd, "Int", -16, "UInt")
+        if (!(style & 0x100000)) { ; No WS_HSCROLL: mask Win11 DarkMode_Explorer right-edge column bevel
+            VarSetCapacity(rcC, 16, 0)
+            if (DllCall("GetClientRect", "Ptr", hWnd, "Ptr", &rcC)) {
+                cw := NumGet(rcC, 8, "Int")
+                ch := NumGet(rcC, 12, "Int")
+                hdrH := 0
+                if (!(style & 0x4000)) { ; Not LVS_NOCOLUMNHEADER
+                    hHdr := DllCall("SendMessage", "Ptr", hWnd, "UInt", 0x101F, "Ptr", 0, "Ptr", 0, "Ptr") ; LVM_GETHEADER
+                    if (hHdr) {
+                        VarSetCapacity(rcH, 16, 0)
+                        if (DllCall("GetClientRect", "Ptr", hHdr, "Ptr", &rcH))
+                            hdrH := NumGet(rcH, 12, "Int")
+                    }
+                }
+                bevelW := Max(2, Round(2 * A_ScreenDPI / 96.0))
+                if (cw > bevelW * 3 && ch > hdrH) {
+                    hdc := DllCall("GetDC", "Ptr", hWnd, "Ptr")
+                    if (hdc) {
+                        DllCall("BitBlt", "Ptr", hdc, "Int", cw - bevelW, "Int", hdrH, "Int", bevelW, "Int", ch - hdrH, "Ptr", hdc, "Int", cw - bevelW * 2, "Int", hdrH, "UInt", 0x00CC0020)
+                        DllCall("ReleaseDC", "Ptr", hWnd, "Ptr", hdc)
+                    }
+                }
+            }
+        }
+        return res
     } else if (uMsg = 0x85) { ; WM_NCPAINT
         res := DllCall("comctl32\DefSubclassProc", "Ptr", hWnd, "UInt", uMsg, "UPtr", wParam, "Ptr", lParam, "Ptr")
         style := DllCall("GetWindowLong", "Ptr", hWnd, "Int", -16, "UInt")
@@ -1411,6 +1445,10 @@ Ui_FitListViewCols(hwnd, colWidths, flexCol) {
         if (NumGet(rc2, 8, "Int") = clientW)
             break
     }
+    hHdr := DllCall("SendMessage", "Ptr", hwnd, "UInt", 0x101F, "Ptr", 0, "Ptr", 0, "Ptr") ; LVM_GETHEADER
+    if (hHdr)
+        DllCall("InvalidateRect", "Ptr", hHdr, "Ptr", 0, "Int", 0)
+    DllCall("InvalidateRect", "Ptr", hwnd, "Ptr", 0, "Int", 0)
 }
 
 ; Vertical center for compact edits across the whole GUI. leftPad is remembered

@@ -203,19 +203,54 @@ RunAllTests() {
     SpecialEvent_LoadMissionsLocaleCatalog(true)
 
     now5 := "20261215120000"
-    claimsPopulated := {ok: true, hasStatus: true, groupStatus: {MI_GR_OTHER: {claimable: 0, incomplete: 0, completed: 1}}, byGroup: {}}
+    completeGroups := {}
+    completeGroups["MI_GR_2612000_DAILY_01"] := {claimable: 0, incomplete: 0, completed: 5}
+    Loop, 5
+        completeGroups["MI_GR_260" . A_Index . "000_THEME_01"] := {claimable: 0, incomplete: 1, completed: 1}
+    Loop, 4
+        completeGroups["MI_GR_260" . A_Index . "000_ZUKAN_01"] := {claimable: 0, incomplete: 0, completed: 3}
+    claimsComplete := {ok: true, hasStatus: true, groupStatus: completeGroups, byGroup: {}}
+
+    claimsPartial1 := {ok: true, hasStatus: true, groupStatus: {MI_GR_OTHER: {claimable: 0, incomplete: 0, completed: 1}}, byGroup: {}}
+
+    noDailyGroups := {}
+    Loop, 6
+        noDailyGroups["MI_GR_260" . A_Index . "000_THEME_01"] := {claimable: 0, incomplete: 1, completed: 1}
+    Loop, 4
+        noDailyGroups["MI_GR_260" . A_Index . "000_ZUKAN_01"] := {claimable: 0, incomplete: 0, completed: 3}
+    claimsNoDaily := {ok: true, hasStatus: true, groupStatus: noDailyGroups, byGroup: {}}
+
+    fewAnchorGroups := {}
+    fewAnchorGroups["MI_GR_2612000_DAILY_01"] := {claimable: 0, incomplete: 0, completed: 5}
+    Loop, 4
+        fewAnchorGroups["MI_GR_260" . A_Index . "000_THEME_01"] := {claimable: 0, incomplete: 1, completed: 1}
+    Loop, 5
+        fewAnchorGroups["MI_GR_MISC_" . A_Index] := {claimable: 0, incomplete: 0, completed: 1}
+    claimsTooFewAnchors := {ok: true, hasStatus: true, groupStatus: fewAnchorGroups, byGroup: {}}
+
+    claimsFlagFalse := {ok: true, hasStatus: true, groupStatus: completeGroups, byGroup: {}, isCompleteSnapshot: false}
     claimsEmpty := {ok: true, hasStatus: true, groupStatus: {}, byGroup: {}}
-    claimsPresent := {ok: true, hasStatus: true, groupStatus: {MI_GR_MISS_OK: {claimable: 0, incomplete: 1, completed: 0}}, byGroup: {}}
+    presentGroups := completeGroups.Clone()
+    presentGroups["MI_GR_MISS_OK"] := {claimable: 0, incomplete: 1, completed: 0}
+    claimsPresent := {ok: true, hasStatus: true, groupStatus: presentGroups, byGroup: {}}
 
     evMissOk := new SpecialEvent("MissOk", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0101", "", "", "MI_GR_MISS_OK", "any", 1, 1, 0, 0, 0, 1)
     evMissPerm := new SpecialEvent("MissPerm", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0102", "", "", "MI_GR_MISS_PERM", "any", 1, 1, 0, 0, 0, 1)
     evMissFuture := new SpecialEvent("MissFuture", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0103", "", "", "MI_GR_MISS_FUTURE", "any", 1, 1, 0, 0, 0, 1)
     evMissWave := new SpecialEvent("MissWave", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0104", "", "", "MI_GR_MISS_WAVE", "any", 1, 1, 0, 0, 0, 1)
 
-    Test_AssertTrue(Missions_IsEventMissingAndDone(evMissOk, claimsPopulated, now5), "Missing open event without future waves + non-empty groupStatus -> true")
-    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissPerm, claimsPopulated, now5), "Missing permanent event -> false")
-    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissFuture, claimsPopulated, now5), "Missing future openAt event -> false")
-    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissWave, claimsPopulated, now5), "Missing event with future waveOpens -> false")
+    Test_AssertTrue(Missions_IsCompleteRamSnapshot(claimsComplete), "Complete 10-group anchored snapshot -> true")
+    Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsNoDaily), "Snapshot without _DAILY_ anchor -> false")
+    Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsTooFewAnchors), "Snapshot with <5 THEME/ZUKAN anchors -> false")
+    Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsFlagFalse), "Snapshot with isCompleteSnapshot=false -> false")
+    Test_AssertTrue(Missions_IsEventMissingAndDone(evMissOk, claimsComplete, now5), "Missing open event without future waves + complete anchored snapshot -> true")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsPartial1, now5), "Missing event with only 1 unanchored group -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsNoDaily, now5), "Missing event without _DAILY_ group -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsTooFewAnchors, now5), "Missing event with <5 THEME/ZUKAN anchors -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsFlagFalse, now5), "Missing event with isCompleteSnapshot=false -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissPerm, claimsComplete, now5), "Missing permanent event -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissFuture, claimsComplete, now5), "Missing future openAt event -> false")
+    Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissWave, claimsComplete, now5), "Missing event with future waveOpens -> false")
     Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsEmpty, now5), "Empty groupStatus -> false")
     Test_AssertTrue(!Missions_IsEventMissingAndDone(evMissOk, claimsPresent, now5), "Event present in groupStatus -> false")
 
@@ -434,7 +469,7 @@ RunAllTests() {
     Test_AssertEq(holP14b, 2, "Holiday 14/15 P5 at 3/5 -> needPlays=2")
 
     ; --- 10. Permanent event DONE when missing after observed active + metadata splice write ---
-    hcAdvMissing := {ok: true, hasStatus: true, groupStatus: {MI_GR_DAILY: {claimable: 0, incomplete: 0, completed: 3}}, byGroup: {}}
+    hcAdvMissing := {ok: true, hasStatus: true, groupStatus: completeGroups, byGroup: {}}
     Test_AssertTrue(!Missions_IsEventMissingAndDone(evAdv, hcAdvMissing, "", false), "Permanent event missing without active observation stays not-DONE")
     Test_AssertTrue(Missions_IsEventMissingAndDone(evAdv, hcAdvMissing, "", true), "Permanent event missing after observed active marks DONE")
 
@@ -487,9 +522,9 @@ RunAllTests() {
     SpecialEvent_LoadMissionsLocaleCatalog(true)
     botConfig.set("deleteMethod", "Inject 13P+")
 
-    evPrioLong := new SpecialEvent("Prio", "20261225", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
-    evPrioLast12h := new SpecialEvent("Prio", "20261220", "180000", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
-    utcRef11 := "20261220060000"
+    evPrioLong := new SpecialEvent("Prio", "20991225", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
+    evPrioLast12h := new SpecialEvent("Prio", "20991220", "180000", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
+    utcRef11 := "20991220060000"
     prog11 := {M_PR_THK: {current: 0, target: 5}, M_PR_WP: {current: 0, target: 3}, M_PR_BAT: {current: 0, target: 5}}
 
     ; Case 1: Milestone 3 (cleared=2): only Thanks selected; skips WP & Battle
@@ -565,7 +600,7 @@ RunAllTests() {
     Test_AssertTrue(!Missions_HasActionableWp(evPrioLong, hcDone3, botConfig, metaBt1, utcRef11), "Prio Done 3/3: skips WP")
     Test_AssertTrue(!Missions_GetBattleRemaining(evPrioLong, hcDone3, p11e, w11e, botConfig, metaBt1), "Prio Done 3/3: skips Battle")
     Test_AssertEq(Missions_CountCompletableIncomplete(evPrioLong, hcDone3, botConfig, metaBt1, utcRef11), 0, "Prio Done 3/3: 0 completable left")
-    evPrioNone := new SpecialEvent("Prio", "20261225", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 0, 0, 1, 0)
+    evPrioNone := new SpecialEvent("Prio", "20991225", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 0, 0, 1, 0)
     Test_AssertEq(Missions_ComputeBlockedCapabilities(evPrioNone, hcDone3, botConfig, metaBt0, utcRef11), "", "Prio Done 3/3: emits empty blockedBy")
 
     ; --- 12. Missions_GetWpRemaining & multi-WP finishability math ---
@@ -582,7 +617,7 @@ RunAllTests() {
     Test_AssertEq(Missions_GetWpRemaining(evPrioLong, hcDone3, botConfig, metaBt1, utcRef11), 0, "GetWpRemaining non-actionable WP -> 0")
 
     ; CanFinishWpBeforeExpiry multi-WP boundary: 13h left (2026-12-20 19:00:00 from 06:00:00) + wp 0/6 -> 6 left needs 1*12h=12h < 13h (true)
-    ev13h := new SpecialEvent("Prio13h", "20261220", "190000", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
+    ev13h := new SpecialEvent("Prio13h", "20991220", "190000", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "any", 1, 1, 0, 1, 1, 1, 1)
     hcWp0of6 := {progressById: {M_PR_WP: {current: 0, target: 6}}}
     Test_AssertTrue(Missions_CanFinishWpBeforeExpiry(ev13h, hcWp0of6, "M_PR_WP", metaBt1, utcRef11), "CanFinishWpBeforeExpiry: 6 left with 13h remaining (5 now + 1 in 12h) -> true")
     Test_AssertTrue(!Missions_CanFinishWpBeforeExpiry(evPrioLast12h, hcWp0of6, "M_PR_WP", metaBt1, utcRef11), "CanFinishWpBeforeExpiry: 6 left with exactly 12h remaining -> false")
@@ -600,7 +635,7 @@ RunAllTests() {
     json13 .= """MISSION_DESC_GROUP_0301"": {""id"": ""MISSION_DESC_GROUP_0301"", ""num"": 301, "
     json13 .= """titles"": {""en_US"": ""Priority Event""}, ""indexTitles"": {""en_US"": ""Priority Event""}, "
     json13 .= """masterGroupId"": ""MI_GR_PRIO"", ""category"": 40, ""isPermanent"": 0, "
-    json13 .= """valuableMissionIds"": [""M_PR_VAL""], "
+    json13 .= """valuableMissionIds"": [""M_PR_VAL"", ""MI_GR_RS_PRIO_01""], "
     json13 .= """missionsByKind"": {""pack"": [""M_PR_PK""], ""thanks"": [""M_PR_THK""], ""passive"": [""M_PR_PASSIVE""]}}, "
     json13 .= """MISSION_DESC_GROUP_0302"": {""id"": ""MISSION_DESC_GROUP_0302"", ""num"": 302, "
     json13 .= """titles"": {""en_US"": ""Tickets Only""}, ""indexTitles"": {""en_US"": ""Tickets Only""}, "
@@ -634,6 +669,19 @@ RunAllTests() {
     Test_AssertTrue(InStr(polDef, "Shinedust") > 0, "Policy valuable deferReason mentions Shinedust")
     Test_AssertTrue(Missions_ShouldClaimByPolicy(evVal, ["M_PR_VAL"], hc13Rem.groupStatus.MI_GR_PRIO, hc13Rem, polDef, meta13), "Policy valuable: valuable id ready -> true")
 
+    ; Milestone unlock projection: non-valuable claimable that crosses a valuable milestone (e.g. New Year Day 1 -> 120 Pack HG)
+    hc13StepUnlock := {ok: true, hasStatus: true, groupStatus: {MI_GR_PRIO: {claimable: 1, incomplete: 1, completed: 0}}, incompleteByGroup: {MI_GR_PRIO: ["M_PR_PK"]}, progressById: {}, stepsByGroup: {MI_GR_PRIO: [{id: "MI_GR_RS_PRIO_01", cleared: 0, needed: 1}]}}
+    Test_AssertTrue(Missions_ShouldClaimByPolicy(evVal, ["M_PR_OTHER"], hc13StepUnlock.groupStatus.MI_GR_PRIO, hc13StepUnlock, polDef, meta13), "Policy valuable: non-valuable claim unlocks valuable milestone (0+1>=1) -> true")
+
+    hc13StepNotYet := {ok: true, hasStatus: true, groupStatus: {MI_GR_PRIO: {claimable: 1, incomplete: 1, completed: 0}}, incompleteByGroup: {MI_GR_PRIO: ["M_PR_PK"]}, progressById: {}, stepsByGroup: {MI_GR_PRIO: [{id: "MI_GR_RS_PRIO_01", cleared: 0, needed: 2}]}}
+    Test_AssertTrue(!Missions_ShouldClaimByPolicy(evVal, ["M_PR_OTHER"], hc13StepNotYet.groupStatus.MI_GR_PRIO, hc13StepNotYet, polDef, meta13), "Policy valuable: non-valuable claim does not reach valuable milestone (0+1<2) -> false")
+
+    hc13StepNonVal := {ok: true, hasStatus: true, groupStatus: {MI_GR_PRIO: {claimable: 1, incomplete: 1, completed: 0}}, incompleteByGroup: {MI_GR_PRIO: ["M_PR_PK"]}, progressById: {}, stepsByGroup: {MI_GR_PRIO: [{id: "MI_GR_RS_PRIO_NONVAL", cleared: 0, needed: 1}]}}
+    Test_AssertTrue(!Missions_ShouldClaimByPolicy(evVal, ["M_PR_OTHER"], hc13StepNonVal.groupStatus.MI_GR_PRIO, hc13StepNonVal, polDef, meta13), "Policy valuable: non-valuable claim unlocking non-valuable milestone -> false")
+
+    ; Claimable milestone ID itself must not be counted as a normal mission clear towards another milestone
+    Test_AssertTrue(!Missions_ShouldClaimByPolicy(evVal, ["MI_GR_RS_PRIO_NONVAL"], hc13StepUnlock.groupStatus.MI_GR_PRIO, hc13StepUnlock, polDef, meta13), "Policy valuable: claimable non-valuable milestone does not count as normal clear")
+
     evValNoList := new SpecialEvent("PolValEmpty", SubStr(expFar, 1, 8), SubStr(expFar, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0302", "", "", "MI_GR_TIX", "valuable", 1, 1, 0, 0, 0, 0, 0)
     Test_AssertTrue(Missions_ShouldClaimByPolicy(evValNoList, ["M_TIX_OTHER"], hc13TixRem.groupStatus.MI_GR_TIX, hc13TixRem, polDef, meta13), "Policy valuable with no valuableMissionIds -> true")
 
@@ -643,6 +691,7 @@ RunAllTests() {
 
     evAllSoon := new SpecialEvent("PolAllSoon", SubStr(expSoon, 1, 8), SubStr(expSoon, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0301", "", "", "MI_GR_PRIO", "all_ready", 1, 0, 0, 1, 1, 1, 0)
     Test_AssertTrue(Missions_ShouldClaimByPolicy(evAllSoon, ["M_PR_VAL"], hc13Rem.groupStatus.MI_GR_PRIO, hc13Rem, polDef, meta13), "Policy all_ready last 24h non-permanent with valuable ready -> auto safety net true")
+    Test_AssertTrue(Missions_ShouldClaimByPolicy(evAllSoon, ["M_PR_OTHER"], hc13StepUnlock.groupStatus.MI_GR_PRIO, hc13StepUnlock, polDef, meta13), "Policy all_ready last 24h non-permanent unlocking valuable milestone -> auto safety net true")
     Test_AssertTrue(!Missions_ShouldClaimByPolicy(evAllSoon, ["M_PR_OTHER"], hc13Rem.groupStatus.MI_GR_PRIO, hc13Rem, polDef, meta13), "Policy all_ready last 24h non-permanent with non-valuable only -> false while rem>0")
 
     evAllSoonNoVal := new SpecialEvent("PolAllSoonNoVal", SubStr(expSoon, 1, 8), SubStr(expSoon, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0302", "", "", "MI_GR_TIX", "all_ready", 1, 0, 0, 0, 0, 0, 0)
@@ -716,7 +765,12 @@ RunAllTests() {
     b2Json .= """MISSION_DESC_GROUP_0403"": {""id"": ""MISSION_DESC_GROUP_0403"", ""num"": 403, "
     b2Json .= """titles"": {""en_US"": ""Perm Event""}, ""indexTitles"": {""en_US"": ""Perm Event""}, "
     b2Json .= """masterGroupId"": ""MI_GR_B2_PERM"", ""category"": 70, ""isPermanent"": 1, "
-    b2Json .= """valuableMissionIds"": [], ""missionsByKind"": {""battle_win"": [""M_PM_W3""]}, ""battleWinMaxCount"": 3}"
+    b2Json .= """valuableMissionIds"": [], ""missionsByKind"": {""battle_win"": [""M_PM_W3""]}, ""battleWinMaxCount"": 3}, "
+    b2Json .= """MISSION_DESC_GROUP_0404"": {""id"": ""MISSION_DESC_GROUP_0404"", ""num"": 404, "
+    b2Json .= """titles"": {""en_US"": ""Rental Win Event""}, ""indexTitles"": {""en_US"": ""Rental Win Event""}, "
+    b2Json .= """masterGroupId"": ""MI_GR_B2_RENTAL_WIN"", ""category"": 40, ""isPermanent"": 0, "
+    b2Json .= """valuableMissionIds"": [""M_RW_3X""], "
+    b2Json .= """missionsByKind"": {""battle_rental_win"": [""M_RW_3X""]}, ""battleRentalWinMaxCount"": 3}"
     b2Json .= "}}"
     f15 := FileOpen(catPath11, "w", "UTF-8")
     f15.Write(b2Json)
@@ -729,6 +783,17 @@ RunAllTests() {
     Test_AssertTrue(Missions_GetBattleRemaining(evRental15, hcRental15, rPlays15, rWins15, botCfg14, metaBt14, rForce15, rPts15, rPtIds15), "battle_rental triggers GetBattleRemaining")
     Test_AssertEq(rPlays15, 2, "battle_rental 1/3 -> plays=2")
     Test_AssertTrue(rForce15, "battle_rental sets outForceRental=true")
+
+    evRentalWin15 := new SpecialEvent("RentalWinTest15", SubStr(expFar, 1, 8), SubStr(expFar, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0404", "", "", "MI_GR_B2_RENTAL_WIN", "any", 1, 1, 0, 0, 0, 1, 1)
+    hcRentalWin15 := {ok: true, hasStatus: true, groupStatus: {MI_GR_B2_RENTAL_WIN: {claimable: 0, incomplete: 1, completed: 0}}, incompleteByGroup: {MI_GR_B2_RENTAL_WIN: ["M_RW_3X"]}, progressById: {M_RW_3X: {current: 1, target: 3}}, stepsByGroup: {}}
+    Test_AssertTrue(Missions_GetBattleRemaining(evRentalWin15, hcRentalWin15, rwPlays15, rwWins15, botCfg14, metaBt14, rwForce15, rwPts15, rwPtIds15), "battle_rental_win triggers GetBattleRemaining")
+    Test_AssertEq(rwPlays15, 0, "battle_rental_win does not inflate outPlays")
+    Test_AssertEq(rwWins15, 2, "battle_rental_win 1/3 -> wins=2")
+    Test_AssertTrue(rwForce15, "battle_rental_win sets outForceRental=true")
+    evRentalWinOff15 := new SpecialEvent("RentalWinOff15", SubStr(expFar, 1, 8), SubStr(expFar, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0404", "", "", "MI_GR_B2_RENTAL_WIN", "any", 1, 0, 0, 0, 0, 1, 0)
+    Test_AssertTrue(InStr(Missions_ComputeBlockedCapabilities(evRentalWinOff15, hcRentalWin15, botCfg14, metaBt14), "B") > 0, "battle_rental_win marks blockedBy B when autoBattle=0")
+    rwPlan15 := Missions_AnalyzeActiveMissions(evRentalWin15, hcRentalWin15, botCfg14, metaBt14, "", A_NowUTC)
+    Test_AssertTrue(rwPlan15.actionable.HasKey("M_RW_3X"), "battle_rental_win included in AnalyzeActiveMissions when autoBattle=1")
 
     evPts15 := new SpecialEvent("PtsTest15", SubStr(expFar, 1, 8), SubStr(expFar, 9, 6), "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0402", "", "", "MI_GR_B2_PTS", "any", 1, 1, 0, 0, 0, 1, 1)
     hcPts15 := {ok: true, hasStatus: true, groupStatus: {MI_GR_B2_PTS: {claimable: 0, incomplete: 2, completed: 0}}, incompleteByGroup: {MI_GR_B2_PTS: ["M_PT_10", "M_PT_20"]}, progressById: {M_PT_10: {current: 6, target: 10}, M_PT_20: {current: 6, target: 20}}, stepsByGroup: {}}
@@ -865,6 +930,7 @@ RunAllTests() {
     Test_AssertEq(SpecialEvent_ComputeBattleCapCeiling({battlePlayMaxCount: 15}), 14, "Cap ceiling: play=15 -> 14")
     Test_AssertEq(SpecialEvent_ComputeBattleCapCeiling({battlePointsMaxCount: 20}), 7, "Cap ceiling: pts=20 -> ceil(20/3)=7")
     Test_AssertEq(SpecialEvent_ComputeBattleCapCeiling({battleWinMaxCount: 150}), 25, "Cap ceiling: win=150 -> clamped at 25")
+    Test_AssertEq(SpecialEvent_ComputeBattleCapCeiling({battleRentalWinMaxCount: 4}), 4, "Cap ceiling: rentalWin=4 -> 4")
 
     Test_AssertEq(SpecialEvent_BuildBattleCapOptions({battlePlayMaxCount: 1}).Length(), 0, "Cap options: play=1 -> []")
     Test_AssertEq(JoinOpts.Call(SpecialEvent_BuildBattleCapOptions({battleWinMaxCount: 3})), "All,1,2,3", "Cap options: win=3")
@@ -894,6 +960,99 @@ RunAllTests() {
     Test_AssertEq(evCap5.autoBattleMaxPerRun, 5, "SpecialEvent stores autoBattleMaxPerRun=5 when autoBattle=1")
     evCapOff := new SpecialEvent("CapOff", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0902", "", "", "MI_GR_CAPOFF", "any", 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 5)
     Test_AssertEq(evCapOff.autoBattleMaxPerRun, 0, "SpecialEvent zeroes autoBattleMaxPerRun when autoBattle=0")
+
+    FileRemoveDir, %g_TestBaseDir%, 1
+
+    ; --- 12. RAM read scheduling (pre-menu skip, post-claim skip, fetchedAt freshness) ---
+    g_TestBaseDir := A_Temp . "\ptcgpb_test_ramopt_" . DllCall("GetCurrentProcessId")
+    helperDir12 := g_TestBaseDir . "\Helper"
+    FileRemoveDir, %g_TestBaseDir%, 1
+    FileCreateDir, %helperDir12%
+    catPath12 := helperDir12 . "\missions_locale.json"
+    json12 := "{""version"": 3, ""extractedAt"": ""2026-12-30 12:00:00"", ""groups"": {"
+    json12 .= """MISSION_DESC_GROUP_1201"": {""id"": ""MISSION_DESC_GROUP_1201"", ""num"": 1201, "
+    json12 .= """titles"": {""en_US"": ""Login Event""}, ""indexTitles"": {""en_US"": ""Login Event""}, "
+    json12 .= """masterGroupId"": ""MI_GR_OPT_LOGIN"", ""category"": 40, ""isPermanent"": 0, "
+    json12 .= """missionsByKind"": {""login"": [""M_L1"", ""M_L2""]}"
+    json12 .= "}}}"
+    f12 := FileOpen(catPath12, "w", "UTF-8")
+    f12.Write(json12)
+    f12.Close()
+    SpecialEvent_LoadMissionsLocaleCatalog(true)
+
+    evOptLogin := new SpecialEvent("OptLogin", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_1201", "", "", "MI_GR_OPT_LOGIN", "any", 1, 1, 0, 0, 0, 0, 0)
+    evOptBattle := new SpecialEvent("OptBattle", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_1201", "", "", "MI_GR_OPT_LOGIN", "any", 1, 1, 0, 0, 0, 0, 1)
+    evOptLast24h := new SpecialEvent("OptLast24", SubStr(A_NowUTC, 1, 8), "235959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_1201", "", "", "MI_GR_OPT_LOGIN", "any", 1, 1, 0, 0, 0, 0, 0)
+    botConfig.set("deleteMethod", "Inject Wonderpick 96P+")
+    botConfig.set("wonderpickForEventMissions", 0)
+
+    Test_AssertTrue(!Missions_ShouldReadRamBeforeMenu(true, true, false, {}, botConfig, 2, {OptLogin: evOptLogin}), "Pre-menu skip: Daily + 2 packs + login-only event -> false")
+    Test_AssertTrue(Missions_ShouldReadRamBeforeMenu(true, true, false, {}, botConfig, 2, {OptBattle: evOptBattle}), "Pre-menu read: event with autoBattle=1 -> true")
+    Test_AssertTrue(Missions_ShouldReadRamBeforeMenu(true, true, false, {}, botConfig, 0, {OptLogin: evOptLogin}), "Pre-menu read: 0 packs opened (Inject Rewards) -> true")
+    Test_AssertTrue(Missions_ShouldReadRamBeforeMenu(false, true, false, {}, botConfig, 2, {OptLogin: evOptLogin}), "Pre-menu read: claimDaily=false -> true")
+    botConfig.set("wonderpickForEventMissions", 1)
+    Test_AssertTrue(Missions_ShouldReadRamBeforeMenu(true, true, false, {}, botConfig, 2, {OptLogin: evOptLogin}), "Pre-menu read: wonderpickForEventMissions=1 -> true")
+    botConfig.set("wonderpickForEventMissions", 0)
+
+    optGroups := completeGroups.Clone()
+    optGroups["MI_GR_OPT_LOGIN"] := {claimable: 1, incomplete: 2, completed: 1}
+    hcOptFull := {ok: true, hasStatus: true, groupStatus: optGroups, incompleteByGroup: {MI_GR_OPT_LOGIN: ["M_L1", "M_L2"]}, byGroup: {MI_GR_OPT_LOGIN: ["M_L0"]}, fetchedAt: 1000, isCompleteSnapshot: true}
+    hcOptDone := {ok: true, hasStatus: true, groupStatus: optGroups, incompleteByGroup: {MI_GR_OPT_LOGIN: []}, byGroup: {MI_GR_OPT_LOGIN: ["M_L0"]}, fetchedAt: 1000, isCompleteSnapshot: true}
+    hcOptPart := {ok: true, hasStatus: true, groupStatus: {MI_GR_OPT_LOGIN: {claimable: 1, incomplete: 2, completed: 1}}, incompleteByGroup: {MI_GR_OPT_LOGIN: ["M_L1", "M_L2"]}, byGroup: {}, fetchedAt: 1000, isCompleteSnapshot: false}
+
+    Test_AssertTrue(Missions_CanSkipPostClaimRamRead(evOptLogin, hcOptFull, botConfig, {}, true, false), "Post-claim skip: visually cleared + complete + future incomplete -> true")
+    Test_AssertTrue(!Missions_CanSkipPostClaimRamRead(evOptLogin, hcOptFull, botConfig, {}, false, false), "Post-claim read: not visually cleared -> false")
+    Test_AssertTrue(!Missions_CanSkipPostClaimRamRead(evOptLogin, hcOptDone, botConfig, {}, true, false), "Post-claim read: compRem=0 -> false")
+    Test_AssertTrue(!Missions_CanSkipPostClaimRamRead(evOptLast24h, hcOptFull, botConfig, {}, true, false), "Post-claim read: last 24h -> false")
+    Test_AssertTrue(!Missions_CanSkipPostClaimRamRead(evOptLogin, hcOptPart, botConfig, {}, true, false), "Post-claim read: incomplete snapshot -> false")
+
+    evListOpt := {OptLogin: evOptLogin}
+    claimedOpt := {OptLogin: true}
+    Test_AssertTrue(Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 1005, byGroup: {MI_GR_OPT_LOGIN: ["M_L0"]}}, claimedOpt, evListOpt), "Freshness: post.fetchedAt > pre.fetchedAt -> true")
+    Test_AssertTrue(!Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 999, byGroup: {}}, claimedOpt, evListOpt), "Freshness: post.fetchedAt < pre.fetchedAt -> false")
+    Test_AssertTrue(!Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 1000, byGroup: {MI_GR_OPT_LOGIN: ["M_L0"]}}, claimedOpt, evListOpt), "Freshness: same fetchedAt + claimed event still present -> false")
+    Test_AssertTrue(Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 1000, byGroup: {}}, claimedOpt, evListOpt), "Freshness: same fetchedAt + claimed event cleared -> true")
+    Test_AssertTrue(Missions_IsPostClaimsFresh(hcOptFull, {ok: true, fetchedAt: 0, byGroup: {}}, claimedOpt, evListOpt), "Freshness: legacy helper fetchedAt=0 -> true")
+
+    ; === 22. Skip watch-cards when no pending special event can award direct cards ===
+    FileCreateDir, %g_TestBaseDir%\Helper
+    testCatJson := "{""extractedAt"":""2026-12-30T00:00:00Z"",""groups"":{"
+        . """MISSION_DESC_GROUP_9001"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""No Card Event""},""summaryLines"":[""Rewards: 120x Pack HG, 120x Wonder HG, 10000 Shinedust, 90 Shop Ticket(s), 15x Booster Pack (Gift), 3x Accessory, 24x Trade HG""]},"
+        . """MISSION_DESC_GROUP_9002"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""Promo Card Event""},""summaryLines"":[""Rewards: 3x Promo Card, 84x Pack HG""]},"
+        . """MISSION_DESC_GROUP_9003"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""Trainer Card Event""},""summaryLines"":[""Rewards: 6x Trainer Card""]},"
+        . """MISSION_DESC_GROUP_9004"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""Deck Event""},""summaryLines"":[""Rewards: 1x Elite/Theme Deck""]},"
+        . """MISSION_DESC_GROUP_9005"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""No Rewards Line""},""summaryLines"":[""Period: 2026-12-25""]},"
+        . """MISSION_DESC_GROUP_9006"":{""category"":2,""isPermanent"":0,""titles"":{""en_US"":""Empty Summary""},""summaryLines"":[]}"
+        . "}}"
+    catFile := FileOpen(g_TestBaseDir . "\Helper\missions_locale.json", "w", "UTF-8-RAW")
+    catFile.Write(testCatJson)
+    catFile.Close()
+    SpecialEvent_LoadMissionsLocaleCatalog(true)
+
+    evNoCard := new SpecialEvent("NoCard", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9001")
+    evPromo := new SpecialEvent("Promo", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9002")
+    evTrainer := new SpecialEvent("Trainer", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9003")
+    evDeck := new SpecialEvent("Deck", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9004")
+    evNoLine := new SpecialEvent("NoLine", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9005")
+    evEmpty := new SpecialEvent("Empty", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9006")
+    evElite := new SpecialEvent("Elite", "20990101", "055959", "", "", "", "", 1, "", "", 1, "MISSION_DESC_GROUP_9001")
+    evLegacy := new SpecialEvent("Legacy", "20990101", "055959", "", "", "", "", 1, "", "", 0, "")
+    evMissing := new SpecialEvent("Missing", "20990101", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_9999")
+
+    Test_AssertTrue(!evNoCard.mayAwardDirectCards(), "mayAwardDirectCards: Gift Pack / HG / Shinedust / Accessory only -> false")
+    Test_AssertTrue(evPromo.mayAwardDirectCards(), "mayAwardDirectCards: Promo Card -> true")
+    Test_AssertTrue(evTrainer.mayAwardDirectCards(), "mayAwardDirectCards: Trainer Card -> true")
+    Test_AssertTrue(evDeck.mayAwardDirectCards(), "mayAwardDirectCards: Elite/Theme Deck -> true")
+    Test_AssertTrue(evNoLine.mayAwardDirectCards(), "mayAwardDirectCards: missing Rewards line fails safe -> true")
+    Test_AssertTrue(evEmpty.mayAwardDirectCards(), "mayAwardDirectCards: empty summaryLines fails safe -> true")
+    Test_AssertTrue(evElite.mayAwardDirectCards(), "mayAwardDirectCards: isEliteDeck=1 overrides catalog -> true")
+    Test_AssertTrue(evLegacy.mayAwardDirectCards(), "mayAwardDirectCards: legacy non-modern event fails safe -> true")
+    Test_AssertTrue(evMissing.mayAwardDirectCards(), "mayAwardDirectCards: missing catalog group fails safe -> true")
+
+    Test_AssertTrue(!Missions_AnyPendingEventMayAwardCards({}, {NoCard: evNoCard}), "AnyPendingEventMayAwardCards: only non-card event -> false")
+    Test_AssertTrue(Missions_AnyPendingEventMayAwardCards({}, {NoCard: evNoCard, Promo: evPromo}), "AnyPendingEventMayAwardCards: pending card event -> true")
+    Test_AssertTrue(!Missions_AnyPendingEventMayAwardCards({Promo: true}, {NoCard: evNoCard, Promo: evPromo}), "AnyPendingEventMayAwardCards: card event already done -> false")
+    Test_AssertTrue(Missions_AnyPendingEventMayAwardCards({}, ""), "AnyPendingEventMayAwardCards: invalid event map fails safe -> true")
 
     FileRemoveDir, %g_TestBaseDir%, 1
 
@@ -1222,6 +1381,9 @@ MuMu_EnsurePtcgpbHelper(p*) {
 }
 LogUserAction(p*) {
     return
+}
+DismissCardDexSwipeRegister(ByRef hits) {
+    return false
 }
 
 #Include %A_ScriptDir%\..\Scripts\Include\UiTheme.ahk

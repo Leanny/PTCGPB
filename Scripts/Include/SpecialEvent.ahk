@@ -190,6 +190,25 @@
         return (IsObject(this.giftDays) && this.giftDays.Length() > 0) ? 1 : 0
     }
 
+    mayAwardDirectCards() {
+        if (this.isEliteDeck)
+            return true
+        if (!this.isModernHelperEvent())
+            return true
+        grp := this.getCatalogGroup()
+        if (!IsObject(grp) || !IsObject(grp.summaryLines) || grp.summaryLines.Length() = 0)
+            return true
+        foundRewardsLine := false
+        for _, line in grp.summaryLines {
+            if (RegExMatch(line, "^Rewards:\s*(.+)$", m)) {
+                foundRewardsLine := true
+                if (RegExMatch(m1, "i)\b(Card|Deck)\b"))
+                    return true
+            }
+        }
+        return !foundRewardsLine
+    }
+
     getWaveOpens() {
         grp := this.getCatalogGroup()
         if (IsObject(grp) && IsObject(grp.waveOpens))
@@ -360,6 +379,13 @@
         return 0
     }
 
+    getBattleRentalWinMaxCount() {
+        grp := this.getCatalogGroup()
+        if (IsObject(grp) && (grp.battleRentalWinMaxCount + 0) >= 1)
+            return grp.battleRentalWinMaxCount + 0
+        return 0
+    }
+
     getBattlePointsMaxCount() {
         grp := this.getCatalogGroup()
         if (IsObject(grp) && (grp.battlePointsMaxCount + 0) >= 1)
@@ -415,7 +441,7 @@
                     }
                 }
                 if (battleEnabled) {
-                    for _, bk in ["battle_play", "battle_win", "battle_rental", "battle_points"] {
+                    for _, bk in ["battle_play", "battle_win", "battle_rental", "battle_rental_win", "battle_points"] {
                         if (grp.missionsByKind.HasKey(bk) && IsObject(grp.missionsByKind[bk])) {
                             for _, id in grp.missionsByKind[bk]
                                 set[id] := true
@@ -1087,14 +1113,14 @@ SpecialEvent_LoadMissionsLocaleCatalog(forceReload := false) {
                 kEnd := SpecialEvent_FindMatchingBrace(body, kStart)
                 if (kEnd) {
                     kindsBody := SubStr(body, kStart + 1, kEnd - kStart - 1)
-                    for _, kindKey in ["login", "wp", "thanks", "battle_play", "battle_win", "battle_rental", "battle_points", "wishlist", "edit_deck", "sleeves", "playmat", "flair", "pack", "friend", "collect", "passive", "manual"] {
+                    for _, kindKey in ["login", "wp", "thanks", "battle_play", "battle_win", "battle_rental", "battle_rental_win", "battle_points", "wishlist", "edit_deck", "sleeves", "playmat", "flair", "pack", "friend", "collect", "passive", "manual"] {
                         arr := SpecialEvent_ReadJsonStringArray(kindsBody, kindKey)
                         kindsMap[kindKey] := arr
                         if (kindKey = "wp" && arr.Length() > 0)
                             hasWpFlag := 1
                         else if (kindKey = "thanks" && arr.Length() > 0)
                             hasThanksFlag := 1
-                        else if ((kindKey = "battle_play" || kindKey = "battle_win" || kindKey = "battle_rental" || kindKey = "battle_points") && arr.Length() > 0)
+                        else if ((kindKey = "battle_play" || kindKey = "battle_win" || kindKey = "battle_rental" || kindKey = "battle_rental_win" || kindKey = "battle_points") && arr.Length() > 0)
                             hasBattleFlag := 1
                         else if (kindKey = "wishlist" && arr.Length() > 0)
                             hasWishlistFlag := 1
@@ -1132,6 +1158,7 @@ SpecialEvent_LoadMissionsLocaleCatalog(forceReload := false) {
                 , battlePlayMaxCount: SpecialEvent_ReadJsonFieldInt(body, "battlePlayMaxCount", 0)
                 , battleWinMaxCount: SpecialEvent_ReadJsonFieldInt(body, "battleWinMaxCount", 0)
                 , battleRentalMaxCount: SpecialEvent_ReadJsonFieldInt(body, "battleRentalMaxCount", 0)
+                , battleRentalWinMaxCount: SpecialEvent_ReadJsonFieldInt(body, "battleRentalWinMaxCount", 0)
                 , battlePointsMaxCount: SpecialEvent_ReadJsonFieldInt(body, "battlePointsMaxCount", 0)}
             byId[gid] := grpObj
             sortKeys .= Format("{:06d}", 999999 - num) . "|" . gid . "`n"
@@ -1252,7 +1279,9 @@ SpecialEvent_ComputeBattleCapCeiling(grp) {
     pPlay := (grp.battlePlayMaxCount + 0 > 0) ? (grp.battlePlayMaxCount + 0) : 0
     pRental := (grp.battleRentalMaxCount + 0 > 0) ? (grp.battleRentalMaxCount + 0) : 0
     plays := (pPlay > pRental) ? pPlay : pRental
-    wins := (grp.battleWinMaxCount + 0 > 0) ? (grp.battleWinMaxCount + 0) : 0
+    wWin := (grp.battleWinMaxCount + 0 > 0) ? (grp.battleWinMaxCount + 0) : 0
+    wRentalWin := (grp.battleRentalWinMaxCount + 0 > 0) ? (grp.battleRentalWinMaxCount + 0) : 0
+    wins := (wWin > wRentalWin) ? wWin : wRentalWin
     pts := (grp.battlePointsMaxCount + 0 > 0) ? (grp.battlePointsMaxCount + 0) : 0
     ptsWins := (pts > 0) ? Ceil(pts / 3) : 0
     winTarget := (wins > ptsWins) ? wins : ptsWins
