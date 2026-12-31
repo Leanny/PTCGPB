@@ -129,9 +129,16 @@ RapidOcr_Run(shotFile, ocrTag := "", cX := 0, cY := 0, cW := 0, cH := 0) {
     FileRead, json, *P65001 %outFile%
     FileDelete, %outFile%
 
+    return RapidOcr_ParseJson(json, cX, cY)
+}
+
+; Parse RapidOCR-json output into [{text, x, y, w, h}] in screenshot/device space.
+; DBNet polygon unclipping can emit negative vertex coordinates near tight crop
+; edges (e.g. [-1, 28]); accept signed integers so edge-hugging words are kept.
+RapidOcr_ParseJson(json, cX := 0, cY := 0) {
     words := []
     pos := 1
-    re := """box"":\[\[(\d+),(\d+)\],\[(\d+),(\d+)\],\[(\d+),(\d+)\],\[(\d+),(\d+)\]\],""score"":[\d\.eE+-]+,""text"":""([^""]*)"""
+    re := """box"":\[\[(-?\d+),(-?\d+)\],\[(-?\d+),(-?\d+)\],\[(-?\d+),(-?\d+)\],\[(-?\d+),(-?\d+)\]\],""score"":[\d\.eE+-]+,""text"":""([^""]*)"""
     While (p := RegExMatch(json, re, m, pos)) {
         if (m9 = "") {
             pos := p + StrLen(m)
@@ -151,7 +158,11 @@ RapidOcr_Run(shotFile, ocrTag := "", cX := 0, cY := 0, cW := 0, cH := 0) {
             if (v > maxY)
                 maxY := v
         }
-        words.Push({text: m9, x: minX + cX, y: minY + cY, w: maxX - minX, h: maxY - minY})
+        boxX := Max(0, minX + cX)
+        boxY := Max(0, minY + cY)
+        boxW := Max(0, (maxX + cX) - boxX)
+        boxH := Max(0, (maxY + cY) - boxY)
+        words.Push({text: m9, x: boxX, y: boxY, w: boxW, h: boxH})
         pos := p + StrLen(m)
     }
     return words
