@@ -4,6 +4,7 @@
 #HotkeyInterval 99000000
 #KeyHistory 0
 #SingleInstance, force
+SetWorkingDir, %A_ScriptDir%
 CoordMode, Mouse, Screen
 CoordMode, ToolTip, Screen
 SetTitleMatchMode, 3
@@ -3985,13 +3986,14 @@ StartBot() {
                 offlineAHK := ""
                 Online := []
 
+                heartbeatIni := A_ScriptDir . "\HeartBeat.ini"
                 Loop % botConfig.get("Instances") {
-                    IniRead, value, HeartBeat.ini, HeartBeat, Instance%A_Index%
+                    IniRead, value, %heartbeatIni%, HeartBeat, Instance%A_Index%
                     if(value)
                         Online.Push(1)
                     else
                         Online.Push(0)
-                    IniWrite, 0, HeartBeat.ini, HeartBeat, Instance%A_Index%
+                    IniWrite, 0, %heartbeatIni%, HeartBeat, Instance%A_Index%
                 }
 
                 for index, value in Online {
@@ -4006,7 +4008,7 @@ StartBot() {
                 }
 
                 if(botConfig.get("runMain")) {
-                    IniRead, value, HeartBeat.ini, HeartBeat, Main
+                    IniRead, value, %heartbeatIni%, HeartBeat, Main
                     if(value) {
                         if (onlineAHK)
                             onlineAHK := "Main, " . onlineAHK
@@ -4019,7 +4021,7 @@ StartBot() {
                         else
                             offlineAHK := "Main"
                     }
-                    IniWrite, 0, HeartBeat.ini, HeartBeat, Main
+                    IniWrite, 0, %heartbeatIni%, HeartBeat, Main
                 }
 
                 if(offlineAHK = "")

@@ -338,8 +338,9 @@ SendMetadataToPTCGPB(valueToSend) {
     prevDHW := A_DetectHiddenWindows
     prevTMM := A_TitleMatchMode
     DetectHiddenWindows, On
-    SetTitleMatchMode, 2
-    SendMessage, 0x4A, 0, &CopyDataStruct,, PTCGPB.ahk ahk_class AutoHotkey
+    SetTitleMatchMode, 1
+    targetWin := getScriptBaseFolder() . "\PTCGPB.ahk ahk_class AutoHotkey"
+    SendMessage, 0x4A, 0, &CopyDataStruct,, %targetWin%
     response := ErrorLevel
     SetTitleMatchMode, %prevTMM%
     DetectHiddenWindows, %prevDHW%
