@@ -1233,9 +1233,12 @@ CreateAccountList(instance) {
     }
 
     if (botConfig.get("deleteMethod") = "Solo Battles") {
-        if (CreateAccountList_BuildSoloBattles(instance, saveDir, outputTxt, outputTxt_current, lastGeneratedFile))
-            CreateAccountList_WriteText(methodStampFile, curStamp)
-        return
+        sbHelperPath := AccountMetadata_HelperPath()
+        if (!FileExist(sbHelperPath) || !BattleBalance_CarddbSupportsSoloBattles(sbHelperPath)) {
+            if (CreateAccountList_BuildSoloBattles(instance, saveDir, outputTxt, outputTxt_current, lastGeneratedFile))
+                CreateAccountList_WriteText(methodStampFile, curStamp)
+            return
+        }
     }
 
     helperPath := AccountMetadata_HelperPath()

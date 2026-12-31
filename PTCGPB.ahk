@@ -3029,7 +3029,7 @@ BalanceXMLs:
                     FileRead, errorText, %errorPath%
                 MsgBox, 0x40000, XML Balance, % "carddb balance-xmls failed.`n`n" . errorText
             } else {
-                if (botConfig.get("deleteMethod") = "Solo Battles") {
+                if (botConfig.get("deleteMethod") = "Solo Battles" && !BattleBalance_CarddbSupportsSoloBattles(helperPath)) {
                     counter := BattleBalance_RebalanceSoloBattles(botConfig.get("Instances"), A_ScriptDir . "\Accounts\Saved", true)
                     BattleBalance_WriteTextAtomic(resultPath, counter . "`n")
                     FormatTime, sbBalTime,, yyyy-MM-dd HH:mm:ss

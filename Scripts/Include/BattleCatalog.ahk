@@ -943,6 +943,27 @@ BattleConfig_GetSummaryLabel(cfg := "", cat := "") {
     return lbl
 }
 
+BattleBalance_CarddbSupportsSoloBattles(helperPath) {
+    static cachedPath := "", cachedSupported := false
+    if (helperPath = "" || !FileExist(helperPath))
+        return false
+    if (helperPath = cachedPath)
+        return cachedSupported
+
+    tmpOut := A_Temp . "\carddb_help_sb_" . DllCall("GetCurrentProcessId") . "_" . A_TickCount . ".txt"
+    FileDelete, %tmpOut%
+    cmd := """" . helperPath . """ balance-xmls --help > """ . tmpOut . """ 2>&1"
+    RunWait, %A_ComSpec% /c "%cmd%",, Hide UseErrorLevel
+    outText := ""
+    if (FileExist(tmpOut)) {
+        FileRead, outText, *P65001 %tmpOut%
+        FileDelete, %tmpOut%
+    }
+    cachedPath := helperPath
+    cachedSupported := (InStr(outText, "--solo-battles-config") > 0)
+    return cachedSupported
+}
+
 BattleBalance_WriteTextAtomic(path, text) {
     static seq := 0
     seq += 1
