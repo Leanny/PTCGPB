@@ -420,7 +420,7 @@ MuMu_ParseStandaloneInt(text) {
 ; True when the given ptcgpb helper version is older than the minimum the bot
 ; needs. Raise the minimum here when a new helper release is required.
 IsPtcgpbVersionOutdated(major, minor, patch) {
-    minMajor := 0, minMinor := 15, minPatch := 0
+    minMajor := 0, minMinor := 16, minPatch := 0
     major += 0
     minor += 0
     patch += 0
