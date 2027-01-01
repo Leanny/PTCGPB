@@ -141,7 +141,7 @@ BTT_Drag(wx1, wy1, wx2, wy2, durMs) {
 ; ErrorCheckInScreen minus Common_Error_NoBackground_1Button. That needle
 ; is a flat blue patch and matches tutorial UI that is not an error.
 BTT_ErrorCheck(pBitmap) {
-    global needlesDict, errorImageList, errorFuncList, interceptProc
+    global needlesDict, errorImageList, errorFuncList, interceptProc, g_lastErrorPopupTick, g_lastErrorPopupName
     if (interceptProc)
         return
     imagePath := A_ScriptDir . "\Needles\"
@@ -161,6 +161,8 @@ BTT_ErrorCheck(pBitmap) {
             vRet := ImageSearchClient(pNeedle, needleObj.coords.startX, needleObj.coords.startY
                 , needleObj.coords.endX, needleObj.coords.endY, 20, vPosXY)
         if (vRet = 1) {
+            g_lastErrorPopupTick := A_TickCount
+            g_lastErrorPopupName := value
             LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
             errorFuncList[value].Call()
         }
@@ -1334,8 +1336,14 @@ BTT_LobbyComplete(timeoutSec := 6) {
 ; tap dev(263,913) until back at the lobby.
 BTT_BattleUntilWon() {
     attempt := 0
+    maxAttempts := 5
+    totalDeadline := DllCall("kernel32\GetTickCount64", "Int64") + 1800000
     Loop {
         attempt++
+        if (attempt > maxAttempts)
+            return BTT_Fail("exceeded max battle attempts (" . maxAttempts . ")")
+        if (DllCall("kernel32\GetTickCount64", "Int64") > totalDeadline)
+            return BTT_Fail("exceeded total battle time limit")
         BTT_Status("Battle attempt " . attempt)
         deadline := A_TickCount + 45000
         ready := false
@@ -1362,8 +1370,15 @@ BTT_BattleUntilWon() {
         Sleep, 1000
         ; auto battle: taps until a result banner shows
         deadline := A_TickCount + 600000
+        nextPidCheck := DllCall("kernel32\GetTickCount64", "Int64") + 15000
         result := ""
         while (result = "") {
+            now64 := DllCall("kernel32\GetTickCount64", "Int64")
+            if (now64 >= nextPidCheck) {
+                nextPidCheck := now64 + 15000
+                if ((pidFn := Func("getPTCGPAppPid")) && pidFn.Call() = "")
+                    return BTT_Fail("app closed during battle")
+            }
             ; persist check: result needles can false-match on
             ; transient battle frames - the real banner stays up
             if (BTT_Match("BattleWon") && BTT_StableMatch("BattleWon", 1500))
@@ -1555,7 +1570,7 @@ BotBattleTutorial_Run() {
         }
         ; OCR is slow (~1.5s) - check numbers periodically, not per tap
         if (A_TickCount >= nextOcr) {
-            if (BTT_HubNumbersVisible())
+            if (BTT_HubNumbersVisible() > 0)
                 break
             nextOcr := A_TickCount + 1500
         }
@@ -1619,8 +1634,12 @@ BTT_NavigateHomeToStepUpLobby() {
             BTT_Log("Step-Up fail: BattleActivated never appeared")
             return false
         }
+        tutStart := A_TickCount
         if (!BTT_DismissCommunityTut())
             return false
+        tutElapsed := A_TickCount - tutStart
+        if (tutElapsed > 500)
+            deadline += tutElapsed
         if (A_TickCount >= nextTap) {
             BTT_Tap(185, 512)
             nextTap := A_TickCount + 900
@@ -1643,8 +1662,12 @@ BTT_NavigateHomeToStepUpLobby() {
             return true
         if (BTT_Match("BattleLobby") && !BTT_Match("BattleGuide"))
             return true
+        tutStart := A_TickCount
         if (!BTT_DismissCommunityTut())
             return false
+        tutElapsed := A_TickCount - tutStart
+        if (tutElapsed > 500)
+            deadline += tutElapsed
         if (A_TickCount > deadline) {
             BTT_Log("Step-Up fail: never reached Step-Up BattleLobby")
             return false

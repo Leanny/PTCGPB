@@ -65,6 +65,8 @@ enum Command {
         force_inject: bool,
         #[arg(long, default_value_t = false)]
         force_clear_used: bool,
+        #[arg(long)]
+        solo_battles_config: Option<PathBuf>,
     },
     BalanceXmls {
         #[arg(long)]
@@ -93,6 +95,8 @@ enum Command {
         spend_hourglass: bool,
         #[arg(long, default_value_t = false)]
         force_inject: bool,
+        #[arg(long)]
+        solo_battles_config: Option<PathBuf>,
     },
     ExtractMetadata {
         #[arg(long)]
@@ -282,6 +286,7 @@ fn run(cli: Cli) -> Result<()> {
             spend_hourglass,
             force_inject,
             force_clear_used,
+            solo_battles_config,
         } => schedule_accounts(
             &cli.root,
             ScheduleOptions {
@@ -299,6 +304,7 @@ fn run(cli: Cli) -> Result<()> {
                 spend_hourglass,
                 force_inject,
                 force_clear_used,
+                solo_battles_config,
             },
         ),
         Command::BalanceXmls {
@@ -315,6 +321,7 @@ fn run(cli: Cli) -> Result<()> {
             claim_special_pack,
             spend_hourglass,
             force_inject,
+            solo_battles_config,
         } => balance_xmls(
             &cli.root,
             instances,
@@ -333,6 +340,7 @@ fn run(cli: Cli) -> Result<()> {
                 spend_hourglass,
                 force_inject,
                 force_clear_used: false,
+                solo_battles_config,
             },
         ),
         Command::ExtractMetadata {
@@ -2478,6 +2486,7 @@ struct ScheduleOptions {
     spend_hourglass: bool,
     force_inject: bool,
     force_clear_used: bool,
+    solo_battles_config: Option<PathBuf>,
 }
 
 struct Candidate {
@@ -2906,6 +2915,416 @@ fn parse_special_event_file(path: &Path) -> Option<ActiveSpecialEvent> {
     })
 }
 
+const EXPECTED_BATTLE_CATALOG_VERSION: i64 = 4;
+
+fn read_text_auto_utf16(path: &Path) -> Option<String> {
+    let raw = fs::read(path).ok()?;
+    let content = if raw.len() >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
+        let words: Vec<u16> = raw[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        String::from_utf16_lossy(&words)
+    } else {
+        String::from_utf8_lossy(&raw).into_owned()
+    };
+    Some(content.trim_start_matches('\u{feff}').to_owned())
+}
+
+struct SoloBattlesConfig {
+    enable_step_up: bool,
+    enable_random: bool,
+    enable_event: bool,
+    farm_random_tasks: bool,
+    require_bt: bool,
+    strategy: HashMap<String, String>,
+    overrides: HashMap<String, String>,
+}
+
+impl SoloBattlesConfig {
+    fn defaults() -> Self {
+        let mut strategy = HashMap::new();
+        for (k, v) in [
+            ("stepup_1", "auto"),
+            ("stepup_2", "auto"),
+            ("stepup_3", "fast"),
+            ("stepup_4", "fast"),
+            ("random_1", "auto"),
+            ("random_2", "auto"),
+            ("random_3", "fast"),
+            ("random_4", "fast"),
+            ("event_1", "auto"),
+            ("event_2", "auto"),
+            ("event_3", "fast"),
+            ("event_4", "fast"),
+        ] {
+            strategy.insert(k.to_owned(), v.to_owned());
+        }
+        Self {
+            enable_step_up: true,
+            enable_random: true,
+            enable_event: false,
+            farm_random_tasks: false,
+            require_bt: true,
+            strategy,
+            overrides: HashMap::new(),
+        }
+    }
+
+    fn normalize_method(val: &str) -> Option<String> {
+        let lower = val.trim().to_ascii_lowercase();
+        match lower.as_str() {
+            "auto" | "fast" | "skip" | "inherit" => Some(lower),
+            _ => None,
+        }
+    }
+
+    fn load(root: &Path, override_path: Option<&Path>) -> Self {
+        let mut cfg = Self::defaults();
+        let path = match override_path {
+            Some(p) => p.to_path_buf(),
+            None => {
+                let primary = root.join("Config").join("BattleManager.ini");
+                if primary.exists() {
+                    primary
+                } else {
+                    root.join("BattleManager.ini")
+                }
+            }
+        };
+        let Some(content) = read_text_auto_utf16(&path) else {
+            return cfg;
+        };
+
+        let mut section = String::new();
+        for raw_line in content.lines() {
+            let line = raw_line.trim().trim_start_matches('\u{feff}');
+            if line.is_empty() || line.starts_with(';') {
+                continue;
+            }
+            if line.starts_with('[') && line.ends_with(']') {
+                section = line[1..line.len() - 1].trim().to_ascii_lowercase();
+                continue;
+            }
+            let Some((raw_key, raw_val)) = line.split_once('=') else {
+                continue;
+            };
+            let key = raw_key.trim();
+            let val = raw_val.trim();
+            match section.as_str() {
+                "general" => {
+                    let flag = val.parse::<i64>().is_ok_and(|v| v != 0);
+                    if key.eq_ignore_ascii_case("EnableStepUp") {
+                        cfg.enable_step_up = flag;
+                    } else if key.eq_ignore_ascii_case("EnableRandom") {
+                        cfg.enable_random = flag;
+                    } else if key.eq_ignore_ascii_case("EnableEvent") {
+                        cfg.enable_event = flag;
+                    } else if key.eq_ignore_ascii_case("FarmRandomTasks") {
+                        cfg.farm_random_tasks = flag;
+                    }
+                }
+                "difficultystrategy" => {
+                    if let Some(method) = Self::normalize_method(val) {
+                        cfg.strategy.insert(key.to_ascii_lowercase(), method);
+                    }
+                }
+                "battleoverrides" => {
+                    if !key.is_empty() {
+                        if let Some(method) = Self::normalize_method(val) {
+                            if matches!(method.as_str(), "auto" | "fast" | "skip") {
+                                cfg.overrides.insert(key.to_ascii_lowercase(), method);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        cfg
+    }
+
+    fn category_enabled(&self, kind: &str) -> bool {
+        match kind {
+            "stepup" => self.enable_step_up,
+            "random" => self.enable_random,
+            "event" => self.enable_event,
+            _ => false,
+        }
+    }
+
+    fn effective_method(&self, bid_lower: &str, kind: &str, difficulty: i64) -> &str {
+        if !self.category_enabled(kind) {
+            return "skip";
+        }
+        if let Some(ov) = self.overrides.get(bid_lower) {
+            if ov != "inherit" {
+                return ov.as_str();
+            }
+        }
+        let prefix = match kind {
+            "random" => "random",
+            "event" => "event",
+            _ => "stepup",
+        };
+        let diff = difficulty.clamp(1, 4);
+        let key = format!("{prefix}_{diff}");
+        self.strategy
+            .get(&key)
+            .map(String::as_str)
+            .unwrap_or("skip")
+    }
+}
+
+struct SoloBattleTarget {
+    bid_lower: String,
+    kind: String,
+    open_conditions_lower: Vec<String>,
+    has_hourglass_tasks: bool,
+}
+
+struct SoloBattlesContext {
+    cfg: SoloBattlesConfig,
+    catalog_ok: bool,
+    all_expired: bool,
+    needs_upgrade: bool,
+    by_id: HashSet<String>,
+    expired_ids: HashSet<String>,
+    targets: Vec<SoloBattleTarget>,
+}
+
+impl SoloBattlesContext {
+    fn load(root: &Path, config_override: Option<&Path>) -> Self {
+        let now_utc = Utc::now().format("%Y%m%d%H%M%S").to_string();
+        Self::load_at(root, config_override, &now_utc)
+    }
+
+    fn load_at(root: &Path, config_override: Option<&Path>, now_utc: &str) -> Self {
+        let cfg = SoloBattlesConfig::load(root, config_override);
+        let mut ctx = Self {
+            cfg,
+            catalog_ok: false,
+            all_expired: false,
+            needs_upgrade: false,
+            by_id: HashSet::new(),
+            expired_ids: HashSet::new(),
+            targets: Vec::new(),
+        };
+
+        let cat_path = root.join("Helper").join("battles_locale.json");
+        let Some(text) = read_text_auto_utf16(&cat_path) else {
+            return ctx;
+        };
+        let Ok(val) = serde_json::from_str::<Value>(&text) else {
+            return ctx;
+        };
+        if !val.is_object() {
+            return ctx;
+        }
+
+        ctx.catalog_ok = true;
+        let version = val.get("version").and_then(Value::as_i64).unwrap_or(0);
+        ctx.needs_upgrade = version < EXPECTED_BATTLE_CATALOG_VERSION;
+
+        let mut has_any_groups = false;
+        let mut active_groups = 0usize;
+        let mut upcoming_groups = 0usize;
+
+        for (section_key, default_kind) in [
+            ("stepUpGroups", "stepup"),
+            ("randomGroups", "random"),
+            ("eventGroups", "event"),
+        ] {
+            let Some(groups) = val.get(section_key).and_then(Value::as_array) else {
+                continue;
+            };
+            for group in groups {
+                let Some(battles) = group.get("battles").and_then(Value::as_array) else {
+                    continue;
+                };
+                if battles.is_empty() {
+                    continue;
+                }
+                has_any_groups = true;
+
+                let mut close_ts = group
+                    .get("closeAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                if close_ts.len() < 14 {
+                    let exp_date = group
+                        .get("expiryDate")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if exp_date.len() >= 8 {
+                        let exp_time = group
+                            .get("expiryTime")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim();
+                        let time_part = if exp_time.len() >= 6 {
+                            &exp_time[..6]
+                        } else {
+                            "235959"
+                        };
+                        close_ts = format!("{}{}", &exp_date[..8], time_part);
+                    }
+                }
+                let is_expired = !close_ts.is_empty() && now_utc >= close_ts.as_str();
+
+                let open_digits: String = group
+                    .get("openAt")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| c.is_ascii_digit())
+                    .collect();
+                let is_not_yet_open = open_digits.len() >= 14 && now_utc < &open_digits[..14];
+
+                if is_expired {
+                    // expired
+                } else if is_not_yet_open {
+                    upcoming_groups += 1;
+                } else {
+                    active_groups += 1;
+                }
+
+                let group_kind = group
+                    .get("kind")
+                    .and_then(Value::as_str)
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| default_kind.to_owned());
+
+                for b in battles {
+                    let bid = b
+                        .get("battleId")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim();
+                    if bid.is_empty() {
+                        continue;
+                    }
+                    let bid_lower = bid.to_ascii_lowercase();
+                    ctx.by_id.insert(bid_lower.clone());
+                    if is_expired {
+                        ctx.expired_ids.insert(bid_lower.clone());
+                    }
+                    if is_expired || is_not_yet_open {
+                        continue;
+                    }
+
+                    let kind = b
+                        .get("kind")
+                        .and_then(Value::as_str)
+                        .map(|s| s.trim().to_ascii_lowercase())
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or_else(|| group_kind.clone());
+                    let difficulty = b
+                        .get("difficulty")
+                        .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+                        .filter(|&d| d >= 1)
+                        .unwrap_or(1)
+                        .clamp(1, 4);
+
+                    if ctx.cfg.effective_method(&bid_lower, &kind, difficulty) == "skip" {
+                        continue;
+                    }
+
+                    let open_conditions_lower = b
+                        .get("openConditions")
+                        .and_then(Value::as_array)
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(Value::as_str)
+                                .map(|s| s.trim().to_ascii_lowercase())
+                                .filter(|s| !s.is_empty())
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let has_hourglass_tasks = b
+                        .get("hourglassTasks")
+                        .and_then(Value::as_array)
+                        .is_some_and(|arr| !arr.is_empty());
+
+                    ctx.targets.push(SoloBattleTarget {
+                        bid_lower,
+                        kind,
+                        open_conditions_lower,
+                        has_hourglass_tasks,
+                    });
+                }
+            }
+        }
+
+        ctx.all_expired = has_any_groups && active_groups == 0 && upcoming_groups == 0;
+        ctx
+    }
+}
+
+fn solo_battles_eligible(account: &Value, ctx: &SoloBattlesContext) -> bool {
+    if ctx.cfg.require_bt && !flag_value(account, "BT") {
+        return false;
+    }
+    if !ctx.catalog_ok || ctx.all_expired {
+        return true;
+    }
+    if ctx.cfg.farm_random_tasks && ctx.cfg.enable_random && ctx.needs_upgrade {
+        return true;
+    }
+    if ctx.targets.is_empty() {
+        return false;
+    }
+
+    let mut cleared_set = HashSet::new();
+    if let Some(arr) = account.get("clearedSoloBattles").and_then(Value::as_array) {
+        for item in arr {
+            if let Some(bid) = item.as_str() {
+                let trimmed = bid.trim().to_ascii_lowercase();
+                if !trimmed.is_empty() {
+                    cleared_set.insert(trimmed);
+                }
+            }
+        }
+    }
+
+    let reachable = cleared_set.clone();
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for t in &ctx.targets {
+            if t.kind == "event" {
+                continue;
+            }
+            if cleared_set.contains(&t.bid_lower) {
+                if ctx.cfg.farm_random_tasks
+                    && t.kind == "random"
+                    && t.has_hourglass_tasks
+                    && !cleared_set.contains(&format!("{}#tasks", t.bid_lower))
+                {
+                    return true;
+                }
+                continue;
+            }
+            if reachable.contains(&t.bid_lower) {
+                continue;
+            }
+            let prereqs_ok = t.open_conditions_lower.iter().all(|req| {
+                !(ctx.by_id.contains(req)
+                    && !ctx.expired_ids.contains(req)
+                    && !reachable.contains(req))
+            });
+            if prereqs_ok {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn active_special_events(root: &Path) -> Vec<ActiveSpecialEvent> {
     let events_dir = root.join("SpecialEvents").join("Events");
     let Ok(entries) = fs::read_dir(events_dir) else {
@@ -2994,10 +3413,11 @@ fn inject_pack_eligible(account: &Value, options: &ScheduleOptions) -> bool {
     hours_since(last_pack) >= 24
 }
 
-fn eligible(
+fn eligible_with_context(
     account: &Value,
     options: &ScheduleOptions,
     active_events: &[ActiveSpecialEvent],
+    solo_ctx: Option<&SoloBattlesContext>,
 ) -> bool {
     if options.force_inject && !flag_value(account, "FI") {
         return true;
@@ -3010,10 +3430,22 @@ fn eligible(
         "Rename Account" => rename_account_eligible(account),
         "Claim Shop Packs" => claim_shop_packs_eligible(account),
         "Battle Tutorial" => !flag_value(account, "BT"),
+        "Solo Battles" => solo_ctx.map_or_else(
+            || flag_value(account, "BT"),
+            |ctx| solo_battles_eligible(account, ctx),
+        ),
         "Inject Rewards" => inject_rewards_eligible(account, options, active_events),
         "Inject 13P+" | "Inject Wonderpick 96P+" => inject_pack_eligible(account, options),
         _ => true,
     }
+}
+
+fn eligible(
+    account: &Value,
+    options: &ScheduleOptions,
+    active_events: &[ActiveSpecialEvent],
+) -> bool {
+    eligible_with_context(account, options, active_events, None)
 }
 
 fn pack_range(method: &str) -> (i64, i64) {
@@ -3285,6 +3717,8 @@ fn load_store_for_instance_schedule(root: &Path, instance: &str) -> Result<Value
 fn schedule_accounts(root: &Path, options: ScheduleOptions) -> Result<()> {
     let store = load_store_for_instance_schedule(root, &options.instance)?;
     let active_events = active_special_events(root);
+    let solo_ctx = (options.delete_method == "Solo Battles")
+        .then(|| SoloBattlesContext::load(root, options.solo_battles_config.as_deref()));
     let save_dir = saved_dir(root).join(&options.instance);
     fs::create_dir_all(&save_dir)?;
 
@@ -3316,6 +3750,7 @@ fn schedule_accounts(root: &Path, options: ScheduleOptions) -> Result<()> {
             && options.delete_method != "Rename Account"
             && options.delete_method != "Claim Shop Packs"
             && options.delete_method != "Battle Tutorial"
+            && options.delete_method != "Solo Battles"
             && used_account_matches(&used_state.used, &file_name, &device_account)
         {
             continue;
@@ -3324,7 +3759,7 @@ fn schedule_accounts(root: &Path, options: ScheduleOptions) -> Result<()> {
         let fallback = new_account(&options.instance, &file_name, &path);
         let metadata_account = metadata_for_xml(&lookup, &file_name, &device_account);
         let account = metadata_account.unwrap_or(&fallback);
-        if !eligible(account, &options, &active_events) {
+        if !eligible_with_context(account, &options, &active_events, solo_ctx.as_ref()) {
             continue;
         }
 
@@ -3395,6 +3830,8 @@ fn count_eligible_for_all_instances(
 ) -> Result<usize> {
     let mut total = 0usize;
     let active_events = active_special_events(root);
+    let solo_ctx = (options.delete_method == "Solo Battles")
+        .then(|| SoloBattlesContext::load(root, options.solo_battles_config.as_deref()));
 
     for instance in 1..=instances {
         let instance_name = instance.to_string();
@@ -3427,6 +3864,7 @@ fn count_eligible_for_all_instances(
                 && options.delete_method != "Rename Account"
             && options.delete_method != "Claim Shop Packs"
                 && options.delete_method != "Battle Tutorial"
+                && options.delete_method != "Solo Battles"
                 && used_account_matches(&used_state.used, &file_name, &device_account)
             {
                 continue;
@@ -3435,7 +3873,7 @@ fn count_eligible_for_all_instances(
             let fallback = new_account(&instance_name, &file_name, &path);
             let metadata_account = metadata_for_xml(&lookup, &file_name, &device_account);
             let account = metadata_account.unwrap_or(&fallback);
-            if !eligible(account, options, &active_events) {
+            if !eligible_with_context(account, options, &active_events, solo_ctx.as_ref()) {
                 continue;
             }
 
@@ -3790,23 +4228,68 @@ fn balance_xmls(root: &Path, instances: usize, options: ScheduleOptions) -> Resu
         ensure_metadata(root).context("Failed while ensuring account metadata")?
     };
     let pack_counts = pack_counts_by_file(&store);
+    let solo_ctx = (options.delete_method == "Solo Battles")
+        .then(|| SoloBattlesContext::load(root, options.solo_battles_config.as_deref()));
     write_balance_progress(root, 35, "Resolving duplicate XML filenames")?;
-    let mut files: Vec<_> = unique_balance_file_names(xmls)
-        .into_iter()
-        .map(|(original_file_name, file_name, path)| {
-            let pack_count = pack_counts
-                .get(&original_file_name)
-                .copied()
-                .unwrap_or_else(|| extract_pack_count(&original_file_name));
-            (Reverse(pack_count), file_name, path)
-        })
-        .collect();
-    files.sort_by_key(|(pack_count, file_name, _)| (*pack_count, file_name.clone()));
+    let mut files: Vec<_> = {
+        let accounts_opt = store.get("accounts").and_then(Value::as_object);
+        let by_file: HashMap<String, &Value> = accounts_opt
+            .map(|accounts| {
+                accounts
+                    .values()
+                    .filter_map(|acc| {
+                        let name = field_str(acc, "fileName");
+                        if name.is_empty() {
+                            None
+                        } else {
+                            Some((name.to_owned(), acc))
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        unique_balance_file_names(xmls)
+            .into_iter()
+            .map(|(original_file_name, file_name, path)| {
+                let pack_count = pack_counts
+                    .get(&original_file_name)
+                    .copied()
+                    .unwrap_or_else(|| extract_pack_count(&original_file_name));
+                let bucket = match solo_ctx.as_ref() {
+                    Some(ctx) => {
+                        let device_account = extract_device_account_from_xml(&path);
+                        let account = accounts_opt
+                            .and_then(|accounts| {
+                                if device_account.is_empty() {
+                                    None
+                                } else {
+                                    accounts.get(&device_account)
+                                }
+                            })
+                            .or_else(|| by_file.get(&original_file_name).copied())
+                            .or_else(|| by_file.get(&file_name).copied());
+                        let is_elig = account.map_or_else(
+                            || solo_battles_eligible(&json!({}), ctx),
+                            |acc| solo_battles_eligible(acc, ctx),
+                        );
+                        if is_elig {
+                            0u8
+                        } else {
+                            1u8
+                        }
+                    }
+                    None => 0u8,
+                };
+                (bucket, Reverse(pack_count), file_name, path)
+            })
+            .collect()
+    };
+    files.sort_by_key(|(bucket, pack_count, file_name, _)| (*bucket, *pack_count, file_name.clone()));
 
     write_balance_progress(root, 50, "Distributing XML files")?;
     let total_files = files.len().max(1);
     let mut instance = 1usize;
-    for (index, (_pack_count, file_name, path)) in files.into_iter().enumerate() {
+    for (index, (_bucket, _pack_count, file_name, path)) in files.into_iter().enumerate() {
         let dest = save_dir.join(instance.to_string()).join(&file_name);
         move_replace(&path, &dest).with_context(|| {
             format!(
@@ -5036,6 +5519,7 @@ mod tests {
                 spend_hourglass: false,
                 force_inject: false,
                 force_clear_used: false,
+                solo_battles_config: None,
             },
             &[],
         ));
@@ -5071,6 +5555,7 @@ mod tests {
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
+            solo_battles_config: None,
         };
 
         assert!(!eligible(&account, &options, &[]));
@@ -5113,6 +5598,7 @@ mod tests {
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
+            solo_battles_config: None,
         };
 
         assert!(eligible(&account, &options, &[]));
@@ -5146,6 +5632,7 @@ mod tests {
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
+            solo_battles_config: None,
         };
         let events = vec![
             ActiveSpecialEvent {
@@ -5212,6 +5699,7 @@ mod tests {
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
+            solo_battles_config: None,
         };
         let events = vec![ActiveSpecialEvent {
             name: "multi-day".to_owned(),
@@ -5269,6 +5757,7 @@ mod tests {
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
+            solo_battles_config: None,
         };
         let events = vec![ActiveSpecialEvent {
             name: "modern-ev".to_owned(),
@@ -5321,6 +5810,7 @@ mod tests {
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
+            solo_battles_config: None,
         };
         let mut events = vec![ActiveSpecialEvent {
             name: "modern-ev".to_owned(),
@@ -5429,6 +5919,7 @@ mod tests {
             spend_hourglass: false,
             force_inject: false,
             force_clear_used: false,
+            solo_battles_config: None,
         }
     }
 
@@ -5942,5 +6433,253 @@ mod tests {
             .to_string();
         let before_reset = json!({ "lastSpecialPackPulled": before_reset_ts });
         assert!(eligible(&before_reset, &options, &[]));
+    }
+
+    fn write_utf16_le_file(path: &Path, text: &str) {
+        let mut bytes = vec![0xFFu8, 0xFEu8];
+        for unit in text.encode_utf16() {
+            bytes.extend_from_slice(&unit.to_le_bytes());
+        }
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn sample_solo_catalog(version: i64, close_at: &str) -> Value {
+        json!({
+            "version": version,
+            "stepUpGroups": [{
+                "groupId": "GRP_SU",
+                "kind": "stepup",
+                "openAt": "20261201060000",
+                "closeAt": close_at,
+                "battles": [
+                    { "battleId": "SU_01", "kind": "stepup", "difficulty": 1, "openConditions": [] },
+                    { "battleId": "SU_02", "kind": "stepup", "difficulty": 2, "openConditions": ["SU_01"] },
+                    { "battleId": "SU_03", "kind": "stepup", "difficulty": 4, "openConditions": ["SU_02"] }
+                ]
+            }],
+            "randomGroups": [{
+                "groupId": "GRP_RND",
+                "kind": "random",
+                "openAt": "20261201060000",
+                "closeAt": close_at,
+                "battles": [
+                    {
+                        "battleId": "RND_01",
+                        "kind": "random",
+                        "difficulty": 1,
+                        "openConditions": [],
+                        "hourglassTasks": [{ "packHourglass": 2 }]
+                    }
+                ]
+            }],
+            "eventGroups": [{
+                "groupId": "GRP_EV_OLD",
+                "kind": "event",
+                "openAt": "20200101000000",
+                "closeAt": "20200201000000",
+                "battles": [
+                    { "battleId": "EV_OLD", "kind": "event", "difficulty": 1, "openConditions": [] }
+                ]
+            }, {
+                "groupId": "GRP_EV_FUTURE",
+                "kind": "event",
+                "openAt": "20900101000000",
+                "closeAt": "20991231055959",
+                "battles": [
+                    { "battleId": "EV_FUTURE", "kind": "event", "difficulty": 1, "openConditions": [] }
+                ]
+            }, {
+                "groupId": "GRP_EV_ACTIVE",
+                "kind": "event",
+                "openAt": "20261201060000",
+                "closeAt": close_at,
+                "battles": [
+                    { "battleId": "EV_01", "kind": "event", "difficulty": 1, "openConditions": [] }
+                ]
+            }]
+        })
+    }
+
+    #[test]
+    fn solo_battles_eligibility_matches_battle_manager_rules() {
+        let root = env::temp_dir().join(format!(
+            "carddb_solo_elig_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        fs::create_dir_all(root.join("Helper")).unwrap();
+        fs::create_dir_all(root.join("Config")).unwrap();
+
+        let ini = "[General]\r\nEnableStepUp=1\r\nEnableRandom=1\r\nEnableEvent=1\r\nFarmRandomTasks=0\r\n\
+                   [DifficultyStrategy]\r\nStepUp_1=skip\r\nStepUp_2=auto\r\nStepUp_4=fast\r\nRandom_1=auto\r\nEvent_1=auto\r\n\
+                   [BattleOverrides]\r\nSU_03=auto\r\n";
+        write_utf16_le_file(&root.join("Config").join("BattleManager.ini"), ini);
+        fs::write(
+            root.join("Helper").join("battles_locale.json"),
+            serde_json::to_string(&sample_solo_catalog(4, "20991231055959")).unwrap(),
+        )
+        .unwrap();
+
+        let ctx = SoloBattlesContext::load_at(&root, None, "20261215120000");
+        assert!(ctx.catalog_ok && !ctx.all_expired && !ctx.needs_upgrade);
+
+        let no_bt = json!({ "flags": { "BT": { "value": 0 } }, "clearedSoloBattles": [] });
+        assert!(!solo_battles_eligible(&no_bt, &ctx));
+
+        let blocked = json!({ "flags": { "BT": { "value": 1 } }, "clearedSoloBattles": ["RND_01"] });
+        assert!(!solo_battles_eligible(&blocked, &ctx));
+
+        let can_reach = json!({ "flags": { "BT": { "value": 1 } }, "clearedSoloBattles": ["RND_01", "SU_01"] });
+        assert!(solo_battles_eligible(&can_reach, &ctx));
+
+        let all_done = json!({
+            "flags": { "BT": { "value": 1 } },
+            "clearedSoloBattles": ["RND_01", "SU_01", "SU_02", "SU_03"]
+        });
+        assert!(!solo_battles_eligible(&all_done, &ctx));
+
+        // Upcoming event battle is ignored even with EnableEvent=1; expired catalog falls back to eligible
+        let expired_ctx = SoloBattlesContext::load_at(&root, None, "21000101000000");
+        assert!(expired_ctx.all_expired);
+        assert!(solo_battles_eligible(&all_done, &expired_ctx));
+
+        // farmRandomTasks=1 checks #tasks suffix and version < 4 upgrade trigger
+        let ini_tasks = "[General]\r\nEnableStepUp=1\r\nEnableRandom=1\r\nEnableEvent=0\r\nFarmRandomTasks=1\r\n";
+        write_utf16_le_file(&root.join("Config").join("BattleManager.ini"), ini_tasks);
+        let ctx_tasks = SoloBattlesContext::load_at(&root, None, "20261215120000");
+        assert!(solo_battles_eligible(&all_done, &ctx_tasks));
+
+        let all_done_tasks = json!({
+            "flags": { "BT": { "value": 1 } },
+            "clearedSoloBattles": ["RND_01", "RND_01#tasks", "SU_01", "SU_02", "SU_03"]
+        });
+        assert!(!solo_battles_eligible(&all_done_tasks, &ctx_tasks));
+
+        fs::write(
+            root.join("Helper").join("battles_locale.json"),
+            serde_json::to_string(&sample_solo_catalog(3, "20991231055959")).unwrap(),
+        )
+        .unwrap();
+        let ctx_v3 = SoloBattlesContext::load_at(&root, None, "20261215120000");
+        assert!(ctx_v3.needs_upgrade);
+        assert!(solo_battles_eligible(&all_done_tasks, &ctx_v3));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn solo_battles_balance_and_schedule_distribute_eligible_evenly() {
+        let root = env::temp_dir().join(format!(
+            "carddb_solo_bal_{}_{}",
+            std::process::id(),
+            Utc::now().timestamp_nanos_opt().unwrap_or_default()
+        ));
+        let accounts_dir = root.join("Accounts").join("Cards").join("accounts");
+        fs::create_dir_all(&accounts_dir).unwrap();
+        fs::create_dir_all(root.join("Helper")).unwrap();
+        fs::create_dir_all(root.join("Config")).unwrap();
+        for inst in 1..=3 {
+            fs::create_dir_all(root.join("Accounts").join("Saved").join(inst.to_string())).unwrap();
+        }
+
+        let ini = "[General]\r\nEnableStepUp=1\r\nEnableRandom=1\r\nEnableEvent=0\r\nFarmRandomTasks=0\r\n";
+        write_utf16_le_file(&root.join("Config").join("BattleManager.ini"), ini);
+        fs::write(
+            root.join("Helper").join("battles_locale.json"),
+            serde_json::to_string(&sample_solo_catalog(4, "20991231055959")).unwrap(),
+        )
+        .unwrap();
+
+        let write_acc = |inst: usize, fname: &str, dev: &str, packs: i64, bt: i64, cleared: Value| {
+            let xml_path = root.join("Accounts").join("Saved").join(inst.to_string()).join(fname);
+            fs::write(
+                xml_path,
+                format!("<map><string name=\"deviceAccount\">{dev}</string></map>"),
+            )
+            .unwrap();
+            let doc = json!({
+                "deviceAccount": dev,
+                "metadata": {
+                    "instance": inst.to_string(),
+                    "fileName": fname,
+                    "packCount": packs,
+                    "flags": { "BT": { "value": bt, "setAt": "20261201000000" } },
+                    "clearedSoloBattles": cleared
+                },
+                "pulls": [],
+                "registeredCards": [],
+                "tradedCards": {},
+                "sharedCards": {}
+            });
+            fs::write(
+                accounts_dir.join(format!("{dev}.json")),
+                serde_json::to_string_pretty(&doc).unwrap(),
+            )
+            .unwrap();
+        };
+
+        // Skewed: 5 eligible in inst 1, 1 eligible + 4 completed in inst 2, 2 completed in inst 3
+        for idx in 1..=5 {
+            write_acc(1, &format!("e{idx}.xml"), &format!("dev_e{idx}"), 200 + idx, 1, json!([]));
+        }
+        write_acc(2, "e6.xml", "dev_e6", 206, 1, json!(["SU_01"]));
+        write_acc(2, "c1.xml", "dev_c1", 301, 0, json!([]));
+        for idx in 2..=4 {
+            write_acc(
+                2,
+                &format!("c{idx}.xml"),
+                &format!("dev_c{idx}"),
+                300 + idx,
+                1,
+                json!(["RND_01", "SU_01", "SU_02", "SU_03"]),
+            );
+        }
+        for idx in 5..=6 {
+            write_acc(
+                3,
+                &format!("c{idx}.xml"),
+                &format!("dev_c{idx}"),
+                300 + idx,
+                1,
+                json!(["RND_01", "SU_01", "SU_02", "SU_03"]),
+            );
+        }
+
+        let mut opts = shop_options();
+        opts.delete_method = "Solo Battles".to_owned();
+        balance_xmls(&root, 3, opts).unwrap();
+
+        let result_text = fs::read_to_string(root.join("Accounts").join("Saved").join("balance_result.txt")).unwrap();
+        assert_eq!(result_text.trim(), "6");
+
+        for inst in 1..=3 {
+            let dir = root.join("Accounts").join("Saved").join(inst.to_string());
+            let mut elig = 0usize;
+            let mut comp = 0usize;
+            for entry in fs::read_dir(&dir).unwrap() {
+                let name = entry.unwrap().file_name().to_string_lossy().to_string();
+                if name.starts_with('e') && name.ends_with(".xml") {
+                    elig += 1;
+                } else if name.starts_with('c') && name.ends_with(".xml") {
+                    comp += 1;
+                }
+            }
+            assert_eq!(elig, 2, "instance {inst} should have 2 eligible XMLs");
+            assert_eq!(comp, 2, "instance {inst} should have 2 completed XMLs");
+
+            let mut sched_opts = shop_options();
+            sched_opts.delete_method = "Solo Battles".to_owned();
+            sched_opts.instance = inst.to_string();
+            schedule_accounts(&root, sched_opts).unwrap();
+            let list_txt = fs::read_to_string(dir.join("list.txt")).unwrap();
+            let lines: Vec<&str> = list_txt.lines().filter(|l| !l.trim().is_empty()).collect();
+            assert_eq!(lines.len(), 2, "instance {inst} list.txt should have 2 eligible XMLs");
+            assert!(lines.iter().all(|l| l.starts_with('e')));
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

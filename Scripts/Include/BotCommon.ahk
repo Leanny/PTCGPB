@@ -19,6 +19,8 @@
 #Include %A_LineFile%\..\CardNames.ahk
 #Include %A_LineFile%\..\CardLoading.ahk
 #Include %A_LineFile%\..\CardDetection.ahk
+#Include %A_LineFile%\..\SpecialEvent.ahk
+#Include %A_LineFile%\..\BattleCatalog.ahk
 #Include %A_LineFile%\..\AccountManager.ahk
 #Include %A_LineFile%\..\FriendManager.ahk
 #Include %A_LineFile%\..\Error.ahk
