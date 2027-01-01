@@ -171,6 +171,13 @@ SB_WaitForBootOrResume(timeoutSec := 45) {
         writeLastActivityEpoch(session.get("scriptName"), 4000)
         if (SB_ResumePopupOpen())
             return "resume"
+        if (IsPopupXButtonVisible()) {
+            procError_NewsPopup()
+            if (!IsPopupXButtonVisible()) {
+                Sleep, 200
+                continue
+            }
+        }
         if (FindOrLoseImage("Common_ShopButtonInMain", 0, 0, , true)
             || FindOrLoseImage("Common_ActivatedHomeInMainMenu", 0, 0, , true)
             || BTT_Match("BattleActivated"))
@@ -250,6 +257,14 @@ SB_NavigateHomeToSoloHub() {
         }
         if (!BTT_DismissCommunityTut())
             return false
+        if (IsPopupXButtonVisible()) {
+            procError_NewsPopup()
+            if (!IsPopupXButtonVisible()) {
+                nextTap := A_TickCount + 700
+                Sleep, 200
+                continue
+            }
+        }
         if (BTT_Match("StepUp"))
             return true
         if (SB_IsInCategoryLobby())
