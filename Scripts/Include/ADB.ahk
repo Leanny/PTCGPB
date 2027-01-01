@@ -310,13 +310,24 @@ ConnectAdb() {
     }
 }
 
-DisableBackgroundServices() {
+DisableBackgroundServices(keepGooglePlay := false) {
     prof := Prof_Scope(A_ThisFunc)
     global session
 
     deviceAddress := AdbAddress()
-    ADB_LogTrace("DisableBackgroundServices started deviceAddress=" . deviceAddress)
+    ADB_LogTrace("DisableBackgroundServices started deviceAddress=" . deviceAddress . " keepGooglePlay=" . (keepGooglePlay ? 1 : 0))
+    quotedAdb := """" . session.get("adbPath") . """"
+    if (session.get("adbRootCheckedPort") != deviceAddress) {
+        ADB_LogTrace("DisableBackgroundServices adb root addr=" . deviceAddress)
+        RunWait, % quotedAdb . " -s " . deviceAddress . " root", , Hide UseErrorLevel
+        if (!ErrorLevel) {
+            session.set("adbRootCheckedPort", deviceAddress)
+            Sleep, 400
+            CmdRet(quotedAdb . " connect " . deviceAddress)
+        }
+    }
     commands := []
+    ; Never disable com.android.sdksandbox on Android 15 (hangs boot at 98%).
     ;commands.Push("pm disable-user --user 0 ""com.google.android.gms/.chimera.PersistentIntentOperationService"" 2> /dev/null")
     ;commands.Push("pm disable-user --user 0 ""com.google.android.gms/com.google.android.location.reporting.service.ReportingAndroidService"" 2> /dev/null")
     commands.Push("pm disable-user --user 0 com.mumu.store 2> /dev/null")
@@ -324,13 +335,56 @@ DisableBackgroundServices() {
     commands.Push("pm disable-user --user 0 com.android.documentsui 2> /dev/null")
     commands.Push("pm disable-user --user 0 com.android.gallery3d 2> /dev/null")
     commands.Push("pm disable-user --user 0 com.netease.mumu.cloner 2> /dev/null")
-
-    for index, command in commands {
-        fullCommand := """" . session.get("adbPath") . """ -s " . deviceAddress . " shell " . command
-        ADB_LogTrace("DisableBackgroundServices command=" . command)
-        result := CmdRet(fullCommand)
-        ADB_LogTrace("DisableBackgroundServices result=" . Trim(result))
+    commands.Push("pm disable-user --user 0 com.sohu.inputmethod.sogou.chuizi 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.nemu.nlp 2> /dev/null")
+    if (keepGooglePlay) {
+        commands.Push("pm enable --user 0 com.google.android.gsf 2> /dev/null")
+        commands.Push("pm enable --user 0 com.google.android.gms 2> /dev/null")
+        commands.Push("pm enable --user 0 com.android.vending 2> /dev/null")
+        commands.Push("pm enable --user 0 com.google.android.play.games 2> /dev/null")
+    } else {
+        commands.Push("pm disable-user --user 0 com.android.vending 2> /dev/null")
+        commands.Push("pm disable-user --user 0 com.google.android.gms 2> /dev/null")
+        commands.Push("pm disable-user --user 0 com.google.android.gsf 2> /dev/null")
+        commands.Push("pm disable-user --user 0 com.google.android.play.games 2> /dev/null")
     }
+    commands.Push("pm disable-user --user 0 com.google.android.contacts 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.google.android.syncadapters.calendar 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.google.android.syncadapters.contacts 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.chromium 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.camera2 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.photopicker 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.providers.calendar 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.providers.contacts 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.localtransport 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.mumu.acc 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.nemu.oaidmanager 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.settings.intelligence 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.adservices.api 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.federatedcompute.services 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.ondevicepersonalization.services 2> /dev/null")
+    commands.Push("pm disable-user --user 0 com.android.appsearch.apk 2> /dev/null")
+    commands.Push("settings put global window_animation_scale 0 2> /dev/null")
+    commands.Push("settings put global transition_animation_scale 0 2> /dev/null")
+    commands.Push("settings put global animator_duration_scale 0 2> /dev/null")
+    commands.Push("settings put global activity_manager_constants max_cached_processes=4 2> /dev/null")
+    commands.Push("settings put global cached_apps_freezer enabled 2> /dev/null")
+    commands.Push("settings put global verifier_verify_adb_installs 0 2> /dev/null")
+    commands.Push("dumpsys deviceidle disable 2> /dev/null")
+    commands.Push("cmd power set-fixed-performance-mode-enabled true 2> /dev/null")
+    commands.Push("cmd thermalservice override-status 0 2> /dev/null")
+    commands.Push("sysctl -w vm.swappiness=10 2> /dev/null")
+    commands.Push("sysctl -w vm.vfs_cache_pressure=50 2> /dev/null")
+    commands.Push("cmd package compile -m speed jp.pokemon.pokemontcgp 2> /dev/null")
+
+    joinedCmd := ""
+    for index, command in commands {
+        joinedCmd .= (index > 1 ? "; " : "") . command
+    }
+    fullCommand := quotedAdb . " -s " . deviceAddress . " shell """ . joinedCmd . """"
+    ADB_LogTrace("DisableBackgroundServices command=" . joinedCmd)
+    result := CmdRet(fullCommand)
+    ADB_LogTrace("DisableBackgroundServices result=" . Trim(result))
 }
 
 ADB_CloseShell() {

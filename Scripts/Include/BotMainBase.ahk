@@ -86,7 +86,7 @@ ConnectAdb()
 Sleep, 1000
 
 CreateStatusMessage("Disabling background services...")
-DisableBackgroundServices()
+DisableBackgroundServices(true)
 
 resetWindows()
 RestoreMuMuCoverWindow(windowCoverHwnd, session.get("winTitle"))
