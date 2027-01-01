@@ -494,6 +494,17 @@ SB_TextMatchesDiff(rawBandText, diff, cat := "", clientLocale := "") {
     return false
 }
 
+SB_MatchesOtherDiff(rawBandText, diff, cat := "", clientLocale := "") {
+    myTier := diff + 0
+    if (myTier < 1 || myTier > 4)
+        return false
+    Loop, 4 {
+        if (A_Index != myTier && SB_TextMatchesDiff(rawBandText, A_Index, cat, clientLocale))
+            return true
+    }
+    return false
+}
+
 SB_TakeCleanShot() {
     global session
     shot := BTT_DevShot()
@@ -614,7 +625,7 @@ SB_FuzzyMatchBattleTitle(normBand, battleObj, cat, clientLocale, wantDiff, wantL
     return true
 }
 
-SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "") {
+SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "", allowLowEdge := false) {
     lastBandsDbg := ""
     shot := SB_TakeCleanShot()
     if (!FileExist(shot)) {
@@ -642,6 +653,10 @@ SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "") {
         tNorm := SB_NormOcrText(tTrim)
         if (StrLen(tNorm) < 2 || tNorm = "exp")
             continue
+        ; Ignore blue promo reward pill words that bridge adjacent Random Battle cards
+        if (InStr(tNorm, "promo") || InStr(tNorm, "rewards") || InStr(tNorm, "added") || InStr(tNorm, "chance")
+            || InStr(tNorm, "ricompens") || InStr(tNorm, "bustin") || InStr(tNorm, "bonus"))
+            continue
         filtered.Push(w)
     }
     if (filtered.Length() = 0) {
@@ -649,8 +664,62 @@ SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "") {
         return 0
     }
 
-    ; Group OCR words into vertical card bands (~210px pitch; consecutive text lines inside one card are ~20-40px apart)
     SB_SortOcrWordsReadingOrder(filtered)
+    wantLoc := SB_NormOcrText(BattleCatalog_GetLocalizedTitle(battleObj.titles, "", clientLocale))
+    wantEn := IsObject(battleObj.titles) && battleObj.titles.HasKey("en_US") ? SB_NormOcrText(battleObj.titles["en_US"]) : ""
+    wantDiff := SB_NormOcrText(SB_GetDiffLabelForLocale(battleObj.difficulty, clientLocale, cat))
+
+    if (battleObj.kind = "random") {
+        rows := []
+        curRow := {minY: filtered[1].y, maxY: filtered[1].y + filtered[1].h, text: filtered[1].text}
+        Loop, % filtered.Length() {
+            if (A_Index = 1)
+                continue
+            w := filtered[A_Index]
+            if (Abs(w.y - curRow.minY) > 22) {
+                rows.Push(curRow)
+                curRow := {minY: w.y, maxY: w.y + w.h, text: w.text}
+            } else {
+                curRow.text .= " " . w.text
+                if ((w.y + w.h) > curRow.maxY)
+                    curRow.maxY := w.y + w.h
+            }
+        }
+        rows.Push(curRow)
+
+        for idx, row in rows {
+            lastBandsDbg .= (idx > 1 ? " | " : "") . "[" . row.minY . ":" . Trim(row.text) . "]"
+            if (SB_TextMatchesDiff(row.text, battleObj.difficulty, cat, clientLocale)
+                && !SB_MatchesOtherDiff(row.text, battleObj.difficulty, cat, clientLocale)) {
+                cy := Round((row.minY + row.maxY) / 2)
+                if (cy < 395)
+                    continue
+                if (cy > 725) {
+                    if (allowLowEdge && cy <= 810)
+                        return cy + 10
+                    continue
+                }
+                return Max(425, Min(730, cy + 15))
+            }
+        }
+        for _, row in rows {
+            normRow := SB_NormOcrText(row.text)
+            if (((wantLoc != "" && InStr(normRow, wantLoc)) || (wantEn != "" && InStr(normRow, wantEn)))
+                && !SB_MatchesOtherDiff(row.text, battleObj.difficulty, cat, clientLocale)) {
+                cy := Round((row.minY + row.maxY) / 2)
+                if (cy < 395)
+                    continue
+                if (cy > 725) {
+                    if (allowLowEdge && cy <= 810)
+                        return cy + 10
+                    continue
+                }
+                return Max(425, Min(730, cy + 15))
+            }
+        }
+        LogDebug("Solo Battles OCR miss | target=" . battleObj.battleId . " loc=" . clientLocale . " want=" . wantLoc . "/" . wantDiff . " | rows=" . lastBandsDbg)
+        return 0
+    }
 
     bands := []
     curBand := {minY: filtered[1].y, maxY: filtered[1].y + filtered[1].h, lastY: filtered[1].y, text: filtered[1].text}
@@ -658,7 +727,7 @@ SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "") {
         if (A_Index = 1)
             continue
         w := filtered[A_Index]
-        if ((w.y - curBand.lastY) > 60) {
+        if ((w.y - curBand.lastY) > 45 || (w.y - curBand.minY) > 75) {
             bands.Push(curBand)
             curBand := {minY: w.y, maxY: w.y + w.h, lastY: w.y, text: w.text}
         } else {
@@ -670,30 +739,20 @@ SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "") {
     }
     bands.Push(curBand)
 
-    wantLoc := SB_NormOcrText(BattleCatalog_GetLocalizedTitle(battleObj.titles, "", clientLocale))
-    wantEn := IsObject(battleObj.titles) && battleObj.titles.HasKey("en_US") ? SB_NormOcrText(battleObj.titles["en_US"]) : ""
-    wantDiff := SB_NormOcrText(SB_GetDiffLabelForLocale(battleObj.difficulty, clientLocale, cat))
-
     for idx, band in bands {
         lastBandsDbg .= (idx > 1 ? " | " : "") . "[" . band.minY . ":" . Trim(band.text) . "]"
         normBand := SB_NormOcrText(band.text)
         if (normBand = "")
             continue
         diffMatched := (wantDiff != "" && SB_TextMatchesDiff(band.text, battleObj.difficulty, cat, clientLocale))
-        if (battleObj.kind = "random") {
-            if (diffMatched || (wantLoc != "" && InStr(normBand, wantLoc)) || (wantEn != "" && InStr(normBand, wantEn))) {
-                tapY := Max(425, Min(740, Round((band.minY + band.maxY) / 2) + 25))
-                return tapY
-            }
-            continue
-        }
-
         titleMatched := ((wantLoc != "" && InStr(normBand, wantLoc)) || (wantEn != "" && InStr(normBand, wantEn)))
         if (!titleMatched && diffMatched && SB_FuzzyMatchBattleTitle(normBand, battleObj, cat, clientLocale, wantDiff, wantLoc, wantEn)) {
             titleMatched := true
             SB_Log("OCR fuzzy matched " . battleObj.battleId . " from band [" . Trim(band.text) . "]")
         }
         if (!titleMatched)
+            continue
+        if (SB_MatchesOtherDiff(band.text, battleObj.difficulty, cat, clientLocale))
             continue
         ; Require difficulty match too whenever the card band includes a difficulty keyword,
         ; so duplicate deck titles across tiers (e.g. Mega Delphox ex Deck in Advanced vs Expert) never collide.
@@ -703,8 +762,15 @@ SB_FindVisibleBattleCardY(battleObj, ByRef lastBandsDbg := "", cat := "") {
             || SB_TextMatchesDiff(band.text, 4, cat, clientLocale)
         if (hasAnyDiff && !diffMatched)
             continue
-        tapY := Max(425, Min(740, Round((band.minY + band.maxY) / 2) + 25))
-        return tapY
+        cy := Round((band.minY + band.maxY) / 2)
+        if (cy < 395)
+            continue
+        if (cy > 725) {
+            if (allowLowEdge && cy <= 805)
+                return cy + 10
+            continue
+        }
+        return Max(425, Min(730, cy + 20))
     }
     LogDebug("Solo Battles OCR miss | target=" . battleObj.battleId . " loc=" . clientLocale . " want=" . wantLoc . "/" . wantDiff . " | bands=" . lastBandsDbg)
     return 0
@@ -754,12 +820,12 @@ SB_OpenTargetBattle(battleObj) {
     ; Scan down to bottom along x=400 (clear of Decks and Back), then up only if needed
     downBands := ""
     if (tapY <= 0) {
-        for passIdx, swipeCmd in ["400 760 400 410 420", "400 410 400 760 420"] {
+        for passIdx, swipeCmd in ["400 700 400 470 700", "400 470 400 700 700"] {
             prevBands := lastBands
             staleSteps := 0
-            Loop, 10 {
+            Loop, 18 {
                 adbSwipe(swipeCmd)
-                Sleep, 450
+                Sleep, 550
                 tapY := SB_FindVisibleBattleCardY(battleObj, lastBands)
                 if (tapY > 0)
                     break
@@ -779,12 +845,15 @@ SB_OpenTargetBattle(battleObj) {
         }
     }
 
+    if (tapY <= 0)
+        tapY := SB_FindVisibleBattleCardY(battleObj, lastBands, "", true)
+
     if (tapY <= 0) {
         SB_Warn("Could not locate battle card on screen: " . battleObj.battleId . " | downBands=" . downBands . " | lastBands=" . lastBands)
         return false
     }
 
-    SB_Log("Opening battle card " . battleObj.battleId . " at dev(270," . tapY . ")")
+    SB_Log("Opening battle card " . battleObj.battleId . " at dev(370," . tapY . ")")
     SB_Status("Opening`n" . SB_DisplayName(battleObj))
     deadline := A_TickCount + 12000
     nextTap := 0
@@ -799,7 +868,7 @@ SB_OpenTargetBattle(battleObj) {
             return false
         }
         if (A_TickCount >= nextTap) {
-            BTT_DevTap(270, tapY)
+            BTT_DevTap(370, tapY)
             nextTap := A_TickCount + 1400
         }
         Sleep, 200
