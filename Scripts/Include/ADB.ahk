@@ -328,6 +328,7 @@ DisableBackgroundServices(keepGooglePlay := false) {
     }
     commands := []
     ; Never disable com.android.sdksandbox on Android 15 (hangs boot at 98%).
+    ; Never disable com.sohu.inputmethod.sogou.chuizi (MuMu's only IME; breaks in-game keyboard/friend code input).
     ;commands.Push("pm disable-user --user 0 ""com.google.android.gms/.chimera.PersistentIntentOperationService"" 2> /dev/null")
     ;commands.Push("pm disable-user --user 0 ""com.google.android.gms/com.google.android.location.reporting.service.ReportingAndroidService"" 2> /dev/null")
     commands.Push("pm disable-user --user 0 com.mumu.store 2> /dev/null")
@@ -335,7 +336,6 @@ DisableBackgroundServices(keepGooglePlay := false) {
     commands.Push("pm disable-user --user 0 com.android.documentsui 2> /dev/null")
     commands.Push("pm disable-user --user 0 com.android.gallery3d 2> /dev/null")
     commands.Push("pm disable-user --user 0 com.netease.mumu.cloner 2> /dev/null")
-    commands.Push("pm disable-user --user 0 com.sohu.inputmethod.sogou.chuizi 2> /dev/null")
     commands.Push("pm disable-user --user 0 com.nemu.nlp 2> /dev/null")
     if (keepGooglePlay) {
         commands.Push("pm enable --user 0 com.google.android.gsf 2> /dev/null")
