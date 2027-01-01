@@ -10,6 +10,7 @@ CoordMode, Pixel, Screen
 #Include BotCommon.ahk
 #Include UiTheme.ahk
 #Include StringCompare.ahk
+#Include %A_ScriptDir%\..\Accounts\CollectionShare.ahk
 pToken := Gdip_Startup()
 ;#Include %A_ScriptDir%\Include\Recorder.ahk
 #Include Packs.ahk
@@ -922,6 +923,9 @@ if(DeadCheck = 1 && botConfig.get("deleteMethod") != "Create Bots (13P)") {
         if (botConfig.get("spendHourGlass") = 1 && !(botConfig.get("deleteMethod") = "Inject 13P+" && session.get("accountOpenPacks") >= session.get("maxAccountPackNum")) && botConfig.get("deleteMethod") != "Inject Rewards" && botConfig.get("deleteMethod") != "Rename Account") {
             SpendAllHourglass()
         }
+
+        ; Daily collection share (before friend removal)
+        CollectionShare_CheckAndRun()
 
         ; Friend removal for Inject Wonderpick 96P+ (before Gift Box so post-gift restart can be skipped)
         if (session.get("injectMethod") && session.get("friended") && !session.get("keepAccount")) {
@@ -2069,6 +2073,20 @@ GiftPostRunNeedsHomeUi(postRunHomeWorkDone := false) {
         bal := GetPtcgpbBalances()
         if (!(IsObject(bal) && bal.ok && bal.packHourglasses < 12))
             return true
+    }
+
+    if (method = "Inject Wonderpick 96P+" && session.get("injectMethod") && session.get("loadedAccount") && session.get("deviceAccount") != "") {
+        day := ShareTaskDay()
+        deviceAcc := session.get("deviceAccount")
+        flagPath := ShareTaskDir() . "\" . day . "_donor-attempt_" . deviceAcc . ".txt"
+        if (!FileExist(flagPath)) {
+            pending := ShareTaskPendingFiles(day)
+            for _, taskPath in pending {
+                task := ShareTaskRead(taskPath)
+                if (task.cardId != "" && task.friendCode != "" && ShareAccountOwnsCardLive(deviceAcc, task.cardId))
+                    return true
+            }
+        }
     }
 
     if (session.get("friended"))
