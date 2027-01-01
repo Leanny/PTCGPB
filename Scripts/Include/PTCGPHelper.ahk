@@ -382,6 +382,10 @@ GetPtcgpbPresentsInfo(maxAttempts := 6, retryDelayMs := 250) {
     return res
 }
 
+Ptcgpb_IsDailyMissionGroup(gid) {
+    return (RegExMatch(gid, "i)_[A-Z]*DAILY_") > 0)
+}
+
 ;-------------------------------------------------------------------------------
 ; GetPtcgpbMissionClaims - Queries currently claimable missions and group
 ; milestones (plus per-group completion counts, incomplete IDs and step progress
@@ -510,7 +514,7 @@ GetPtcgpbMissionClaims(maxAttempts := 3) {
                     gid := parts[2]
                     if (!groupStatus.HasKey(gid)) {
                         groupCount++
-                        if (InStr(gid, "_DAILY_") > 0)
+                        if (Ptcgpb_IsDailyMissionGroup(gid))
                             hasDailyGroup := true
                         else if (InStr(gid, "_THEME_") > 0 || InStr(gid, "_ZUKAN_") > 0)
                             anchorCount++

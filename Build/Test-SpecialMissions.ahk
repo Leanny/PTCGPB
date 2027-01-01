@@ -240,6 +240,23 @@ RunAllTests() {
     evMissWave := new SpecialEvent("MissWave", "20991231", "055959", "", "", "", "", 1, "", "", 0, "MISSION_DESC_GROUP_0104", "", "", "MI_GR_MISS_WAVE", "any", 1, 1, 0, 0, 0, 1)
 
     Test_AssertTrue(Missions_IsCompleteRamSnapshot(claimsComplete), "Complete 10-group anchored snapshot -> true")
+    Test_AssertTrue(Missions_IsDailyMasterGroupId("MI_GR_2612000_DAILY_01"), "Daily matcher accepts _DAILY_")
+    Test_AssertTrue(Missions_IsDailyMasterGroupId("MI_GR_2612000_DRDAILY_01"), "Daily matcher accepts _DRDAILY_")
+    Test_AssertTrue(!Missions_IsDailyMasterGroupId("MI_GR_2612000_NEWYEAR_01"), "Daily matcher rejects _NEWYEAR_")
+    drDailyGroups := {}
+    drDailyGroups["MI_GR_2612000_DRDAILY_01"] := {claimable: 3, incomplete: 8, completed: 0}
+    Loop, 5
+        drDailyGroups["MI_GR_260" . A_Index . "000_THEME_01"] := {claimable: 0, incomplete: 1, completed: 1}
+    Loop, 4
+        drDailyGroups["MI_GR_260" . A_Index . "000_ZUKAN_01"] := {claimable: 0, incomplete: 0, completed: 3}
+    claimsDrDaily := {ok: true, hasStatus: true, groupStatus: drDailyGroups, byGroup: {}}
+    Test_AssertTrue(Missions_IsCompleteRamSnapshot(claimsDrDaily), "Complete 10-group snapshot with _DRDAILY_ anchor -> true")
+    drDailyFilterClaims := {ok: true, hasStatus: true, groupStatus: drDailyGroups, byGroup: {"MI_GR_2612000_DRDAILY_01": ["MI_AC_2612000_05_01", "MI_AC_2612000_05_02", "MI_AC_2612000_05_03"]}}
+    tClaimDaily := true, tSpecialDone := true, tDailyGid := "", tDailyItems := ""
+    Missions_ApplyHelperClaimsFilter(drDailyFilterClaims, tClaimDaily, false, tSpecialDone, {}, tDailyGid, tDailyItems)
+    Test_AssertTrue(tClaimDaily, "Helper filter keeps claimDaily=true for _DRDAILY_")
+    Test_AssertEq(tDailyGid, "MI_GR_2612000_DRDAILY_01", "Helper filter resolves _DRDAILY_ master group ID")
+    Test_AssertEq(IsObject(tDailyItems) ? tDailyItems.Length() : 0, 3, "Helper filter returns 3 _DRDAILY_ claimable items")
     Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsNoDaily), "Snapshot without _DAILY_ anchor -> false")
     Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsTooFewAnchors), "Snapshot with <5 THEME/ZUKAN anchors -> false")
     Test_AssertTrue(!Missions_IsCompleteRamSnapshot(claimsFlagFalse), "Snapshot with isCompleteSnapshot=false -> false")
