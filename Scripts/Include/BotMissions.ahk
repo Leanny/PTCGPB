@@ -1966,6 +1966,10 @@ Missions_ShouldClaimByPolicy(specialEventObj, claimableIds, groupSt, helperClaim
     return true
 }
 
+Missions_IsDailyMasterGroupId(gid) {
+    return (RegExMatch(gid, "i)_[A-Z]*DAILY_") > 0)
+}
+
 Missions_ApplyHelperClaimsFilter(helperClaims, ByRef claimDaily, doSpecial, ByRef specialDone, eventResult, ByRef dailyMasterGid, ByRef dailyClaimItems, accountMeta := "") {
     global session
 
@@ -1978,7 +1982,7 @@ Missions_ApplyHelperClaimsFilter(helperClaims, ByRef claimDaily, doSpecial, ByRe
             dailyClaimItems := helperClaims.byGroup[dailyMasterGid]
         } else {
             for gKey, gItems in helperClaims.byGroup {
-                if (InStr(gKey, "_DAILY_") > 0) {
+                if (Missions_IsDailyMasterGroupId(gKey)) {
                     dailyMasterGid := gKey
                     dailyClaimItems := gItems
                     hasDailyClaimable := true
@@ -3112,7 +3116,7 @@ Missions_IsCompleteRamSnapshot(claims) {
     anchorCount := 0
     for gid, _ in claims.groupStatus {
         groupCount++
-        if (InStr(gid, "_DAILY_") > 0)
+        if (Missions_IsDailyMasterGroupId(gid))
             hasDaily := true
         else if (InStr(gid, "_THEME_") > 0 || InStr(gid, "_ZUKAN_") > 0)
             anchorCount++
