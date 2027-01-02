@@ -8,6 +8,7 @@
 global errorFuncList := {}
 global interceptProc := false
 global gameDataUpdateInProgress := false
+global g_suppressDownloadPromptModal := false
 
 errorFuncList["Common_Error"] := Func("procError_Common")
 errorFuncList["Common_Error_Cache"] := Func("procError_Cache")
@@ -48,7 +49,10 @@ ErrorCheckInScreen(pBitmap, searchVariation := 20){
             matched := true
             if (value != "Common_PopupXButtonInMain")
                 LogThrottled("warn", "errorPopup_" . value, "Game error popup detected | popup=" . value)
-            errorFuncList[value].Call()
+            if (value = "Common_PopupXButtonInMain")
+                procError_NewsPopup(pBitmap)
+            else
+                errorFuncList[value].Call()
             break
         }
     }
@@ -82,19 +86,95 @@ procError_Cache(){
     return
 }
 
-; News popup (can appear on top of any screen). The bottom X needle is shared with
-; other popups, so it only gates an OCR of the popup title; the X is tapped only
-; when the title reads News in one of the game languages.
-procError_NewsPopup(){
-    static lastOcrTick := 0
+; Lightweight 4x3 quantized RGB grid signature inside pBitmap for change detection.
+Error_RegionPixelSignature(pBitmap, x, y, w, h) {
+    if (!pBitmap || w <= 0 || h <= 0)
+        return ""
+    imgW := Gdip_GetImageWidth(pBitmap)
+    imgH := Gdip_GetImageHeight(pBitmap)
+    if (imgW < (x + w) || imgH < (y + h))
+        return ""
+    sig := ""
+    Loop, 3 {
+        py := y + Round((h - 1) * (A_Index - 0.5) / 3)
+        Loop, 4 {
+            px := x + Round((w - 1) * (A_Index - 0.5) / 4)
+            argb := Gdip_GetPixel(pBitmap, px, py)
+            r := (argb >> 20) & 0xF
+            g := (argb >> 12) & 0xF
+            b := (argb >> 4) & 0xF
+            sig .= Format("{:03X}", (r << 8) | (g << 4) | b)
+        }
+    }
+    return sig
+}
 
-    if (lastOcrTick && (A_TickCount - lastOcrTick) < 3000)
+; News card frame has light header and footer corners (verified on 540x960 capture).
+Error_IsNewsPopupLayout(pBitmap, yBias) {
+    if (!pBitmap || !IsFunc("DownloadUpdate_IsLight"))
+        return true
+    imgW := Gdip_GetImageWidth(pBitmap)
+    imgH := Gdip_GetImageHeight(pBitmap)
+    if (imgW < 260 || imgH < (490 + yBias))
+        return false
+    return DownloadUpdate_IsLight(pBitmap, 35, 72 + yBias)
+        && DownloadUpdate_IsLight(pBitmap, 247, 72 + yBias)
+        && DownloadUpdate_IsLight(pBitmap, 50, 482 + yBias)
+        && DownloadUpdate_IsLight(pBitmap, 232, 482 + yBias)
+}
+
+; News popup (can appear on top of any screen). The bottom X needle is shared with
+; other popups, so it only gates a light-frame check, a pixel signature cache, and
+; a RAM-cropped OCR of the popup title; the X is tapped only when the title reads
+; News in one of the game languages.
+procError_NewsPopup(pBitmap := 0){
+    global session
+    static lastOcrTick := 0
+    static lastNegNewsSig := ""
+
+    ownedBitmap := false
+    if (!pBitmap && IsObject(session)) {
+        pBitmap := from_window(getMuMuHwnd(session.get("winTitle")))
+        if (pBitmap)
+            ownedBitmap := true
+    }
+
+    yBias := MuMuBias()
+    if (pBitmap && !Error_IsNewsPopupLayout(pBitmap, yBias)) {
+        lastNegNewsSig := ""
+        if (ownedBitmap)
+            Gdip_DisposeImage(pBitmap)
         return
+    }
+
+    sig := pBitmap ? Error_RegionPixelSignature(pBitmap, 60, 58 + yBias, 162, 38) : ""
+    if (sig != "" && sig = lastNegNewsSig) {
+        if (ownedBitmap)
+            Gdip_DisposeImage(pBitmap)
+        return
+    }
+    if (sig = "" && lastOcrTick && (A_TickCount - lastOcrTick) < 3000) {
+        if (ownedBitmap)
+            Gdip_DisposeImage(pBitmap)
+        return
+    }
+    if (lastOcrTick && (A_TickCount - lastOcrTick) < 500) {
+        if (ownedBitmap)
+            Gdip_DisposeImage(pBitmap)
+        return
+    }
     lastOcrTick := A_TickCount
 
-    if (!IsNewsPopupTitle())
-        return
+    isNews := IsNewsPopupTitle(pBitmap)
+    if (ownedBitmap)
+        Gdip_DisposeImage(pBitmap)
 
+    if (!isNews) {
+        lastNegNewsSig := sig
+        return
+    }
+
+    lastNegNewsSig := ""
     LogInfo("News popup detected, closing it")
     Loop, 5 {
         CreateStatusMessage("News popup detected. Closing it...",,,, false)
@@ -116,20 +196,56 @@ IsPopupXButtonVisible(){
         , needleObj.coords.endX, needleObj.coords.endY, 20, vPosXY, MuMuBias()) = 1
 }
 
-; OCR the popup title band (device coords 540x960) and match it against the News
-; title in every game language.
-IsNewsPopupTitle(){
+; OCR the popup title band (prefers 2x RAM crop from pBitmap; falls back to ADB
+; screenshot only if pBitmap cannot be obtained/cropped) and match it against the
+; News title in every game language.
+IsNewsPopupTitle(pBitmap := 0){
     global session
     ocrFn := Func("RapidOcr_Run"), tagFn := Func("RapidOcr_TagFromClientLang"), shotFn := Func("adbTakeScreenshot")
     if (!ocrFn || !tagFn || !shotFn)
         return false
 
     shotFile := A_Temp . "\newspopup_" . session.get("scriptName") . ".png"
-    shotFn.Call(shotFile)
-    if (!FileExist(shotFile))
-        return false
-    words := ocrFn.Call(shotFile, tagFn.Call(), 120, 45, 300, 55)
-    FileDelete, %shotFile%
+    usedRamCrop := false
+    srcBmp := pBitmap
+    ownedSrc := false
+    if (!srcBmp && IsObject(session)) {
+        srcBmp := from_window(getMuMuHwnd(session.get("winTitle")))
+        if (srcBmp)
+            ownedSrc := true
+    }
+    if (srcBmp) {
+        yBias := MuMuBias()
+        cropX := 60, cropY := 58 + yBias, cropW := 162, cropH := 38
+        if (Gdip_GetImageWidth(srcBmp) >= 230 && Gdip_GetImageHeight(srcBmp) >= (cropY + cropH)) {
+            pCrop := Gdip_CloneBitmapArea(srcBmp, cropX, cropY, cropW, cropH)
+            if (pCrop) {
+                pScaled := IsFunc("Gdip_ResizeBitmap") ? Gdip_ResizeBitmap(pCrop, 200, 1) : 0
+                if (pScaled) {
+                    if (Gdip_SaveBitmapToFile(pScaled, shotFile) = 0 && FileExist(shotFile))
+                        usedRamCrop := true
+                    Gdip_DisposeImage(pScaled)
+                } else {
+                    if (Gdip_SaveBitmapToFile(pCrop, shotFile) = 0 && FileExist(shotFile))
+                        usedRamCrop := true
+                    Gdip_DisposeImage(pCrop)
+                }
+            }
+        }
+        if (ownedSrc)
+            Gdip_DisposeImage(srcBmp)
+    }
+
+    if (usedRamCrop) {
+        words := ocrFn.Call(shotFile, tagFn.Call())
+    } else {
+        shotFn.Call(shotFile)
+        if (!FileExist(shotFile))
+            return false
+        words := ocrFn.Call(shotFile, tagFn.Call(), 120, 45, 300, 55)
+    }
+    if (FileExist(shotFile))
+        FileDelete, %shotFile%
     if (!IsObject(words))
         return false
 
@@ -238,7 +354,7 @@ Error_IsTwoButtonModalLayout(pBitmap, yBias) {
         && DownloadUpdate_IsLight(pBitmap, 140, 300 + yBias)
 }
 
-Error_ReadModalBodyText() {
+Error_ReadModalBodyText(pBitmap := 0) {
     global session
 
     if (!IsObject(session))
@@ -251,12 +367,42 @@ Error_ReadModalBodyText() {
         return ""
 
     shotFile := A_Temp . "\modalbody_" . session.get("scriptName") . ".png"
-    FileDelete, %shotFile%
-    shotFn.Call(shotFile)
-    if (!FileExist(shotFile))
-        return ""
-    words := ocrFn.Call(shotFile, tagFn.Call(), 40, 320, 460, 240)
-    FileDelete, %shotFile%
+    if (FileExist(shotFile))
+        FileDelete, %shotFile%
+
+    usedRamCrop := false
+    srcBmp := pBitmap
+    ownedSrc := false
+    if (!srcBmp) {
+        srcBmp := from_window(getMuMuHwnd(session.get("winTitle")))
+        if (srcBmp)
+            ownedSrc := true
+    }
+    if (srcBmp) {
+        yBias := MuMuBias()
+        cropX := 15, cropY := 200 + yBias, cropW := 253, cropH := 140
+        if (Gdip_GetImageWidth(srcBmp) >= 270 && Gdip_GetImageHeight(srcBmp) >= (cropY + cropH)) {
+            pCrop := Gdip_CloneBitmapArea(srcBmp, cropX, cropY, cropW, cropH)
+            if (pCrop) {
+                if (Gdip_SaveBitmapToFile(pCrop, shotFile) = 0 && FileExist(shotFile))
+                    usedRamCrop := true
+                Gdip_DisposeImage(pCrop)
+            }
+        }
+        if (ownedSrc)
+            Gdip_DisposeImage(srcBmp)
+    }
+
+    if (usedRamCrop) {
+        words := ocrFn.Call(shotFile, tagFn.Call())
+    } else {
+        shotFn.Call(shotFile)
+        if (!FileExist(shotFile))
+            return ""
+        words := ocrFn.Call(shotFile, tagFn.Call(), 40, 320, 460, 240)
+    }
+    if (FileExist(shotFile))
+        FileDelete, %shotFile%
     if (!IsObject(words))
         return ""
     txt := ""
@@ -284,8 +430,9 @@ Error_IsDownloadDataPromptText(txt) {
 }
 
 Error_CheckGameDataUpdateModals(pBitmap := 0) {
-    global session, gameDataUpdateInProgress
+    global session, gameDataUpdateInProgress, interceptProc, g_suppressDownloadPromptModal
     static lastModalOcrTick := 0
+    static lastNegModalSig := ""
 
     if (gameDataUpdateInProgress || !IsFunc("DownloadUpdate_IsLight") || !IsFunc("DownloadUpdate_IsCyan"))
         return false
@@ -302,27 +449,49 @@ Error_CheckGameDataUpdateModals(pBitmap := 0) {
 
     yBias := MuMuBias()
     isCenteredOk := Error_IsCenteredOkModalLayout(pBitmap, yBias)
-    isTwoBtnModal := !isCenteredOk && Error_IsTwoButtonModalLayout(pBitmap, yBias)
-    if (ownedBitmap)
-        Gdip_DisposeImage(pBitmap)
-    if (!isCenteredOk && !isTwoBtnModal)
+    isTwoBtnModal := !isCenteredOk && !interceptProc && !g_suppressDownloadPromptModal && Error_IsTwoButtonModalLayout(pBitmap, yBias)
+    if (!isCenteredOk && !isTwoBtnModal) {
+        lastNegModalSig := ""
+        if (ownedBitmap)
+            Gdip_DisposeImage(pBitmap)
         return false
+    }
 
-    if (lastModalOcrTick && (A_TickCount - lastModalOcrTick) < 3000)
+    sig := Error_RegionPixelSignature(pBitmap, 15, 200 + yBias, 253, 140)
+    if (sig != "" && sig = lastNegModalSig) {
+        if (ownedBitmap)
+            Gdip_DisposeImage(pBitmap)
         return false
+    }
+    if (sig = "" && lastModalOcrTick && (A_TickCount - lastModalOcrTick) < 3000) {
+        if (ownedBitmap)
+            Gdip_DisposeImage(pBitmap)
+        return false
+    }
+    if (lastModalOcrTick && (A_TickCount - lastModalOcrTick) < 500) {
+        if (ownedBitmap)
+            Gdip_DisposeImage(pBitmap)
+        return false
+    }
     lastModalOcrTick := A_TickCount
 
-    txt := Error_ReadModalBodyText()
+    txt := Error_ReadModalBodyText(pBitmap)
+    if (ownedBitmap)
+        Gdip_DisposeImage(pBitmap)
+
     if (isCenteredOk && Error_IsGameDataUpdateText(txt)) {
+        lastNegModalSig := ""
         procError_GameDataUpdate()
         lastModalOcrTick := A_TickCount
         return true
     }
     if (isTwoBtnModal && Error_IsDownloadDataPromptText(txt)) {
+        lastNegModalSig := ""
         procError_DownloadDataUpdate()
         lastModalOcrTick := A_TickCount
         return true
     }
+    lastNegModalSig := sig
     return false
 }
 
