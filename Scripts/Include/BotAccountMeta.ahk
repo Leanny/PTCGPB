@@ -251,6 +251,25 @@ GetShinedust() {
     if (!EnsurePTCGPBHelperInstalled())
         return 0
 
+    if (IsFunc("GetPtcgpbBalances")) {
+        bal := GetPtcgpbBalances()
+        if (IsObject(bal) && bal.ok) {
+            shinedustValue := bal.shinedust + 0
+            LogDebug("GetShinedust via balances | sd=" . shinedustValue . " packHG=" . bal.packHourglasses . " wonderHG=" . bal.wonderHourglasses . " tickets=" . bal.shopTickets . " for " . session.get("accountFileName"))
+            deviceAccount := GetDeviceAccountFromXML()
+            if (deviceAccount != "" && IsFunc("AccountMetadata_SetBalances")) {
+                AccountMetadata_SetBalances(deviceAccount, shinedustValue, bal.packHourglasses, bal.wonderHourglasses, bal.shopTickets, session.get("scriptName"), session.get("accountFileName"))
+            } else if (shinedustValue > 0) {
+                LogShinedustToDatabase(shinedustValue)
+            }
+            if (shinedustValue > 0) {
+                global shinedustValueGlobal
+                shinedustValueGlobal := shinedustValue
+            }
+            return shinedustValue
+        }
+    }
+
     LogTrace("Running ptcgpb shinedust lookup", "ADB.txt")
     output := adbWriteRaw("/data/ptcgp/ptcgpb shinedust", true)
     output := Trim(StrReplace(output, "`r"), "`n`t ")
