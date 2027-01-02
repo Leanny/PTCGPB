@@ -528,7 +528,12 @@ CheckPack(stopEarly := false) {
         return
     }
 
-    UpdatePackCountAfterOpening()
+    if (!stopEarly) {
+        UpdatePackCountAfterOpening()
+    } else {
+        session.set("expectedPackOpenCount", 1)
+        LogInfo("Gift pack claimed | opened=" . expectedOpenedPacks . " | cards=" . cards.Length() . " | excluded from packsThisRun/packsInPool")
+    }
     AddShinedustToDatabase(shinedust)
 
     if (stopEarly) {

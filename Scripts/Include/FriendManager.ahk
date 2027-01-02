@@ -159,7 +159,7 @@ FriendRequestRateLimit_Record() {
 ;-------------------------------------------------------------------------------
 AddFriends(renew := false, getFC := false) {
     prof := Prof_Scope(A_ThisFunc)
-    global botConfig, session, interceptProc
+    global botConfig, session, interceptProc, g_suppressDownloadPromptModal
 
     writeLastActivityEpoch(session.get("scriptName"), 4000)
 
@@ -251,6 +251,7 @@ AddFriends(renew := false, getFC := false) {
         session.set("friendIDs", [])
         session.get("friendIDs").Push(botConfig.get("FriendID"))  ; Use an array to hold the single friend ID
     }
+    g_suppressDownloadPromptModal := true
     FindImageAndClick("Friend_SearchFriendWindowCancelButtonCorner", 75, 440)
     FindFriendIDInputAndClick("", "initial")
 
@@ -421,6 +422,8 @@ AddFriends(renew := false, getFC := false) {
         else if(FindOrLoseImage("Friend_SearchFriendWindowCancelButtonCorner", 0, failSafeTime))
             adbClick_wbb(80, 365)
     }
+
+    g_suppressDownloadPromptModal := false
 
     ; ratelimit, only use this route when number of added ids is 6-10, 16-20, etc
     if (Mod(n - 1, 10) >= 10) {
