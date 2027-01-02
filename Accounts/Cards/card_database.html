@@ -25088,6 +25088,25 @@
                 }
             }
 
+            function renderCatalogLibraryCardButton(card) {
+                const unavailable = card.totalCopies === 0;
+                const selectedClass =
+                    card.id === state.selectedCatalogCardId
+                        ? " selected"
+                        : "";
+                const unavailableClass = unavailable ? " unavailable" : "";
+                const imgPart = card.info.imageUrl
+                    ? `<img src="${escapeHtml(card.info.imageUrl)}" loading="lazy" alt="${escapeHtml(card.info.name)}" ${cardImageOnErrorAttr(card.info, "catalog")}>`
+                    : "";
+                const fallbackClass = card.info.imageUrl
+                    ? "hidden empty"
+                    : "empty";
+                const wishOn = isWishlisted(card.id);
+                const wishClass = wishOn ? " wishlisted" : "";
+                const wishBtn = `<button type="button" class="wishlist-heart-btn${wishOn ? " on" : ""}" data-wishlist-card="${escapeHtml(card.id)}" aria-pressed="${wishOn ? "true" : "false"}" title="${wishOn ? "Remove from wishlist" : "Add to wishlist"}" aria-label="${wishOn ? "Remove from wishlist" : "Add to wishlist"}">${WISHLIST_HEART_SVG}</button>`;
+                return `<div role="button" tabindex="0" class="catalog-card-btn${selectedClass}" data-catalog-card-id="${escapeHtml(card.id)}" aria-pressed="${card.id === state.selectedCatalogCardId ? "true" : "false"}"><div class="card-tile${selectedClass}${unavailableClass}${wishClass}"><div class="card-media">${wishBtn}${imgPart}<div class="${fallbackClass}" style="padding:22px 8px">No image</div><div class="qty">×${formatNumber(card.totalCopies)}</div></div><div class="card-name">${escapeHtml(card.info.name)}</div><div class="card-badges"><span class="mini-badge">${getMultiPickerRarityBadgeHtml(getCardRarityFilterKey(card.id, card.info))}</span></div></div></div>`;
+            }
+
             function renderCatalogLibrarySectionArticleHtml(section) {
                 const cardsHtml = section.cards
                     .map((card) => renderCatalogLibraryCardButton(card))
@@ -25325,25 +25344,6 @@
                     .join("");
 
                 const controlsHtml = `<div class="catalog-controls view-switch-fade-out-target"><div class="catalog-controls-panel catalog-controls-panel--compact panel"><div class="catalog-controls-row catalog-controls-row--filters"><div class="catalog-control-field"><label class="field-label" for="catalogExpansionFilter">Expansion</label><select id="catalogExpansionFilter">${expansionOptions}</select></div><div class="catalog-control-field"><label class="field-label" for="catalogCardSearch">Card</label><input id="catalogCardSearch" type="search" value="${escapeHtml(currentSearch)}" placeholder="Card name or ID" autocomplete="off" spellcheck="false"></div><div class="catalog-control-field catalog-control-field--wishlist"><label class="field-label">Wishlist</label>${renderWishlistOnlyFilterChip("catalogWishlistOnly", state.catalogWishlistOnly)}</div></div><div class="catalog-controls-row catalog-controls-row--rarity"><div class="checkbox-list" id="catalogRarityFilters">${rarityControls}</div><div class="small-actions catalog-rarity-actions"><button type="button" data-catalog-rarity-action="all">All</button><button type="button" data-catalog-rarity-action="none">Clear</button></div></div></div></div>`;
-
-                function renderCatalogLibraryCardButton(card) {
-                    const unavailable = card.totalCopies === 0;
-                    const selectedClass =
-                        card.id === state.selectedCatalogCardId
-                            ? " selected"
-                            : "";
-                    const unavailableClass = unavailable ? " unavailable" : "";
-                    const imgPart = card.info.imageUrl
-                        ? `<img src="${escapeHtml(card.info.imageUrl)}" loading="lazy" alt="${escapeHtml(card.info.name)}" ${cardImageOnErrorAttr(card.info, "catalog")}>`
-                        : "";
-                    const fallbackClass = card.info.imageUrl
-                        ? "hidden empty"
-                        : "empty";
-                    const wishOn = isWishlisted(card.id);
-                    const wishClass = wishOn ? " wishlisted" : "";
-                    const wishBtn = `<button type="button" class="wishlist-heart-btn${wishOn ? " on" : ""}" data-wishlist-card="${escapeHtml(card.id)}" aria-pressed="${wishOn ? "true" : "false"}" title="${wishOn ? "Remove from wishlist" : "Add to wishlist"}" aria-label="${wishOn ? "Remove from wishlist" : "Add to wishlist"}">${WISHLIST_HEART_SVG}</button>`;
-                    return `<div role="button" tabindex="0" class="catalog-card-btn${selectedClass}" data-catalog-card-id="${escapeHtml(card.id)}" aria-pressed="${card.id === state.selectedCatalogCardId ? "true" : "false"}"><div class="card-tile${selectedClass}${unavailableClass}${wishClass}"><div class="card-media">${wishBtn}${imgPart}<div class="${fallbackClass}" style="padding:22px 8px">No image</div><div class="qty">×${formatNumber(card.totalCopies)}</div></div><div class="card-name">${escapeHtml(card.info.name)}</div><div class="card-badges"><span class="mini-badge">${getMultiPickerRarityBadgeHtml(getCardRarityFilterKey(card.id, card.info))}</span></div></div></div>`;
-                }
 
                 let sectionsHtml = "";
                 let deferredSections = null;
